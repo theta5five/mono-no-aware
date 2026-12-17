@@ -1,5 +1,6 @@
 """The review desk: what needs a decision, the documents for it, and the decisions."""
 import json
+import re
 from datetime import date, timedelta
 
 from .assess import assess
@@ -247,7 +248,7 @@ def remove_source(conn, settings, source_id, never_again=False):
             conn.execute("DELETE FROM question WHERE a_id=? OR b_id=?", (i, i))
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
-        for t in ("record", "correction", "analysis", "balance", "trip", "reading", "point", "location"):
+        for t in ("record", "section", "correction", "analysis", "balance", "trip", "reading", "point", "location"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM source WHERE id=?", (source_id,))
         for i in items:
@@ -301,17 +302,31 @@ def _claims(conn, source_id):
     return rows(conn, "SELECT r.id record_id, l.id link_id, l.item_id FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=? AND l.status!='rejected'", source_id)
 
 
-def set_account(conn, settings, source_id, account_id):
-    """Say which account a document belongs to, afterwards. Its items, balances and matches follow."""
+def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
+    """Say which account a document, or one part of it, belongs to. Items, balances and matches follow."""
     from .ingest import original, reread
     src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
     account = one(conn, "SELECT * FROM account WHERE id=?", account_id)
     with transaction(conn):
-        update(conn, "source", source_id, account_id=account_id)
-        update_balance = "UPDATE balance SET account_id=? WHERE source_id=?"
-        conn.execute(update_balance, (account_id, source_id))
+        if key:
+            part = one(conn, "SELECT * FROM section WHERE source_id=? AND key=?", source_id, key)
+            if not part:
+                raise Conflict("That part of the document isn't there any more. Reload the page.")
+            before = part["account_id"]
+            update(conn, "section", part["id"], account_id=account_id, expected=0)
+            if part["last4"] and not account["last4"]:
+                update(conn, "account", account_id, last4=part["last4"])
+            conn.execute("UPDATE balance SET account_id=? WHERE source_id=? AND section=?", (account_id, source_id, key))
+        else:
+            before = src["account_id"]
+            update(conn, "source", source_id, account_id=account_id, expected=int(guessed))
+            conn.execute("UPDATE balance SET account_id=? WHERE source_id=?", (account_id, source_id))
+        if src["institution_id"] and not account["institution_id"]:
+            update(conn, "account", account_id, institution_id=src["institution_id"])
         for c in _claims(conn, source_id):
             record, item = load(conn, c["record_id"]), get_item(conn, c["item_id"])
+            if key and json.loads(record["locator"]).get("section") != key:
+                continue
             conn.execute("UPDATE record SET data=? WHERE id=?", (json.dumps(record["data"] | {"account_id": account_id}), c["record_id"]))
             others = [e for e in evidence(conn, item["id"]) if e["source_id"] != source_id]
             if any(e["data"].get("account_id") not in (None, account_id) for e in others):
@@ -319,18 +334,43 @@ def set_account(conn, settings, source_id, account_id):
                 place(conn, c["record_id"])
                 refresh(conn, item["id"])
                 continue
-            if item["account_id"] in (None, src["account_id"]) or item["basis"].get("account_id") != "user":
+            if item["account_id"] in (None, before) or item["basis"].get("account_id") != "user":
                 update(conn, "item", item["id"], account_id=account_id)
             if not others and item["status"] == "unconfirmed":      # it may now match something it couldn't before
                 found = find_match(conn, load(conn, c["record_id"]), skip=(item["id"],))
                 if found and found[0][0] == "same":
                     move(conn, c["link_id"], c["record_id"], one(conn, "SELECT * FROM item WHERE id=?", item["id"]), found[1], found[0][2])
-        insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']} belongs to {account['name']}", changes="[]")
+        insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']}{', ' + part['label'] if key else ''} belongs to {account['name']}", changes="[]")
     if src["kind"] != "typed" and original(conn, settings, src):     # the kind of account can change how a file reads
         try:
             reread(conn, settings, source_id)
         except Conflict:
             pass
+    if not guessed:
+        _place_others(conn, settings)
+
+
+def _place_others(conn, settings):
+    """With one document placed, the account of another that lists the same rows is often clear too."""
+    from .ingest.base import Claim
+    from .institutions import expect
+    for s in rows(conn, "SELECT * FROM source s WHERE kind='statement' AND account_id IS NULL AND NOT EXISTS (SELECT 1 FROM section x WHERE x.source_id=s.id)"):
+        told = [json.loads(r["data"]) for r in rows(conn, "SELECT r.data FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' WHERE r.source_id=?", s["id"])]
+        claims = [Claim("bank", t["date"], t["amount"], t["merchant"]) for t in told]
+        if claims and (account := expect(conn, claims, s["institution_id"], source_id=s["id"])):
+            set_account(conn, settings, s["id"], account, guessed=True)
+
+
+def set_pages(conn, settings, source_id, pages):
+    """The user says which page is about which account: {page: account id, or 0 for no transactions}."""
+    from .ingest import reread
+    old = one(conn, "SELECT page_map FROM source WHERE id=?", source_id)["page_map"]
+    update(conn, "source", source_id, page_map=json.dumps(pages) if pages else None)
+    try:
+        return reread(conn, settings, source_id)
+    except Conflict:
+        update(conn, "source", source_id, page_map=old)
+        raise
 
 
 def set_trusted(conn, source_id, trusted):
@@ -339,54 +379,73 @@ def set_trusted(conn, source_id, trusted):
         d.update("source", source_id, trusted=int(trusted))
 
 
-def set_balances(conn, source_id, stated):
+def set_balances(conn, source_id, stated, key=None):
     """The user reads the balances off the statement when the app couldn't, or got them wrong."""
     src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    account = one(conn, "SELECT account_id a FROM section WHERE source_id=? AND key=?", source_id, key)["a"] if key else src["account_id"]
     with decide(conn, "edit", f"Set the balances stated by {src['name']}") as d:
-        old = rows(conn, "SELECT id FROM balance WHERE source_id=? AND status!='rejected'", source_id)
-        for b in old:
-            d.update("balance", b["id"], status="rejected")
+        for b in rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected'", source_id):
+            if not key or b["section"] == key or (b["section"] is None and b["account_id"] == account):
+                d.update("balance", b["id"], status="rejected")
         for as_of, amount in stated:
-            d.insert("balance", account_id=src["account_id"], as_of=as_of, amount=amount, basis="statement", source_id=source_id,
+            d.insert("balance", account_id=account, as_of=as_of, amount=amount, basis="statement", source_id=source_id, section=key,
                      status="confirmed", created_at=now())
 
 
-def document(conn, source_id):
-    """What one document adds, what it confirms, and whether it adds up."""
-    src = one(conn, "SELECT s.*, a.name account, a.currency, a.type account_type FROM source s LEFT JOIN account a ON a.id=s.account_id WHERE s.id=?", source_id)
-    fine = accepted(conn)
-    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, json_extract(r.data,'$.amount') doc_amount, "
-                 "json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
-                 "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.added') added, r.role, r.confidence, (SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON "
-                 "s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' "
-                 "JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND i.status!='merged' ORDER BY doc_date, r.id", source_id)
+def document(conn, settings, source_id):
+    """What one document adds, what it confirms, and whether it adds up, account by account."""
+    from .continuity import LIVE, POSTED
+    from .ingest import original
+    src = one(conn, "SELECT s.*, n.name institution FROM source s LEFT JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id)
+    fine, text = accepted(conn), src["text"].splitlines()
+    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, "
+                 "json_extract(r.data,'$.amount') doc_amount, json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
+                 "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.page') page, json_extract(r.locator,'$.added') added, json_extract(r.locator,'$.section') section, r.role, r.confidence, "
+                 "(SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also "
+                 "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND i.status!='merged' ORDER BY doc_date, r.id", source_id)
     for i in found:
         i["accepted"] = fine.get(i["id"])
-    stated = rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected' ORDER BY as_of", source_id)
-    out = {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "account_id", "account", "account_type", "currency", "trusted", "kept", "occurred_at")},
-           "official": official(src), "items": found, "stated": stated, "check": None, "elsewhere": [], "clues": [],
-           "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
-    if len(stated) >= 2:
-        start, end = stated[0], stated[-1]
-        rows_total = sum(i["doc_amount"] for i in found if start["as_of"] < i["doc_date"] <= end["as_of"])
-        out["check"] = {"from": start["as_of"], "to": end["as_of"], "opening": start["amount"], "closing": end["amount"], "rows": rows_total,
-                        "off": end["amount"] - start["amount"] - rows_total}
-        if src["account_id"]:
-            mine = {i["id"] for i in found}
-            from .continuity import LIVE, POSTED
-            out["elsewhere"] = [i for i in rows(conn, f"SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.status, i.approx, {POSTED} posted FROM item i WHERE {LIVE} AND i.account_id=? "
-                                                "ORDER BY posted", src["account_id"]) if start["as_of"] < i["posted"] <= end["as_of"] and i["id"] not in mine]
-        if out["check"]["off"]:
-            out["clues"] = _clues(src["text"], out["check"]["off"], found, out["elsewhere"])
-    return out
+        i["written"] = re.sub(r"\s+", " ", text[i["line"] - 1]).strip()[:240] if i["line"] and i["line"] <= len(text) else None
+    every = rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected' ORDER BY as_of", source_id)
+    parts = rows(conn, "SELECT * FROM section WHERE source_id=? ORDER BY id", source_id)
+    single = not parts
+    if single:
+        parts = [{"key": None, "label": None, "account_id": src["account_id"], "expected": src["expected"]}]
+    sections = []
+    for p in parts:
+        account = one(conn, "SELECT id, name, type, currency FROM account WHERE id=?", p["account_id"]) or {}
+        mine = found if single else [i for i in found if i["section"] == p["key"]]
+        stated = every if single else [b for b in every if b["section"] == p["key"] or (b["section"] is None and b["account_id"] and b["account_id"] == p["account_id"])]
+        out = {**{k: p[k] for k in ("key", "label", "account_id", "expected")}, "account": account.get("name"), "account_type": account.get("type"), "currency": account.get("currency"),
+               "new_name": p["label"], "items": mine, "stated": stated, "check": None, "elsewhere": [], "clues": []}
+        if len(stated) >= 2:
+            start, end = stated[0], stated[-1]
+            total = sum(i["doc_amount"] for i in mine if start["as_of"] < i["doc_date"] <= end["as_of"])
+            out["check"] = {"from": start["as_of"], "to": end["as_of"], "opening": start["amount"], "closing": end["amount"], "rows": total, "off": end["amount"] - start["amount"] - total}
+            if p["account_id"]:
+                here = {i["id"] for i in mine}
+                out["elsewhere"] = [i for i in rows(conn, f"SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.status, i.approx, {POSTED} posted FROM item i WHERE {LIVE} AND i.account_id=? "
+                                                    "ORDER BY posted", p["account_id"]) if start["as_of"] < i["posted"] <= end["as_of"] and i["id"] not in here]
+            if out["check"]["off"]:
+                out["clues"] = _clues(src["text"], out["check"]["off"], mine, out["elsewhere"], {i["line"] for i in found})
+        sections.append(out)
+    pages = 0
+    if src["mime"] == "application/pdf" and (path := original(conn, settings, src)):
+        from .locate import page_count
+        try:
+            pages = page_count(str(path), src["sha256"])
+        except Exception:
+            pages = 0
+    return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution")}, "official": official(src), "sections": sections, "pages": pages,
+            "page_map": json.loads(src["page_map"] or "{}"), "pictures": src["mime"] == "application/pdf" or src["mime"].startswith("image/"),
+            "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
 
 
-def _clues(text, off, found, elsewhere):
+def _clues(text, off, found, elsewhere, read_lines):
     """What could explain why a statement's rows miss its closing balance, best guess first."""
-    import re
     from .ingest.base import cents
     from .ingest.paper import AMOUNT, CLOSING, DATE, DAY, OPENING
-    out, read_lines = [], {i["line"] for i in found}
+    out = []
     for i in found:
         if -2 * i["doc_amount"] == off:
             out.append({"kind": "turn", "line": i["line"], "part": i["part"], "amount": -i["doc_amount"], "date": i["doc_date"], "merchant": i["doc_merchant"]})
@@ -410,6 +469,9 @@ def correct(conn, settings, source_id, line, part, data):
     """Fix one row of a reading, or add one it missed. Kept apart from the reading, and applied every time."""
     from .ingest import reread
     if line is not None:
+        old = one(conn, "SELECT data FROM correction WHERE source_id=? AND line=? AND part=?", source_id, line, part)
+        data = data if data.get("skip") or not old else json.loads(old["data"]) | data
+        data.pop("skip", None) if len(data) > 1 else None
         conn.execute("DELETE FROM correction WHERE source_id=? AND line=? AND part=?", (source_id, line, part))
     insert(conn, "correction", source_id=source_id, line=line, part=part, data=json.dumps(data), at=now())
     return reread(conn, settings, source_id)

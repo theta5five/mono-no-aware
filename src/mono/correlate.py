@@ -200,8 +200,12 @@ def settle_place(conn, record_id):
     link = one(conn, "SELECT * FROM link WHERE record_id=? AND status!='rejected'", record_id)
     record, item = load(conn, record_id), one(conn, "SELECT * FROM item WHERE id=?", link["item_id"])
     others = [e for e in evidence(conn, item["id"]) if e["source_id"] != record["source_id"]]
-    banks = [e for e in others if e["role"] == "bank"]
-    if banks and all(e["data"]["amount"] != record["data"]["amount"] for e in banks):
+    banks, account = [e for e in others if e["role"] == "bank"], record["data"].get("account_id")
+    if not others and item["status"] == "unconfirmed" and item["account_id"] != account and json.loads(item["basis"]).get("account_id") != "user":
+        update(conn, "item", item["id"], account_id=account)
+        item["account_id"] = account
+    elsewhere = account and any(e["data"].get("account_id") not in (None, account) for e in others)
+    if elsewhere or (banks and all(e["data"]["amount"] != record["data"]["amount"] for e in banks)):
         update(conn, "link", link["id"], status="rejected", reason="Read differently now, so it no longer fits")
         place(conn, record_id)
         refresh(conn, item["id"])

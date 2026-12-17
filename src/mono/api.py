@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, correlate, forecast, ledger, review
+from . import assess, categories, correlate, forecast, institutions, ledger, locate, review
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, undo
 from .ingest import ingest, look, original as find_original, outdated, reread
@@ -77,7 +77,9 @@ class Bulk(BaseModel):
 
 class SourceEdit(BaseModel):
     account_id: int | None = None
+    section: str | None = None
     trusted: bool | None = None
+    institution: str | None = Field(None, max_length=80)
 
 
 class Stated(BaseModel):
@@ -85,6 +87,11 @@ class Stated(BaseModel):
     opening: int | None = Field(None, ge=-10**12, le=10**12)
     closing_date: str = Field(pattern=DAY)
     closing: int = CENTS
+    section: str | None = None
+
+
+class Pages(BaseModel):
+    pages: dict[str, int] = Field(max_length=500)        # page number to account, 0 for a page without transactions
 
 
 class RowFix(BaseModel):
@@ -92,6 +99,7 @@ class RowFix(BaseModel):
     part: int = 0
     from_line: int | None = None                     # for a missed row: where it stands in the document
     skip: bool = False
+    section: str | None = None                       # the part of the document it belongs to
     date: str | None = Field(None, pattern=DAY)
     amount: int | None = Field(None, ge=-10**12, le=10**12)
     merchant: str | None = Field(None, min_length=1, max_length=200)
@@ -108,6 +116,8 @@ class Account(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     type: str = Field("checking", pattern="^(checking|savings|cash|credit|loan|investment)$")
     currency: str = Field("USD", pattern="^[A-Z]{3}$")
+    institution: str | None = Field(None, max_length=80)
+    last4: str | None = Field(None, pattern=r"^(\d{4})?$")
 
 
 class Asset(BaseModel):
@@ -212,6 +222,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             raise HTTPException(422, "That isn't a real date.")
 
+    def account_values(conn, body):
+        return body.model_dump(exclude={"institution"}) | {"institution_id": institutions.get_or_add(conn, body.institution), "last4": body.last4 or None}
+
     @app.get("/api/health")
     def health():
         return {"ok": True}
@@ -222,13 +235,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"owner": settings.owner, "currency": settings.currency,
                 "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "trips", "readings")),
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
-                "accounts": rows(conn, "SELECT id,name,type,currency FROM account WHERE archived=0 ORDER BY name"),
+                "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
+                "institutions": [r["name"] for r in rows(conn, "SELECT name FROM institution ORDER BY name")], "known_institutions": institutions.KNOWN,
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
                 "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
 
     # Documents
     @app.post("/api/sources")
-    def upload(files: list[UploadFile] = File(...), account_id: int | None = Form(None), asset_id: int | None = Form(None), conn=Db):
+    def upload(files: list[UploadFile] = File(...), account_id: int | None = Form(None), asset_id: int | None = Form(None),
+               institution: str | None = Form(None, max_length=80), conn=Db):
         known(conn, "account", account_id)
         known(conn, "asset", asset_id)
         out, limit = [], settings.max_upload_mb * 1024 * 1024
@@ -239,16 +254,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif not data:
                 out.append({"name": f.filename, "error": "The file is empty."})
             else:
-                out.append(ingest(conn, settings, f.filename or "file", data, account_id, asset_id))
+                out.append(ingest(conn, settings, f.filename or "file", data, account_id, asset_id, institution=institution))
         return out
 
     @app.get("/api/sources")
     def sources(conn=Db):
-        found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,a.name account,t.name asset,"
+        found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,COALESCE(a.name,(SELECT GROUP_CONCAT(COALESCE(x.name,c.label||' (no account yet)'),', ') FROM section c LEFT JOIN account x ON x.id=c.account_id WHERE c.source_id=s.id)) account,"
+                    "t.name asset,n.name institution,"
                     "(SELECT COUNT(DISTINCT r.id) FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=s.id AND l.status!='rejected') records,"
                     "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,"
                     "(SELECT path FROM location o WHERE o.source_id=s.id ORDER BY seen_at DESC LIMIT 1) at_path FROM source s LEFT JOIN account a ON a.id=s.account_id "
-                    "LEFT JOIN asset t ON t.id=s.asset_id WHERE s.kind!='typed' ORDER BY s.id DESC")
+                    "LEFT JOIN asset t ON t.id=s.asset_id LEFT JOIN institution n ON n.id=s.institution_id WHERE s.kind!='typed' ORDER BY s.id DESC")
         return [{**s, "outdated": outdated(s)} for s in found]
 
     @app.get("/api/sources/{source_id}")
@@ -284,14 +300,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/sources/{source_id}/document")
     def document(source_id: int, conn=Db):
         known(conn, "source", source_id)
-        return review.document(conn, source_id)
+        return review.document(conn, settings, source_id)
 
     @app.patch("/api/sources/{source_id}")
     def edit_source(source_id: int, body: SourceEdit, conn=Db):
         known(conn, "source", source_id)
         known(conn, "account", body.account_id)
         if body.account_id:
-            review.set_account(conn, settings, source_id, body.account_id)
+            review.set_account(conn, settings, source_id, body.account_id, body.section)
+        if body.institution is not None:
+            with decide(conn, "edit", "Changed a document's institution") as d:
+                d.update("source", source_id, institution_id=institutions.get_or_add(conn, body.institution))
         if body.trusted is not None:
             review.set_trusted(conn, source_id, body.trusted)
         return {"ok": True}
@@ -305,7 +324,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not body.opening_date or real_day(body.opening_date) >= closing_day:
                 raise HTTPException(422, "The opening date has to be before the closing date.")
             stated.insert(0, (body.opening_date, body.opening))
-        review.set_balances(conn, source_id, stated)
+        review.set_balances(conn, source_id, stated, body.section)
         return {"ok": True}
 
     @app.post("/api/sources/{source_id}/rows")
@@ -317,15 +336,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             data = {"date": real_day(body.date), "amount": body.amount, "merchant": body.merchant}
             if body.line is None and body.from_line:
                 data["from_line"] = body.from_line
+        elif body.line is not None and body.section:
+            data = {}
         else:
             raise HTTPException(422, "A row needs a date, a name and an amount.")
+        if body.section:
+            data["section"] = body.section
         return review.correct(conn, settings, source_id, body.line, body.part, data)
 
     @app.delete("/api/sources/{source_id}/rows")
-    def drop_corrections(source_id: int, conn=Db):
+    def drop_corrections(source_id: int, added: int | None = None, conn=Db):
         known(conn, "source", source_id)
-        conn.execute("DELETE FROM correction WHERE source_id=?", (source_id,))
+        conn.execute("DELETE FROM correction WHERE source_id=? AND (id=? OR ? IS NULL)", (source_id, added, added))
         return reread(conn, settings, source_id)
+
+    @app.put("/api/sources/{source_id}/pages")
+    def assign_pages(source_id: int, body: Pages, conn=Db):
+        known(conn, "source", source_id)
+        for page, account in body.pages.items():
+            if not page.isdigit():
+                raise HTTPException(422, "Pages are numbers.")
+            known(conn, "account", account or None)
+        return review.set_pages(conn, settings, source_id, body.pages)
+
+    def picture(conn, source_id):
+        known(conn, "source", source_id)
+        s = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+        path = find_original(conn, settings, s) if s["mime"] == "application/pdf" or s["mime"].startswith("image/") else None
+        if not path:
+            raise HTTPException(404, "There is no picture of this document.")
+        return s, str(path)
+
+    def image_reply(image):
+        return Response(locate.png(image), media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/sources/{source_id}/pages/{page}")
+    def page_picture(source_id: int, page: int, conn=Db):
+        s, path = picture(conn, source_id)
+        try:
+            image = locate.page_image(path, s["sha256"], page).copy()
+        except Exception:
+            raise HTTPException(404, "That page can't be shown.")
+        image.thumbnail((420, 560))
+        return image_reply(image)
+
+    @app.get("/api/sources/{source_id}/crop")
+    def crop(source_id: int, line: int, page: int | None = None, conn=Db):
+        """The bank's own print for one row."""
+        s, path = picture(conn, source_id)
+        first = 1
+        if s["mime"] == "application/pdf" and page:
+            first = one(conn, "SELECT MIN(json_extract(locator,'$.line')) n FROM record WHERE source_id=? AND json_extract(locator,'$.page')=?", source_id, page)["n"] or 1
+        try:
+            image = locate.crop(path, s["sha256"], page if s["mime"] == "application/pdf" else None, s["text"], line, first)
+        except Exception:
+            image = None
+        if not image:
+            raise HTTPException(404, "That row couldn't be found on the page.")
+        return image_reply(image)
 
     # Categories, many at once, one by one
     @app.post("/api/categories")
@@ -553,7 +621,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if one(conn, "SELECT id FROM account WHERE name=?", body.name):
             raise Conflict("There's already an account with that name.")
         with decide(conn, "add", f"Added account {body.name}") as d:
-            return {"id": d.insert("account", **body.model_dump())}
+            return {"id": d.insert("account", **account_values(conn, body))}
 
     @app.patch("/api/accounts/{account_id}")
     def edit_account(account_id: int, body: Account, conn=Db):
@@ -561,7 +629,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if one(conn, "SELECT id FROM account WHERE name=? AND id!=?", body.name, account_id):
             raise Conflict("There's already an account with that name.")
         with decide(conn, "edit", f"Edited account {body.name}") as d:
-            d.update("account", account_id, **body.model_dump())
+            d.update("account", account_id, **account_values(conn, body))
         return {"ok": True}
 
     @app.post("/api/accounts/{account_id}/estimate")

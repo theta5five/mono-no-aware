@@ -20,6 +20,7 @@ class Claim:
     extra: dict = field(default_factory=dict)     # fitid, category, notes
     lines: list = field(default_factory=list)     # [{description, quantity, amount}]
     account_key: str | None = None
+    account_id: int | None = None   # only when the user moved this row to another account
 
 
 @dataclass
@@ -29,6 +30,8 @@ class Parsed:
     claims: list = field(default_factory=list)
     balances: list = field(default_factory=list)  # [{as_of, amount, account_key}]
     accounts: dict = field(default_factory=dict)  # key -> {name, type, ref}
+    sections: list = field(default_factory=list)  # [{key, label, type, last4, account_id}] when a document covers several accounts
+    institution: str | None = None
     trips: list = field(default_factory=list)
     points: list = field(default_factory=list)    # [(at, lat, lon)]
     readings: list = field(default_factory=list)  # [(at, metric, value)]

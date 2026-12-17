@@ -1,5 +1,5 @@
 // Every screen except the review desk.
-import { amt, api, ask, categorySelect, distance, field, fromCents, groupsOf, h, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when } from './lib.js'
+import { amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when } from './lib.js'
 
 export const showItemsOf = source_id => Object.assign(state, { level: 'item', source_id, account_id: null, find: null, start: null, end: null, category: null, trust: 'all', sel: new Set() })
 const LEVELS = [['month', 'Months'], ['category', 'Categories'], ['item', 'Purchases'], ['line', 'Receipt lines']]
@@ -77,17 +77,18 @@ export function typeItem(app) {
 }
 
 const TYPES = [['checking', 'Checking'], ['savings', 'Savings'], ['cash', 'Cash'], ['credit', 'Credit card'], ['loan', 'Loan'], ['investment', 'Investment']].map(([id, name]) => ({ id, name }))
-export function accountForm(app, a) {
-  const f = { name: h('input', { value: a?.name || '', required: true }), type: pick(TYPES, a?.type || 'checking'), currency: h('input', { value: a?.currency || app.status.currency, maxlength: 3 }) }
-  ask(a ? `Edit ${a.name}` : 'Add an account', h('div', { class: 'fields' }, field('Name', 'a-n', f.name), field('Type', 'a-t', f.type), field('Currency', 'a-c', f.currency)), a ? 'Save' : 'Add account', async () => {
-    await api(a ? `/accounts/${a.id}` : '/accounts', { method: a ? 'PATCH' : 'POST', body: { name: f.name.value.trim(), type: f.type.value, currency: f.currency.value.toUpperCase() } }); await app.refresh()
+export function accountForm(app, a, done) {
+  const [inst, names] = institutionInput(app, a?.institution, 'Chase, a credit union, …')
+  const f = { name: h('input', { value: a?.name || '', required: true }), type: pick(TYPES, a?.type || 'checking'), currency: h('input', { value: a?.currency || app.status.currency, maxlength: 3 }), last4: h('input', { value: a?.last4 || '', maxlength: 4, pattern: '\\d{4}', inputmode: 'numeric', placeholder: '1234' }) }
+  ask(a?.id ? `Edit ${a.name}` : 'Add an account', [names, h('div', { class: 'fields' }, field('Institution', 'a-i', inst), field('Name', 'a-n', f.name), field('Type', 'a-t', f.type), field('Last 4 digits', 'a-l', f.last4), field('Currency', 'a-c', f.currency)), h('p', { class: 'sub' }, 'The institution and last 4 digits help the app see which account a statement is about.')], a?.id ? 'Save' : 'Add account', async () => {
+    const r = await api(a?.id ? `/accounts/${a.id}` : '/accounts', { method: a?.id ? 'PATCH' : 'POST', body: { name: f.name.value.trim(), type: f.type.value, currency: f.currency.value.toUpperCase(), institution: inst.value.trim() || null, last4: f.last4.value || null } }); await (done ? done(r.id) : app.refresh())
   })
 }
 export async function accountsView(app) {
   const list = await api('/accounts'), by = {}
   list.filter(a => a.estimate != null).forEach(a => (by[a.currency] ??= []).push(a))
   const why = a => !a.anchor ? 'No balance yet. Add a statement or type the current amount.' :
-    (a.anchor.basis === 'manual' ? `You typed ${plain(a.anchor.amount, a.currency)} for ${a.anchor.as_of}` : `${a.anchor.source_name} says ${plain(a.anchor.amount, a.currency)} on ${a.anchor.as_of}${a.anchor.status === 'confirmed' ? ', confirmed' : ', not confirmed'}`) +
+    (a.anchor.basis === 'manual' ? `You typed ${plain(a.anchor.amount, a.currency)} for ${a.anchor.as_of}` : `${a.anchor.source_name} says ${plain(a.anchor.amount, a.currency)} on ${a.anchor.as_of}${a.anchor.status === 'confirmed' ? ', confirmed' : a.trust === 'confirmed' ? '' : ', not confirmed'}`) +
     (a.since_count ? `, plus ${a.since_count} item(s) since then (${plain(a.since_amount, a.currency)})` : '')
   const cls = { confirmed: 'ink', unconfirmed: 'pencil', estimate: 'guess' }
   const typeIn = a => {
@@ -99,8 +100,8 @@ export async function accountsView(app) {
   }
   return [h('div', { class: 'head' }, h('h1', {}, 'Accounts'), h('span', { class: 'grow' }), h('button', { onclick: () => accountForm(app) }, 'Add an account')),
     h('div', { class: 'sum' }, Object.entries(by).map(([c, l]) => h('span', {}, 'All together ', amt(l.reduce((s, a) => s + a.estimate, 0), c, l.some(a => a.trust === 'estimate') ? 'guess' : l.some(a => a.trust !== 'confirmed') ? 'pencil' : 'ink')))),
-    list.length ? table(['Account', '>Now', 'Based on', 'Last activity', ''], list.map(a => h('tr', {}, h('td', {}, h('button', { class: 'link', onclick: () => accountForm(app, a) }, a.name)), h('td', { class: 'r' }, amt(a.estimate, a.currency, cls[a.trust])), h('td', {}, why(a), chainOf(a)), h('td', {}, a.last_activity || ''), h('td', {}, h('button', { onclick: () => typeIn(a) }, 'Type current amount')))))
-      : empty('No accounts yet', 'OFX and QFX files create their account for you. For CSV files, add the account first and choose it when you upload.')]
+    list.length ? table(['Institution', 'Account', '>Now', 'Based on', 'Last activity', ''], list.map(a => h('tr', {}, h('td', {}, a.institution || ''), h('td', {}, h('button', { class: 'link', onclick: () => accountForm(app, a) }, a.name), a.last4 && h('span', { class: 'sub' }, ` …${a.last4}`)), h('td', { class: 'r' }, amt(a.estimate, a.currency, cls[a.trust])), h('td', {}, why(a), chainOf(a)), h('td', {}, a.last_activity || ''), h('td', {}, h('button', { onclick: () => typeIn(a) }, 'Type current amount')))))
+      : empty('No accounts yet', 'OFX and QFX files create their account for you. For other files, add the account here, then choose it on the document’s page.')]
 }
 
 function chainOf(a) {
@@ -188,7 +189,7 @@ export async function documentsView(app) {
   }
   return [h('div', { class: 'head' }, h('h1', {}, 'Documents'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: app.addFiles }, 'Add files')),
     old.length > 0 && h('p', {}, `The app can now read more from ${old.length} of these. `, h('button', { onclick: () => again(old) }, 'Read them again')),
-    list.length ? table(['Name', 'Kind', 'About', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind), h('td', {}, when(s.occurred_at)), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again([s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
+    list.length ? table(['Name', 'Kind', 'About', 'Institution', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind), h('td', {}, when(s.occurred_at)), h('td', {}, s.institution || ''), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again([s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
       : empty('No documents yet', 'Drop files anywhere on this page. Files you add are copied. To leave files where they are, add their folder in Settings.')]
 }
 
@@ -237,50 +238,95 @@ export async function searchView(app, term) {
     d.observations.length > 0 && h('section', {}, h('h2', {}, 'Notes'), h('ul', {}, d.observations.map(o => h('li', {}, o.text))))]
 }
 
-// One document: what it adds, what it confirms, and whether it adds up.
+// One document: what it adds, what it confirms, and whether it adds up, account by account.
 export async function documentView(app, id) {
-  const d = await api(`/sources/${id}/document`), s = d.source, cur = s.currency || app.status.currency, now = s.account_id && (await api('/accounts')).find(a => a.id === s.account_id)
-  const acct = pick(app.status.accounts, s.account_id, 'Choose an account'), sure = h('input', { type: 'checkbox', id: 'd-t', checked: !!s.trusted })
-  const change = async (body, said) => { try { toast('Working…'); await api(`/sources/${id}`, { method: 'PATCH', body }); await app.refresh(); toast(said) } catch (e) { app.fail(e) } }
-  acct.onchange = () => acct.value && change({ account_id: +acct.value }, 'Account set. Matches and balances were worked out again.')
-  sure.onchange = () => change({ trusted: sure.checked }, sure.checked ? 'Marked as accurate' : 'No longer marked as accurate')
-  const both = d.items.filter(i => i.also), only = d.items.length - both.length, names = [...new Set(both.flatMap(i => i.also.split(',')))]
-  const debt = ['credit', 'loan'].includes(s.account_type), c = d.check, first = d.stated[0], last = d.stated.at(-1)
-  const balances = () => {
-    const show = b => b ? fromCents(debt ? -b.amount : b.amount) : '', two = d.stated.length > 1
-    const f = { od: h('input', { type: 'date', value: two ? first.as_of : '' }), o: h('input', { inputmode: 'decimal', value: two ? show(first) : '' }), cd: h('input', { type: 'date', required: true, value: last?.as_of || s.occurred_at?.slice(0, 10) || '' }), c: h('input', { inputmode: 'decimal', required: true, value: show(last) }) }
-    ask('Balances on this statement', [h('p', {}, `Copy them from the statement${debt ? ', as amounts owed' : ''}. The opening date is the day before the statement starts.`), h('div', { class: 'fields' }, field('Opening date', 'b-od', f.od), field('Opening', 'b-o', f.o), field('Closing date', 'b-cd', f.cd), field('Closing', 'b-c', f.c))], 'Save balances', async () => {
-      const o = f.o.value.trim() ? toCents(f.o.value) : undefined, e = toCents(f.c.value), sign = debt ? -1 : 1
-      if (e == null || o === null) throw new Error('Write the balances like 1234.50.')
-      await api(`/sources/${id}/balances`, { method: 'PUT', body: { closing_date: f.cd.value, closing: e * sign, ...(o !== undefined && { opening: o * sign, opening_date: f.od.value || null }) } }); await app.refresh()
-    })
-  }
-  const fix = (row, title, action) => {
-    const f = { date: h('input', { type: 'date', required: true, value: row.date || last?.as_of || '' }), who: h('input', { required: true, value: row.merchant || '' }), amount: h('input', { required: true, inputmode: 'decimal', value: row.amount == null ? '' : fromCents(row.amount) }), skip: h('input', { type: 'checkbox' }) }
-    ask(title, [row.text && h('pre', {}, row.text), h('div', { class: 'fields' }, field('Date', 'r-d', f.date), field('Who', 'r-w', f.who), field('Amount', 'r-a', f.amount)), h('p', { class: 'sub' }, 'Minus means money out. This changes only how the document is read, and is remembered if it is read again.'), row.line != null && h('p', {}, h('label', {}, f.skip, ' This isn’t a real transaction, leave it out'))], action, async () => {
-      const amount = toCents(f.amount.value); if (!f.skip.checked && !amount) throw new Error('Write the amount like -12.50.')
-      await post(`/sources/${id}/rows`, f.skip.checked ? { line: row.line, part: row.part || 0, skip: true } : { line: row.line ?? null, part: row.part || 0, from_line: row.from_line ?? null, date: f.date.value, merchant: f.who.value.trim(), amount }); await app.refresh(); toast('Corrected')
-    })
-  }
-  const turn = async i => { try { await post(`/sources/${id}/rows`, { line: i.line, part: i.part || 0, date: i.date, merchant: i.merchant, amount: i.amount }); await app.refresh(); toast('Turned around') } catch (e) { app.fail(e) } }
-  const clue = k => k.kind === 'turn' ? h('li', {}, `${k.merchant} on ${k.date} may have gone the other way. `, h('button', { onclick: () => turn(k) }, `Make it ${plain(k.amount, cur)}`))
-    : k.kind === 'add' ? h('li', {}, `${k.merchant}, ${plain(k.amount, cur)} on ${k.date}. ${k.text}. `, h('button', { onclick: () => fix(k, 'Add this row', 'Add row') }, 'Add it'))
-    : h('li', {}, `${k.amount ? 'This line has exactly that amount and wasn’t read as a row' : 'Line with a date and an amount that wasn’t read'}: `, h('span', { class: 'ink' }, k.text), ' ', h('button', { onclick: () => fix({ from_line: k.line, amount: k.amount, text: k.text, merchant: '' }, 'Add this row', 'Add row') }, 'Add it'))
-  const say = i => i.status === 'confirmed' ? 'You confirmed it' : i.status === 'rejected' ? 'Rejected' : i.held_for ? 'Maybe a duplicate' : i.accepted ? 'Taken as true' : 'Not confirmed'
+  const d = await api(`/sources/${id}/document`), s = d.source, many = d.sections.length > 1, all = d.sections.flatMap(x => x.items), statement = s.kind === 'statement'
+  const books = statement ? await api('/accounts') : []
+  const send = async (path, method, body, said) => { try { toast('Working…'); await api(`/sources/${id}${path}`, { method, body }); await app.refresh(); toast(said) } catch (e) { app.fail(e) } }
+  const sure = h('input', { type: 'checkbox', id: 'd-t', checked: !!s.trusted, onchange: e => send('', 'PATCH', { trusted: e.target.checked }, e.target.checked ? 'Marked as accurate' : 'No longer marked as accurate') })
+  const [inst, names] = institutionInput(app, s.institution, 'Which bank is this from?')
+  inst.onchange = () => send('', 'PATCH', { institution: inst.value.trim() }, 'Institution set')
+  const accounts = [...app.status.accounts].sort((a, b) => (b.institution === s.institution) - (a.institution === s.institution)).map(a => ({ id: a.id, name: a.institution && !a.name.includes(a.institution) ? `${a.name} (${a.institution})` : a.name }))
   return [h('div', { class: 'head' }, h('h1', {}, s.name), h('a', { href: `/api/sources/${id}/file`, target: '_blank' }, 'Open original'), h('span', { class: 'grow' }), h('button', { onclick: () => app.go('documents') }, 'All documents')),
     s.note && h('p', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note),
-    d.items.length > 0 && h('div', { class: 'fields' }, field('Account', 'd-a', acct), h('label', { for: 'd-t' }, 'Accurate'), h('div', {}, sure, h('small', { class: 'sub' }, ' Take everything in it as true, unless something conflicts'))),
-    s.kind === 'statement' && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Does it add up?'), h('button', { onclick: balances }, d.stated.length ? 'Correct the balances' : 'Type in the balances')),
-      c ? table(['', '>Amount'], [[`Opening, end of ${c.from}`, c.opening], [`${d.items.length} rows`, c.rows], [`Closing on ${c.to}`, c.closing]].map(([t, v]) => h('tr', {}, h('td', {}, t), h('td', { class: 'r' }, plain(v, cur))))) : h('p', {}, last ? `It states ${plain(last.amount, cur)} on ${last.as_of}, but no opening balance, so the rows can’t be checked.` : 'No balances were found in it.'),
-      c && h('p', { class: c.off ? 'warn' : 'ink' }, c.off ? `The rows miss the closing balance by ${plain(Math.abs(c.off), cur)}. ` : 'The rows lead exactly from the opening to the closing balance.'),
-      c?.off ? h('div', {}, h('h2', {}, 'What could explain it'), d.clues.length ? h('ul', {}, d.clues.map(clue)) : h('p', {}, 'No single row explains it. Compare the rows below with the original and correct any that differ.')) : '',
+    all.length > 0 && h('div', { class: 'fields' }, statement && [names, field('Institution', 'd-i', inst)], h('label', { for: 'd-t' }, 'Accurate'), h('div', {}, sure, h('small', { class: 'sub' }, ' Take everything in it as true, unless something conflicts'))),
+    all.length > 0 && h('div', { class: 'head' }, h('button', { onclick: () => app.go('sort', { source_id: id }) }, 'Go through them one by one'), h('button', { onclick: () => { showItemsOf(id); app.go('ledger') } }, 'Edit them together'),
+      d.corrections > 0 && h('button', { class: 'link', onclick: () => send('/rows', 'DELETE', null, 'Your corrections were removed') }, `Drop my ${d.corrections} correction(s)`)),
+    d.pages > 1 && pagesPart(app, d, accounts, send),
+    d.sections.map(x => accountPart(app, d, x, accounts, books.find(b => b.id === x.account_id), send, many))]
+}
+
+function pagesPart(app, d, accounts, send) {
+  const choices = Object.keys(d.page_map).length, picks = []
+  const open = choices || d.sections.some(x => x.check?.off) || d.sections.some(x => !x.check)
+  const body = h('div', {}, h('p', { class: 'sub' }, 'If the parts below are wrong, say which account each page is about. Choosing one also fills the pages after it.'), h('div', { class: 'pages' }, Array.from({ length: d.pages }, (_, n) => {
+    const p = pick([...accounts, { id: 0, name: 'No transactions' }], d.page_map[n + 1] ?? '', 'Choose…')
+    p.setAttribute('aria-label', `Account for page ${n + 1}`); picks.push(p)
+    p.onchange = () => { for (let k = n + 1; k < picks.length && !picks[k].dataset.set; k++) picks[k].value = p.value; p.dataset.set = '1' }
+    return h('figure', {}, h('a', { href: `/api/sources/${d.source.id}/file#page=${n + 1}`, target: '_blank' }, h('img', { src: `/api/sources/${d.source.id}/pages/${n + 1}`, alt: `Page ${n + 1}`, loading: 'lazy' })), h('figcaption', {}, `Page ${n + 1}`), p)
+  })), h('div', { class: 'head' }, h('button', { class: 'primary', onclick: () => {
+    if (picks.some(p => p.value === '')) return toast('Choose an account, or “No transactions”, for every page.')
+    send('/pages', 'PUT', { pages: Object.fromEntries(picks.map((p, n) => [n + 1, +p.value])) }, 'Pages sorted. Balances and matches were worked out again.')
+  } }, 'Use these pages'), choices > 0 && h('button', { onclick: () => send('/pages', 'PUT', { pages: {} }, 'Worked out by the app again') }, 'Let the app work it out')))
+  return h('details', { open: !!open }, h('summary', {}, `Pages and accounts (${d.pages} pages)`), body)
+}
+
+function accountPart(app, d, x, accounts, now, send, many) {
+  const s = d.source, id = s.id, cur = x.currency || app.status.currency, statement = s.kind === 'statement', c = x.check, last = x.stated.at(-1), debt = ['credit', 'loan'].includes(x.account_type)
+  const acct = pick([...accounts, { id: 'new', name: `Add ${x.new_name ? `“${x.new_name}”` : 'a new account'}…` }], x.account_id, 'Choose an account'), name = x.label || s.name
+  const place = account => send('', 'PATCH', { account_id: +account, ...(x.key && { section: x.key }) }, 'Account set. Matches and balances were worked out again.')
+  acct.onchange = () => {
+    if (acct.value !== 'new') return acct.value && place(acct.value)
+    acct.value = x.account_id ?? ''
+    const last4 = x.label?.match(/\b(\d{4})\b/)?.[1]
+    accountForm(app, { name: x.new_name || '', institution: s.institution, last4, type: /saving/i.test(x.label) ? 'savings' : /credit/i.test(x.label) ? 'credit' : /loan/i.test(x.label) ? 'loan' : 'checking' }, place)
+  }
+  const balances = () => {
+    const show = b => b ? fromCents(debt ? -b.amount : b.amount) : '', two = x.stated.length > 1, first = x.stated[0]
+    const f = { od: h('input', { type: 'date', value: two ? first.as_of : '' }), o: h('input', { inputmode: 'decimal', value: two ? show(first) : '' }), cd: h('input', { type: 'date', required: true, value: last?.as_of || s.occurred_at?.slice(0, 10) || '' }), c: h('input', { inputmode: 'decimal', required: true, value: show(last) }) }
+    ask(`Balances for ${name}`, [h('p', {}, `Copy them from the statement${debt ? ', as amounts owed' : ''}. The opening date is the day before the statement starts.`), h('div', { class: 'fields' }, field('Opening date', 'b-od', f.od), field('Opening', 'b-o', f.o), field('Closing date', 'b-cd', f.cd), field('Closing', 'b-c', f.c))], 'Save balances', async () => {
+      const o = f.o.value.trim() ? toCents(f.o.value) : undefined, e = toCents(f.c.value), sign = debt ? -1 : 1
+      if (e == null || o === null) throw new Error('Write the balances like 1234.50.')
+      await api(`/sources/${id}/balances`, { method: 'PUT', body: { section: x.key, closing_date: f.cd.value, closing: e * sign, ...(o !== undefined && { opening: o * sign, opening_date: f.od.value || null }) } }); await app.refresh()
+    })
+  }
+  const crop = (row, big) => row.line == null ? null : d.pictures && row.page !== undefined ? h('img', { class: big ? 'crop big' : 'crop', loading: 'lazy', alt: row.written || 'The row as printed', src: `/api/sources/${id}/crop?line=${row.line}${row.page ? `&page=${row.page}` : ''}`, onerror: e => e.target.replaceWith(h('code', {}, row.written || 'Not found on the page')) }) : h('code', {}, row.written)
+  const fix = (row, title, action) => {
+    const f = { date: h('input', { type: 'date', required: true, value: row.date || last?.as_of || '' }), who: h('input', { required: true, value: row.merchant || '' }), amount: h('input', { required: true, inputmode: 'decimal', value: row.amount == null ? '' : fromCents(row.amount) }), skip: h('input', { type: 'checkbox' }) }
+    ask(title, [row.written ? h('div', { class: 'cropbox' }, crop(row, true)) : row.text && h('pre', {}, row.text), h('div', { class: 'fields' }, field('Date', 'r-d', f.date), field('Who', 'r-w', f.who), field('Amount', 'r-a', f.amount)), h('p', { class: 'sub' }, 'Minus means money out. This changes only how the document is read, and is remembered if it is read again.'), row.line != null && h('p', {}, h('label', {}, f.skip, ' This isn’t a real transaction, leave it out'))], action, async () => {
+      const amount = toCents(f.amount.value); if (!f.skip.checked && !amount) throw new Error('Write the amount like -12.50.')
+      await post(`/sources/${id}/rows`, f.skip.checked ? { line: row.line, part: row.part || 0, skip: true } : { line: row.line ?? null, part: row.part || 0, from_line: row.from_line ?? null, section: x.key, date: f.date.value, merchant: f.who.value.trim(), amount }); await app.refresh(); toast('Corrected')
+    })
+  }
+  const clue = k => k.kind === 'turn' ? h('li', {}, `${k.merchant} on ${k.date} may have gone the other way. `, h('button', { onclick: () => send('/rows', 'POST', { line: k.line, part: k.part || 0, date: k.date, merchant: k.merchant, amount: k.amount }, 'Turned around') }, `Make it ${plain(k.amount, cur)}`))
+    : k.kind === 'add' ? h('li', {}, `${k.merchant}, ${plain(k.amount, cur)} on ${k.date}. ${k.text}. `, h('button', { onclick: () => fix(k, 'Add this row', 'Add row') }, 'Add it'))
+    : h('li', {}, `${k.amount ? 'This line has exactly that amount and wasn’t read as a row' : 'Line with a date and an amount that wasn’t read'}: `, h('span', { class: 'ink' }, k.text), ' ', h('button', { onclick: () => fix({ from_line: k.line, amount: k.amount, text: k.text, merchant: '' }, 'Add this row', 'Add row') }, 'Add it'))
+  const status = i => {
+    if (i.status === 'rejected') return h('span', { class: 'sub' }, 'Rejected')
+    if (i.held_for) return h('button', { class: 'link warn', onclick: () => app.go('review') }, 'Maybe a duplicate')
+    const good = i.status === 'confirmed'
+    return h('button', { class: `pass ${good ? 'good' : i.accepted ? 'fine' : ''}`, 'aria-pressed': String(good), title: good ? 'You marked this as good. Click to take it back' : i.accepted ? `${i.accepted}. Click to mark it good yourself` : 'Click to mark as good',
+      onclick: () => app.act(() => good ? post(`/items/${i.id}/reopen`) : post('/confirm', { ids: [i.id] }), good ? 'No longer marked as good' : `${i.doc_merchant} is good`) }, good ? '✓ Good' : i.accepted ? '✓ Taken as true' : i.unsure && !i.also ? 'In or out? Check' : 'Not confirmed')
+  }
+  const both = x.items.filter(i => i.also), only = x.items.length - both.length, files = [...new Set(both.flatMap(i => i.also.split(',')))]
+  return h('section', { class: many ? 'part' : '' }, many && h('h2', { class: 'partname' }, x.label),
+    (statement || x.account_id) && h('div', { class: 'fields' }, field('Account', `d-a${x.key || ''}`, acct), x.expected ? [h('span'), h('small', { class: 'sub' }, 'Expected from the document. Change it if it’s wrong.')] : ''),
+    statement && [h('div', { class: 'head' }, h('h2', {}, 'Does it add up?'), h('button', { onclick: balances }, x.stated.length ? 'Correct the balances' : 'Type in the balances')),
+      c ? h('p', {}, `${plain(c.opening, cur)} on ${c.from}, then ${x.items.length} row(s) making ${plain(c.rows, cur)}, should give ${plain(c.closing, cur)} on ${c.to}. `, h('b', { class: c.off ? 'warn' : 'goodtext' }, c.off ? `They miss it by ${plain(Math.abs(c.off), cur)}.` : 'They do, exactly.')) : h('p', {}, last ? `It states ${plain(last.amount, cur)} on ${last.as_of}, but no opening balance, so the rows can’t be checked.` : 'No balances were found in it.'),
+      c?.off ? h('div', {}, h('h2', {}, 'What could explain it'), x.clues.length ? h('ul', {}, x.clues.map(clue)) : h('p', {}, 'No single row explains it. Compare the rows below with the printed ones, and check that every page is about this account.')) : '',
       now?.estimate != null && h('p', {}, `${now.name} now: `, amt(now.estimate, cur, { confirmed: 'ink', unconfirmed: 'pencil', estimate: 'guess' }[now.trust]), ` (${plain(now.anchor.amount, cur)} on ${now.anchor.as_of}${now.since_count ? `, plus ${now.since_count} later item(s)` : ''})`),
-      !s.account_id && h('p', { class: 'warn' }, 'Choose an account above, so these balances can be used.')),
-    d.items.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'What it adds and confirms'), h('button', { onclick: () => app.go('sort', { source_id: id }) }, 'Go through them one by one'), h('button', { onclick: () => { showItemsOf(id); app.go('ledger') } }, 'Edit them together'), s.kind === 'statement' && h('button', { onclick: () => fix({}, 'Add a row that was missed', 'Add row') }, 'Add a missed row'), d.corrections > 0 && h('button', { class: 'link', onclick: async () => { try { await api(`/sources/${id}/rows`, { method: 'DELETE' }); await app.refresh(); toast('Your corrections were removed') } catch (e) { app.fail(e) } } }, `Drop my ${d.corrections} correction(s)`)),
-      h('p', {}, [both.length && `${both.length} confirm items also in ${names.join(', ')}.`, only && `${only} ${only === 1 ? 'is' : 'are'} only in this document.`].filter(Boolean).join(' ')),
-      table(['Date', 'As written', 'Also in', 'Category', 'Status', '>Amount', ''], d.items.map(i => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, h('td', {}, i.doc_date), h('td', {}, h('button', { class: 'link' }, i.doc_merchant)), h('td', {}, i.also || h('span', { class: 'sub' }, 'Only here')), h('td', {}, i.category), h('td', {}, i.unsure && !i.also ? h('span', { class: 'warn' }, 'Money in or out? Check it') : say(i)), h('td', { class: 'r' }, amt(i.doc_amount, i.currency, i.accepted || i.status === 'confirmed' ? 'ink' : 'pencil')), h('td', { onclick: e => e.stopPropagation() }, s.kind === 'statement' && i.line != null && !i.added && h('button', { class: 'link', onclick: () => fix({ line: i.line, part: i.part, date: i.doc_date, merchant: i.doc_merchant, amount: i.doc_amount }, 'Correct this row', 'Save') }, 'Correct')))))),
-    d.elsewhere.length > 0 && h('section', {}, h('h2', { class: 'warn' }, 'In the account for these dates, but not on this document'), table(['Date', 'Who', '>Amount'], d.elsewhere.map(i => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, h('td', {}, i.posted), h('td', {}, h('button', { class: 'link' }, i.merchant)), h('td', { class: 'r' }, amt(i.amount, i.currency, trustOf(i))))))),
-    s.mime === 'application/pdf' && h('details', {}, h('summary', { class: 'sub' }, 'Show the document here'), h('iframe', { class: 'sheet', src: `/api/sources/${id}/file`, title: s.name, loading: 'lazy' }))]
+      !x.account_id && h('p', { class: 'warn' }, 'Choose an account, so these balances can be used.')],
+    x.items.length > 0 && [h('div', { class: 'head' }, h('h2', {}, 'What it adds and confirms'), statement && h('button', { onclick: () => fix({}, 'Add a row that was missed', 'Add row') }, 'Add a missed row')),
+      h('p', {}, [both.length && `${both.length} confirm items also in ${files.join(', ')}.`, only && `${only} ${only === 1 ? 'is' : 'are'} only in this document.`].filter(Boolean).join(' ')),
+      table(['Date', 'As written', 'Also in', 'Category', 'Status', '>Amount', ...(many ? ['Account'] : []), 'In the document'], x.items.map(i => {
+        const part = many && pick(d.sections.map(y => ({ id: y.key, name: y.account || y.label })), x.key)
+        if (part) { part.setAttribute('aria-label', `Account for ${i.doc_merchant}`); part.onchange = () => send('/rows', 'POST', { line: i.line, part: i.part || 0, section: part.value }, 'Moved to the other account') }
+        return h('tr', {}, h('td', { class: 'nowrap' }, i.doc_date), h('td', {}, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.doc_merchant)), h('td', {}, i.also || h('span', { class: 'sub' }, 'Only here')),
+          h('td', {}, categoryBox(app, i.category, i.category_by === 'user', name => app.act(() => post('/bulk', { ids: [i.id], set: { category: name } }), `${i.doc_merchant} set to ${name}`))),
+          h('td', {}, status(i)), h('td', { class: 'r' }, amt(i.doc_amount, i.currency, i.accepted || i.status === 'confirmed' ? 'ink' : 'pencil')), many && h('td', { class: 'acct' }, i.added ? '' : part),
+          h('td', { class: 'print' }, i.line != null && !i.added && statement ? h('button', { class: 'cropbtn', title: 'Click to correct this row', onclick: () => fix({ line: i.line, page: i.page, part: i.part, written: i.written, date: i.doc_date, merchant: i.doc_merchant, amount: i.doc_amount }, 'Correct this row', 'Save') }, crop(i)) : i.added ? h('span', { class: 'sub' }, 'Added by you. ', h('button', { class: 'link', onclick: () => send(`/rows?added=${i.added}`, 'DELETE', null, 'Row removed') }, 'Remove it')) : crop(i)))
+      }))],
+    x.elsewhere.length > 0 && [h('h2', { class: 'warn' }, 'In the account for these dates, but not on this document'), table(['Date', 'Who', '>Amount'], x.elsewhere.map(i => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, h('td', {}, i.posted), h('td', {}, h('button', { class: 'link' }, i.merchant)), h('td', { class: 'r' }, amt(i.amount, i.currency, trustOf(i))))))])
 }
 
 export async function categoriesView(app) {

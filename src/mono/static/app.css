@@ -91,3 +91,15 @@ details td { white-space: nowrap; }
 .cat { padding: .1rem .5rem; margin-bottom: .3rem; text-align: left; } .cat.on { outline: 2px solid var(--ask); } .pickcats { columns: 16rem; } .sheet { width: 100%; height: 70vh; border: 0; background: #fff; }
 @media (max-width: 800px) { .sorter { grid-template-columns: 1fr; gap: 1rem; } }
 .fields input[type=checkbox] { width: auto; }
+
+:root { --good: #7fce9c; } @media (prefers-color-scheme: light) { :root { --good: #1b7a43; } }
+.goodtext { color: var(--good); } .nowrap { white-space: nowrap; }
+.pass { white-space: nowrap; padding: .05rem .5rem; border-style: dashed; color: var(--pencil); } .pass.fine { border-style: solid; color: var(--good); } .pass.good { background: var(--good); border: 1px solid var(--good); color: var(--ground); } .pass.good:hover { opacity: .85; background: var(--good); }
+.combo { position: relative; } .combobox { position: absolute; z-index: 4; top: 100%; left: 0; width: 21rem; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: .4rem; box-shadow: 0 6px 20px rgb(0 0 0 / .35); } .combobox.up { top: auto; bottom: 100%; } .combobox input { width: 100%; }
+.combolist { max-height: 15rem; overflow-y: auto; margin-top: .3rem; } .combolist > div { display: flex; justify-content: space-between; gap: 1rem; padding: .15rem .4rem; border-radius: 3px; cursor: pointer; } .combolist > div:hover, .combolist [aria-selected=true] { background: var(--raise); }
+.print { width: 34%; } .crop { display: block; max-width: 100%; height: auto; max-height: 4.2rem; object-fit: contain; object-position: left; border-radius: 3px; background: #fff; } .crop.big { max-height: none; width: 100%; } .cropbox { margin: .6rem 0; } .cropbtn { border: 0; padding: 0; display: block; width: 100%; text-align: left; } .cropbtn:hover { outline: 2px solid var(--ask); background: none; } .print code { font-size: .88em; color: var(--pencil); overflow-wrap: anywhere; }
+.part { border-top: 2px solid var(--rule); padding-top: 1rem; } .partname { font-size: 1.15rem; margin-bottom: .6rem; }
+.pages { display: flex; flex-wrap: wrap; gap: 1rem; margin: .6rem 0; } .pages figure { margin: 0; width: 10rem; } .pages img { width: 100%; min-height: 6rem; background: #fff; border-radius: 3px; } .pages select { width: 100%; }
+.scroll:has(.combobox) { overflow: visible; } details > summary { width: fit-content; }
+button.link { text-align: left; } td.acct select { width: 11rem; } td:has(> .combo) { min-width: 8.5rem; }
+.print { width: 36%; min-width: 18rem; }

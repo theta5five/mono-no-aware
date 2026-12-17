@@ -7,6 +7,8 @@
 | `correlate.py` | which records describe the same event, transfers, suggested categories |
 | `review.py` | the review desk and every decision |
 | `continuity.py` | balances and odometers over time, and everything under "Doesn't add up" |
+| `institutions.py` | recognising the institution and the likely account |
+| `locate.py` | finding and cropping a row on the printed page |
 | `trust.py` | what is taken as true without asking |
 | `categories.py` | the starting categories, their kinds, and the rules that suggest them |
 | `layout.py` | masked view of a document's layout |

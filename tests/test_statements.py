@@ -91,7 +91,8 @@ def pdf(monkeypatch):
 
 
 def doc(app, r):
-    return app.get(f"/api/sources/{r['source_id']}/document").json()
+    d = app.get(f"/api/sources/{r['source_id']}/document").json()
+    return d | d["sections"][0]
 
 
 def test_forgotten_account_can_be_set_later_and_the_balance_follows(app, checking, pdf):

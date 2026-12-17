@@ -93,7 +93,7 @@ def accounts(conn, today=None):
     """
     today = today or date.today().isoformat()
     out, fine = [], accepted(conn, today)
-    for a in rows(conn, "SELECT * FROM account WHERE archived=0 ORDER BY name"):
+    for a in rows(conn, "SELECT a.*, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY n.name IS NULL, n.name, a.name"):
         history = rows(conn, "SELECT b.*, s.name source_name FROM balance b LEFT JOIN source s ON s.id=b.source_id WHERE b.account_id=? "
                        "AND b.status!='rejected' ORDER BY as_of DESC, basis='statement' DESC, b.id DESC", a["id"])
         usable = anchors(conn, a["id"], today)
@@ -105,7 +105,7 @@ def accounts(conn, today=None):
         firm = bool(anchor and anchor["basis"] == "statement" and (anchor["status"] == "confirmed" or official(told_by) or told_by["trusted"])
                     and all(i["status"] == "confirmed" or i["id"] in fine for i in since))
         last = one(conn, "SELECT MAX(date) d FROM item WHERE account_id=?", a["id"])["d"]
-        out.append({**{k: a[k] for k in ("id", "name", "type", "currency")}, "anchor": anchor, "since_count": len(since),
+        out.append({**{k: a[k] for k in ("id", "name", "type", "currency", "last4", "institution")}, "anchor": anchor, "since_count": len(since),
                     "since_amount": moved, "estimate": anchor["amount"] + moved if anchor else None,
                     "trust": "none" if not anchor else "confirmed" if firm else "estimate" if anchor["basis"] == "manual" or any(i["approx"] for i in since) else "unconfirmed",
                     "last_activity": last, "history": history[:12],

@@ -61,7 +61,15 @@ Review also points out an odometer going backwards, two places too far apart in 
 
 ## Documents
 
-Each document has a page showing the balances it states, whether its rows lead from one to the other, which items it confirms and which only it mentions, and what is in the account for those dates but not on it. You can set its account there afterwards, correct the balances, or mark it accurate.
+Each document has a page showing the balances it states, whether its rows lead from one to the other, which items it confirms and which only it mentions, and what is in the account for those dates but not on it. You can set its account there, correct the balances, or mark it accurate.
+
+In its table you can change a category by typing part of its name, click a status to mark the row good, and click the picture of the printed row to correct it.
+
+### Institutions and accounts
+
+When adding files you give the institution, not the account. The account is worked out from the last 4 digits, from rows already known from another document, or from the type if only one fits. It is shown as "expected" until you choose one yourself.
+
+A statement that covers several accounts is split where each opening balance starts, and each part is checked separately. If that fails, choose the account for each page under "Pages and accounts". A single row can also be moved to the other account.
 
 ## Categories
 

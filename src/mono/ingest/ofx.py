@@ -34,6 +34,7 @@ def read_ofx(text):
             amount, when = cents(_tag(ledger[1], "BALAMT")), parse_date(_tag(ledger[1], "DTASOF"))
             if amount is not None and when:
                 out.balances.append({"as_of": when, "amount": amount, "account_key": key})
+    out.institution = _tag(text, "ORG") or None
     out.occurred_at = max((c.date for c in out.claims), default=None)
     if not out.claims and not out.balances:
         out.status, out.note = "unread", "No transactions or balance found in this OFX file."

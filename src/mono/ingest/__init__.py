@@ -9,12 +9,12 @@ import mimetypes
 import time
 from pathlib import Path
 
-from .. import correlate
+from .. import correlate, institutions
 from ..db import Conflict, insert, now, one, rows, transaction, update
 from ..prefs import prefs
 from .base import Claim, Parsed
 from .ofx import read_ofx
-from .paper import pdf_text, read_document
+from .paper import _describe, pdf_text, read_document
 from .photo import read_photo
 from .shared import read_shared
 from .tables import read_csv
@@ -24,7 +24,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 3, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 1}
+VERSIONS = {"photo": 1, "pdf": 4, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 1}
 ACTIVE = "l.status!='rejected'"
 
 
@@ -43,13 +43,13 @@ def _decode(data):
     return data.decode("latin-1")
 
 
-def read(name, data, settings, account_type=None, photo_text=True) -> Parsed:
+def read(name, data, settings, account_type=None, photo_text=True, page_map=None, types=None) -> Parsed:
     reader, order = reader_for(name), settings.date_order
     try:
         if reader == "photo":
             return read_photo(data, order, photo_text)
         if reader == "pdf" or data[:5] == b"%PDF-":
-            return read_document(pdf_text(data), order, account_type=account_type, name=name)
+            return read_document(pdf_text(data), order, account_type=account_type, name=name, page_map=page_map, types=types)
         if b"\0" in data[:2000]:
             return Parsed("document", status="unread", note="This file type can't be read yet. The original is kept.")
         text = _decode(data)
@@ -61,7 +61,7 @@ def read(name, data, settings, account_type=None, photo_text=True) -> Parsed:
             return shared
         if reader == "table":
             return read_csv(text, account_type, order)
-        return read_document([text], order, account_type=account_type, name=name)
+        return read_document(text.split("\f"), order, account_type=account_type, name=name, page_map=page_map, types=types)
     except Exception as e:                       # never lose a file because a reader failed
         return Parsed("document", status="unread", note=f"Couldn't be read ({type(e).__name__}). The original is kept.")
 
@@ -81,7 +81,7 @@ def original(conn, settings, source):
     return None
 
 
-def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=None, photo_text=True) -> dict:
+def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=None, photo_text=True, institution=None) -> dict:
     """at_path: the file stays where it is and only its details are recorded."""
     name = Path(name.replace("\\", "/")).name[:200] or "file"
     digest = hashlib.sha256(data).hexdigest()
@@ -104,10 +104,46 @@ def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=N
         source_id = insert(conn, "source", sha256=digest, name=name, kind=parsed.kind, size=len(data), added_at=now(),
                            mime=mimetypes.guess_type(name)[0] or "application/octet-stream", path=relative,
                            kept=int(at_path is None), account_id=account_id, asset_id=asset_id)
+        if parsed.kind == "statement":
+            update(conn, "source", source_id, institution_id=institutions.recognise(conn, _heading(name, parsed), institution or parsed.institution))
         counts = _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_text)
     return {"source_id": source_id, "duplicate": False, "name": name, "kind": parsed.kind, "status": parsed.status,
             "note": parsed.note, **counts,
-            "needs_account": parsed.kind == "statement" and not one(conn, "SELECT account_id a FROM source WHERE id=?", source_id)["a"]}
+            "needs_account": parsed.kind == "statement" and bool(unplaced(conn, source_id)), "institution": (one(conn, "SELECT n.name FROM source s JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id) or {}).get("name")}
+
+
+def _heading(name, parsed):
+    """Text where a bank may name itself. In an export, any bank named is just part of a transaction."""
+    return parsed.text if reader_for(name) in ("pdf", "text") else ""
+
+
+def unplaced(conn, source_id):
+    """Parts of a document without an account."""
+    parts = rows(conn, "SELECT * FROM section WHERE source_id=?", source_id)
+    if parts:
+        return [p for p in parts if not p["account_id"]]
+    return rows(conn, "SELECT id FROM source WHERE id=? AND account_id IS NULL", source_id)
+
+
+def _sections(conn, source_id, parsed, institution_id):
+    """Keep what the user chose for each part; fill in the likely account for the rest. {key: account_id}"""
+    old = {s["key"]: s for s in rows(conn, "SELECT * FROM section WHERE source_id=?", source_id)}
+    conn.execute("DELETE FROM section WHERE source_id=?", (source_id,))
+    chosen = {}
+    for s in parsed.sections:
+        was = old.get(s["key"])
+        if s.get("account_id"):
+            chosen[s["key"]] = (s["account_id"], 0)
+        elif was and was["account_id"] and was["label"] == s["label"]:
+            chosen[s["key"]] = (was["account_id"], was["expected"])
+    for s in parsed.sections:
+        if s["key"] not in chosen:
+            mine = [c for c in parsed.claims if c.account_key == s["key"]]
+            guess = institutions.expect(conn, mine, institution_id, s["type"], s["last4"], source_id, taken=[a for a, _ in chosen.values()])
+            chosen[s["key"]] = (guess, int(bool(guess)))
+        insert(conn, "section", source_id=source_id, key=s["key"], label=s["label"], type=s["type"], last4=s["last4"],
+               account_id=chosen[s["key"]][0], expected=chosen[s["key"]][1])
+    return {k: a for k, (a, _) in chosen.items()}
 
 
 def _account(conn, info, settings):
@@ -144,18 +180,33 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             accounts[key] = _account(conn, info, settings)
     if len(set(accounts.values())) == 1:
         update(conn, "source", source_id, account_id=next(iter(accounts.values())))
+    place_of = one(conn, "SELECT institution_id i FROM source WHERE id=?", source_id)["i"]
+    if place_of:
+        for a in accounts.values():
+            conn.execute("UPDATE account SET institution_id=? WHERE id=? AND institution_id IS NULL", (place_of, a))
+    if parsed.sections:
+        accounts = _sections(conn, source_id, parsed, place_of)
+        account_id = None
+        update(conn, "source", source_id, account_id=None)
+    else:
+        conn.execute("DELETE FROM section WHERE source_id=?", (source_id,))
+        if parsed.kind == "statement" and not account_id and not accounts:
+            about = _describe(parsed.text, 1) if reader_for(name) in ("pdf", "text") else {"type": None, "last4": None}
+            account_id = institutions.expect(conn, parsed.claims, place_of, about["type"], about["last4"], source_id)
+            update(conn, "source", source_id, account_id=account_id, expected=int(bool(account_id)))
 
     _apply_corrections(conn, source_id, parsed)
     before = rows(conn, f"SELECT * FROM record r WHERE source_id=? AND EXISTS (SELECT 1 FROM link l WHERE l.record_id=r.id AND {ACTIVE})", source_id)
     new = matched = replaced = same = 0
     fresh = []
     for c in parsed.claims:
-        acct = accounts.get(c.account_key, account_id)
+        acct = c.account_id or accounts.get(c.account_key, account_id)
         currency = c.extra.pop("currency", "") or (one(conn, "SELECT currency FROM account WHERE id=?", acct) or {}).get(
             "currency", settings.currency)
         data = {"date": c.date, "amount": c.amount, "merchant": c.merchant, "currency": currency, "account_id": acct,
                 "asset_id": asset_id, **c.extra}
-        where = {"line": c.line_no, "page": c.page} | ({"part": c.part} if c.part else {}) | ({"added": c.added} if c.added else {})
+        where = {"line": c.line_no, "page": c.page} | ({"part": c.part} if c.part else {}) | ({"added": c.added} if c.added else {}) | (
+            {"section": c.account_key} if parsed.sections else {})
         lines = [(l["description"], l["quantity"], l["amount"]) for l in c.lines]
         twin = next((r for r in before if json.loads(r["data"]) == data and json.loads(r["locator"]) == where
                      and _lines(conn, r["id"]) == lines), None)
@@ -170,7 +221,8 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
                            locator=json.dumps(where), data=json.dumps(data))
         for n, l in enumerate(c.lines):
             insert(conn, "line", record_id=record_id, ordinal=n, **l)
-        old = next((r for r in before if json.loads(r["locator"]) == where), None)
+        spot = lambda w: (w.get("line"), w.get("part", 0), w.get("added"))
+        old = next((r for r in before if spot(json.loads(r["locator"])) == spot(where)), None)
         if old:                                           # the same spot in the file, now read differently
             before.remove(old)
             link = one(conn, f"SELECT * FROM link l WHERE record_id=? AND {ACTIVE}", old["id"])
@@ -201,9 +253,9 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
                                      source_id, *k.values())
     for b in parsed.balances:
         acct = accounts.get(b["account_key"], account_id)      # may be unknown still; the balance waits for it
-        if not one(conn, "SELECT id FROM balance WHERE source_id=? AND status='confirmed' AND account_id IS ?", source_id, acct):
+        if not one(conn, "SELECT id FROM balance WHERE source_id=? AND status='confirmed' AND (account_id IS ? OR section IS ?)", source_id, acct, b["account_key"] if parsed.sections else "-"):
             insert(conn, "balance", account_id=acct, as_of=b["as_of"], amount=b["amount"], basis="statement",
-                   source_id=source_id, created_at=now())
+                   source_id=source_id, created_at=now(), section=b["account_key"] if parsed.sections else None)
     for t in parsed.trips:
         if not settled("trip", started_at=t["started_at"]):
             insert(conn, "trip", source_id=source_id, asset_id=asset_id, started_at=t["started_at"], ended_at=t["ended_at"],
@@ -217,17 +269,23 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
 
 
 def _apply_corrections(conn, source_id, parsed):
+    keys = [s["key"] for s in parsed.sections]
     for fix in rows(conn, "SELECT * FROM correction WHERE source_id=? ORDER BY id", source_id):
         data = json.loads(fix["data"])
         if fix["line"] is None or data.get("from_line"):
-            parsed.claims.append(Claim("bank", data["date"], data["amount"], data["merchant"], line_no=data.get("from_line"), added=fix["id"]))
+            if keys and data.get("section") not in keys:         # added before the document was split: go by where it stands
+                data["section"] = next((s["key"] for s in parsed.sections if s.get("lines") and s["lines"][0] <= (data.get("from_line") or 0) <= s["lines"][1]), keys[0])
+            parsed.claims.append(Claim("bank", data["date"], data["amount"], data["merchant"], line_no=data.get("from_line"), added=fix["id"], account_key=data.get("section") if keys else None))
             continue
         claim = next((c for c in parsed.claims if c.line_no == fix["line"] and c.part == fix["part"] and not c.added), None)
         if claim and data.get("skip"):
             parsed.claims.remove(claim)
         elif claim:
-            claim.date, claim.amount, claim.merchant, claim.confidence = data["date"], data["amount"], data["merchant"], 1.0
-            claim.extra.pop("direction_guessed", None)
+            if data.get("section") in keys:
+                claim.account_key = data["section"]            # the row belongs to the other account
+            if "amount" in data:
+                claim.date, claim.amount, claim.merchant, claim.confidence = data["date"], data["amount"], data["merchant"], 1.0
+                claim.extra.pop("direction_guessed", None)
     if parsed.kind == "statement" and len(parsed.balances) == 2 and parsed.note and "closing balance" in parsed.note:
         off = parsed.balances[1]["amount"] - parsed.balances[0]["amount"] - sum(c.amount for c in parsed.claims)
         if not off:
@@ -253,10 +311,15 @@ def reread(conn, settings, source_id, photo_text=True):
     if not path:
         raise Conflict("The original can't be found any more, or it has changed. What was read before still stands.")
     account = one(conn, "SELECT * FROM account WHERE id=?", source["account_id"]) if source["account_id"] else None
-    parsed = read(source["name"], path.read_bytes(), settings, account and account["type"], photo_text)
+    pages = {p: a for p, a in json.loads(source["page_map"] or "{}").items()}
+    kinds = {a["id"]: a["type"] for a in rows(conn, "SELECT id, type FROM account")}
+    types = kinds | {s["key"]: kinds[s["account_id"]] for s in rows(conn, "SELECT * FROM section WHERE source_id=? AND account_id IS NOT NULL", source_id)}
+    parsed = read(source["name"], path.read_bytes(), settings, account and account["type"], photo_text, pages or None, types)
     if parsed.status == "unread" and source["status"] == "read":
         raise Conflict(f"This time it couldn't be read, so nothing was changed. {parsed.note or ''}")
     with transaction(conn):
+        if parsed.kind == "statement" and not source["institution_id"]:
+            update(conn, "source", source_id, institution_id=institutions.recognise(conn, _heading(source["name"], parsed), parsed.institution))
         return _store(conn, settings, source_id, source["name"], parsed, source["account_id"], source["asset_id"], photo_text)
 
 

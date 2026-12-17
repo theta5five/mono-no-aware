@@ -3,7 +3,6 @@
 In suggested order. Numbers refer to the open questions in [[Architecture]].
 
 - [ ] Try the CSV, PDF and OBD2 readers on real files and fix what they miss
-- [ ] Statements that cover several accounts in one file
 - [ ] Questions with several candidates (3)
 - [ ] Predictions that are later matched to what happened (6), and pending transactions (7)
 - [ ] One decision for many items: wrong camera clocks, renaming a shop everywhere (5)

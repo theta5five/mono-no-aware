@@ -84,3 +84,37 @@ export function categorySelect(app, value, blank) {
   return h('select', { value: value ?? '' }, blank != null && h('option', { value: '' }, blank), !known && value && h('option', { value }, value), value !== 'Uncategorised' && blank == null && h('option', { value: 'Uncategorised' }, 'Uncategorised'),
     [...groupsOf(cats)].map(([name, list]) => h('optgroup', { label: name }, list.map(c => h('option', { value: c.name, class: c.used ? '' : 'idle' }, c.name + (c.parent ? '' : list.length > 1 ? ' (general)' : ''))))))
 }
+
+/** A category you can click to search and change in place. */
+export function categoryBox(app, value, checked, onpick) {
+  const wrap = h('div', { class: 'combo' }), open = h('button', { type: 'button', class: `link ${checked ? '' : 'sub'}`, 'aria-haspopup': 'listbox', title: checked ? 'Change the category' : 'Suggested. Click to choose' }, value)
+  let box
+  const close = () => { box?.remove(); box = null; document.removeEventListener('pointerdown', outside, true) }
+  const outside = e => { if (!wrap.contains(e.target)) close() }
+  const choose = name => { close(); onpick(name) }
+  open.onclick = () => {
+    if (box) return close()
+    const find = h('input', { type: 'search', placeholder: 'Find a category', 'aria-label': 'Find a category' }), list = h('div', { class: 'combolist', role: 'listbox' })
+    let hits = [], mark = 0
+    const light = () => hits.forEach((x, n) => { x.el.setAttribute('aria-selected', String(n === mark)); if (n === mark) x.el.scrollIntoView({ block: 'nearest' }) })
+    const draw = () => {
+      const w = find.value.trim().toLowerCase(), rank = c => c.name.toLowerCase().startsWith(w) ? 0 : c.name.toLowerCase().includes(w) ? 1 : 2
+      let cats = app.status.categories.filter(c => !w || c.name.toLowerCase().includes(w) || (c.parent || '').toLowerCase().includes(w))
+      if (w) cats = [...cats].sort((a, b) => rank(a) - rank(b))
+      else if (value !== 'Uncategorised') cats = [...cats.filter(c => c.name === value), ...cats.filter(c => c.name !== value)]
+      hits = cats.map(c => ({ c, el: h('div', { role: 'option', class: c.used ? '' : 'idle', onclick: () => choose(c.name) }, h('span', {}, c.name), h('small', { class: 'sub' }, c.parent ? c.parent : 'general', ' ', c.kind_says.toLowerCase())) }))
+      list.replaceChildren(...(hits.length ? hits.map(x => x.el) : [h('p', { class: 'sub' }, 'No category like that')])); mark = 0; light()
+    }
+    find.oninput = draw
+    find.onkeydown = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); open.focus() } else if (e.key === 'Enter') { e.preventDefault(); hits[mark] && choose(hits[mark].c.name) }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mark = Math.max(0, Math.min(hits.length - 1, mark + (e.key === 'ArrowDown' ? 1 : -1))); light() }
+    }
+    box = h('div', { class: 'combobox' }, find, list); wrap.append(box); draw(); find.focus()
+    if (box.getBoundingClientRect().bottom > innerHeight - 60) box.classList.add('up')
+    document.addEventListener('pointerdown', outside, true)
+  }
+  wrap.append(open)
+  return wrap
+}
+export const institutionInput = (app, value, placeholder) => [h('input', { list: 'inst', value: value || '', placeholder, maxlength: 80 }), h('datalist', { id: 'inst' }, [...new Set([...app.status.institutions, ...app.status.known_institutions])].map(n => h('option', { value: n })))]

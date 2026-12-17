@@ -1,5 +1,5 @@
 // Shell: navigation, the prompt bar, uploads, keyboard.
-import { $, api, ask, field, h, pick, post, toast } from './lib.js'
+import { $, api, ask, field, h, institutionInput, pick, post, toast } from './lib.js'
 import { sortKey, sortView } from './sort.js'
 import { move, nextUp, openItem, reviewView } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
@@ -51,21 +51,16 @@ function drawNav() {
 // Uploads
 function choose(files) {
   if (!files.length) return
-  const account = pick(app.status.accounts, '', 'Work it out from the file'), asset = pick(app.status.assets, '', 'Nothing in particular')
-  ask(files.length === 1 ? `Add ${files[0].name}` : `Add ${files.length} files`, [h('p', {}, 'Everything read from these starts unconfirmed. Anything already here is recognised and not added again.'), h('div', { class: 'fields' }, field('Account', 'u-a', account), field('For', 'u-f', asset)), h('p', { class: 'sub' }, 'CSV files and most statements don’t name their account. You can also choose it afterwards.')], 'Add', async () => {
+  const [inst, names] = institutionInput(app, '', 'Work it out from the file'), asset = pick(app.status.assets, '', 'Nothing in particular')
+  ask(files.length === 1 ? `Add ${files[0].name}` : `Add ${files.length} files`, [h('p', {}, 'Everything read from these starts unconfirmed. Anything already here is recognised and not added again.'), names, h('div', { class: 'fields' }, field('Institution', 'u-i', inst), field('For', 'u-f', asset)), h('p', { class: 'sub' }, 'The bank or card issuer these come from. Each file’s accounts are worked out from it where possible, and you can check them on the file’s page.')], 'Add', async () => {
     const form = new FormData(); [...files].forEach(f => form.append('files', f))
-    if (account.value) form.append('account_id', account.value)
+    if (inst.value.trim()) form.append('institution', inst.value.trim())
     if (asset.value) form.append('asset_id', asset.value)
     toast('Reading…')
     const results = await api('/sources', { method: 'POST', form }); arg = null; await app.refresh(); report(results)
   })
 }
-function accountFor(r) {
-  const acct = pick(app.status.accounts, '', 'Which account is it?')
-  acct.setAttribute('aria-label', `Account for ${r.name}`)
-  acct.onchange = async () => { if (!acct.value) return; try { await api(`/sources/${r.source_id}`, { method: 'PATCH', body: { account_id: +acct.value } }); await app.refresh(); toast(`${r.name} is in the account now`) } catch (e) { app.fail(e) } }
-  return h('div', {}, app.status.accounts.length ? acct : h('span', { class: 'warn' }, 'Add an account, then choose it on this document’s page.'))
-}
+const accountFor = r => h('div', {}, h('button', { type: 'button', class: 'link warn', onclick: () => { $('#dialog').close(); app.go('document', r.source_id) } }, 'Choose its account'))
 function report(results) {
   const say = r => r.error || r.message || [r.new && `${r.new} new`, r.matched && `${r.matched} matched to items you had`, r.trips && `${r.trips} trip(s)`].filter(Boolean).join(', ') || (r.status === 'read' ? 'Kept, nothing to extract' : '')
   $('#toast').replaceChildren()

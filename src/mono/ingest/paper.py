@@ -150,7 +150,7 @@ def _columns(line):
     return found if {1, -1} <= found.keys() else None
 
 
-def read_statement(pages, order="MDY", account_type=None, name="") -> Parsed | None:
+def read_statement(pages, order="MDY", account_type=None, name="", period=None) -> Parsed | None:
     """Printed statements: lines that start with a date and end with an amount.
 
     Money in or out is decided by the best clue there is: a sign, the running balance, the
@@ -159,6 +159,8 @@ def read_statement(pages, order="MDY", account_type=None, name="") -> Parsed | N
     text = "\n".join(pages)
     card = account_type == "credit" or (account_type is None and bool(CARD.search(text)))
     start, closing = _period(text, order, name)
+    if period and not (start and closing):                      # one account's part: the dates may stand elsewhere
+        start, closing = period
     year = int(closing[:4]) if closing else None
     opening_amount, closing_amount = _stated(text, OPENING), _stated(text, CLOSING)
     out = Parsed("statement", text=text, occurred_at=closing)
@@ -228,11 +230,11 @@ def read_statement(pages, order="MDY", account_type=None, name="") -> Parsed | N
         out.claims.append(claim)
         if inferred and not guessed:
             weak.append(claim)
-    if len(out.claims) < 2 and not (out.claims and closing_amount is not None):
+    if len(out.claims) < 2 and not (out.claims and closing_amount is not None) and not (period and (out.claims or None not in (opening_amount, closing_amount))):
         return None
     if closing and closing_amount is not None:
         owed = -1 if card else 1
-        first = start or min(c.date for c in out.claims)
+        first = start or min((c.date for c in out.claims), default=closing)
         before = (date.fromisoformat(first) - timedelta(days=1)).isoformat()
         if opening_amount is not None:
             settled = _settle_guesses(out.claims, weak, (closing_amount - opening_amount) * owed)
@@ -304,9 +306,103 @@ def _settle_guesses(claims, weak, change):
     return len(turned)
 
 
-def read_document(pages, order="MDY", fallback_date=None, account_type=None, name="") -> Parsed:
+HEADING = re.compile(r"account|acct|savings|checking|\bshare\b|money market|certificate|\bCD\b|credit card|line of credit|\bloan\b", re.I)
+KINDS = [("credit", r"credit card|\bvisa\b|mastercard"), ("loan", r"\bloan\b|line of credit|mortgage"), ("savings", r"savings|money market|certificate|\bshare(?! draft)\b"), ("checking", r"checking|share draft|draft")]
+NUMBER = re.compile(r"(?:account|acct|share|suffix|ending in|number|no\.?|#)[^\n\d]{0,30}([\dXx*•.\-]{0,24}\d{4})(?!\d|[./-]\d)", re.I)
+
+
+def _adds_up(p):
+    return bool(p) and len(p.balances) == 2 and p.balances[1]["amount"] - p.balances[0]["amount"] == sum(c.amount for c in p.claims)
+
+
+def _only(pages, keep):
+    """The same pages with every other line blanked, so line numbers still point at the right place.
+
+    Blank means a space: an empty last line would be dropped, and every later number would slip.
+    """
+    out, n = [], 0
+    for page in pages:
+        lines = page.splitlines() or [""]
+        out.append("\n".join((l or " ") if keep(n + k) else " " for k, l in enumerate(lines)))
+        n += len(lines)
+    return out
+
+
+def _describe(text, n):
+    top = [l for l in text.splitlines() if l.strip()][:14]
+    kind = next((k for l in top for k, p in KINDS if re.search(p, l, re.I)), None)
+    number = next((m[1][-4:] for l in top if (m := NUMBER.search(l))), None)
+    return {"type": kind, "last4": number, "label": " ".join(filter(None, [(kind or "account").capitalize(), number or (None if kind else str(n))]))}
+
+
+def _parts(pages):
+    """Line ranges that each start with an opening balance of their own."""
+    lines = [l for page in pages for l in (page.splitlines() or [""])]
+    starts, amount, floor = [], None, 0
+    for n, l in enumerate(lines):
+        if not OPENING.search(l) or len(l) > 220:
+            continue
+        stated = _stated("\n".join(lines[n:n + 4]), OPENING)
+        if stated is None or stated == amount:
+            continue
+        # The part begins at its heading, a few lines above, but below the previous part's last figure.
+        begin = n
+        for back in range(n - 1, max(floor, n - 15) - 1, -1):
+            if back <= floor or (MONEY.search(lines[back]) and not HEADING.search(lines[back])):
+                break
+            if HEADING.search(lines[back]):
+                begin = back
+        starts.append(begin)
+        amount, floor = stated, n
+    return [(a, b) for a, b in zip(starts, [*starts[1:], len(lines)])]
+
+
+def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None, types=None) -> Parsed | None:
+    """A printed statement, split by account when it covers several."""
+    types, text = types or {}, "\n".join(pages)
+    period = _period(text, order, name)
+    if page_map:                                                # the user said which page is whose
+        found, starts, n = [], [], 0
+        for page in pages:
+            size = len(page.splitlines() or [""])
+            starts.append(range(n, n + size))
+            n += size
+        for account in dict.fromkeys(v for _, v in sorted(page_map.items(), key=lambda x: int(x[0])) if v):
+            mine = {n for p, v in page_map.items() if v == account and int(p) <= len(starts) for n in starts[int(p) - 1]}
+            only = _only(pages, mine.__contains__)
+            part = read_statement(only, order, types.get(account), name, period)
+            found.append((f"a{account}", _describe("\n".join(only), len(found) + 1) | {"account_id": account}, part or Parsed("statement")))
+    else:
+        whole = read_statement(pages, order, account_type, name)
+        ranges = [] if not whole or _adds_up(whole) else _parts(pages)
+        found = []
+        for k, (a, b) in enumerate(ranges, start=1):
+            only = _only(pages, range(a, b).__contains__)
+            part = read_statement(only, order, types.get(f"s{k}"), name, period)
+            if part and (part.claims or not any(p.balances and [x["amount"] for x in p.balances] == [x["amount"] for x in part.balances] for _, _, p in found)):
+                found.append((f"s{k}", _describe("\n".join(only), k) | {"lines": (a + 1, b)}, part))
+        if len(found) < 2 or not any(_adds_up(p) and p.claims for _, _, p in found):
+            return whole
+    out = Parsed("statement", text=text, occurred_at=period[1])
+    labels = [d["label"] for _, d, _ in found]
+    for k, (key, about, part) in enumerate(found):
+        if labels.count(about["label"]) > 1:
+            about["label"] += f" (part {k + 1})"
+        out.sections.append({"key": key, **about})
+        for c in part.claims:
+            c.account_key = key
+        out.claims += part.claims
+        out.balances += [b | {"account_key": key} for b in part.balances]
+    good = sum(_adds_up(p) for _, _, p in found)
+    out.note = (f"It covers {len(found)} accounts. " if len(found) > 1 else "") + (
+        "The rows add up for each." if good == len(found) else f"The rows add up for {good} of {len(found)}.")
+    return out
+
+
+def read_document(pages, order="MDY", fallback_date=None, account_type=None, name="", page_map=None, types=None) -> Parsed:
+    pages = [p.rstrip() for p in pages]
     text = "\n".join(pages)
-    found = read_statement(pages, order, account_type, name) or read_receipt(text, order, fallback_date)
+    found = read_accounts(pages, order, account_type, name, page_map, types) or read_receipt(text, order, fallback_date)
     if found:
         return found
     when = next((d for m in DATE.finditer(text) if (d := parse_date(m[0], order))), fallback_date)
