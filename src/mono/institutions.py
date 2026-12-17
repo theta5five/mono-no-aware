@@ -35,8 +35,10 @@ def recognise(conn, text, given=None):
 def expect(conn, claims, institution_id=None, kind=None, last4=None, source_id=None, taken=()):
     """The account a set of rows probably belongs to, or None when it isn't clear."""
     every = [a for a in rows(conn, "SELECT * FROM account WHERE archived=0") if a["id"] not in taken]
+    for a in every:                                             # "Savings 7731" tells its number in its name
+        a["last4"] = a["last4"] or ((m := re.search(r"(?<!\d)(\d{4})$", a["name"])) and m[1])
     near = [a for a in every if institution_id and a["institution_id"] == institution_id]
-    if last4 and len(hit := [a for a in (near or every) if a["last4"] == last4 or re.search(rf"(?<!\d){last4}$", a["name"])]) == 1:
+    if last4 and len(hit := [a for a in (near or every) if a["last4"] == last4]) == 1:
         return hit[0]["id"]
     pool = [a for a in every if not (last4 and a["last4"] and a["last4"] != last4) and not (
         institution_id and a["institution_id"] and a["institution_id"] != institution_id)]
@@ -54,5 +56,6 @@ def expect(conn, claims, institution_id=None, kind=None, last4=None, source_id=N
     ranked = sorted(((n, a["id"]) for a in pool if (n := score.get(a["id"], 0))), reverse=True)
     if ranked and ranked[0][0] >= max(1, len(claims) * .4) and (len(ranked) == 1 or ranked[0][0] >= ranked[1][0] * 2):
         return ranked[0][1]
+    near = [a for a in near if a in pool]
     mine = [a for a in near if not kind or a["type"] == kind] or ([a for a in pool if a["type"] == kind] if kind else [])
     return mine[0]["id"] if len(mine) == 1 else None

@@ -250,21 +250,6 @@ def suggest_category(conn, d, picked=None):
     return BANK_NAMES.get(given.lower()) or known.get(given.lower()) or given or UNKNOWN
 
 
-def suggest_again(conn, writer=None):
-    """Refresh suggestions the user hasn't decided on, after they teach the app something."""
-    picked = _chosen(conn)
-    paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
-    for i in rows(conn, "SELECT i.*, (SELECT r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' "
-                  "ORDER BY json_extract(r.data,'$.category') IS NULL LIMIT 1) data FROM item i WHERE status IN ('confirmed','unconfirmed') "
-                  "AND json_extract(basis,'$.category')='suggested'"):
-        if i["id"] in paired:
-            continue
-        told = json.loads(i["data"] or "{}")
-        new = suggest_category(conn, {**told, "merchant": i["merchant"], "amount": i["amount"]}, picked)
-        if new != i["category"]:
-            (writer.update if writer else lambda t, n, **v: update(conn, t, n, **v))("item", i["id"], category=new)
-
-
 def refresh(conn, item_id, writer=None):
     """Re-pick working values for an unconfirmed item. Confirmed items never change here."""
     item = one(conn, "SELECT * FROM item WHERE id=?", item_id)

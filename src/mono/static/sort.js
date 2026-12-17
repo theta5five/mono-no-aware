@@ -53,10 +53,11 @@ export async function sortView(app, arg) {
   keys = e => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== '/') box.focus(); else if (e.key === 'PageDown') { e.preventDefault(); to(1) } else if (e.key === 'PageUp') { e.preventDefault(); to(-1) } }
   draw()
   const tick = (key, text) => h('p', {}, h('label', {}, h('input', { type: 'checkbox', checked: state[key], onchange: e => { state[key] = e.target.checked } }), ' ' + text))
+  const byRule = b.item.rule ? h('p', { class: 'sub' }, 'Suggested by your rule ', h('button', { class: 'link', onclick: () => app.go('rule', { id: b.item.rule.id }) }, b.item.rule.name), '.') : null
   const status = i.status === 'confirmed' ? 'You confirmed it.' : i.accepted ? `Taken as true. ${i.accepted}.` : 'Not confirmed: only one source so far, or something conflicts.'
   setTimeout(() => { if (document.contains(box) && matchMedia('(pointer: fine)').matches) box.focus() }, 0)
   return [head, h('p', { class: 'sub' }, `${at + 1} of ${list.length}`), h('div', { class: 'sorter' },
-    h('div', {}, h('h1', {}, i.merchant), h('p', { class: 'big' }, amt(i.amount, i.currency, trustOf({ ...i, true: !!i.accepted })), ' ', kindTag(b.item.kind)), h('p', {}, i.date, i.account ? `, ${i.account}` : h('span', { class: 'warn' }, ', no account')), h('p', { class: 'sub' }, status),
+    h('div', {}, h('h1', {}, i.merchant), h('p', { class: 'big' }, amt(i.amount, i.currency, trustOf({ ...i, true: !!i.accepted })), ' ', kindTag(b.item.kind)), h('p', {}, i.date, i.account ? `, ${i.account}` : h('span', { class: 'warn' }, ', no account')), h('p', { class: 'sub' }, status), byRule,
       b.evidence.filter(e => e.link_status !== 'rejected').map(e => h('div', { class: 'doc' }, h('header', {}, h('b', {}, e.role === 'typed' ? 'Typed by you' : e.source_name), e.role !== 'typed' && h('a', { href: `/api/sources/${e.source_id}/file`, target: '_blank' }, 'Open original')), e.excerpt.length > 0 && h('pre', {}, e.excerpt.map(l => l.hit ? h('span', { class: 'hit' }, l.text) : l.text + '\n')))),
       b.history.length > 0 && h('p', { class: 'sub' }, `Before: ${b.history.slice(0, 4).map(x => `${x.date} ${x.category}`).join('; ')}`),
       alike.length > 0 && tick('also', `Do the same for ${alike.length} more from this shop`), i.status !== 'confirmed' && !i.accepted && tick('confirm', 'Also confirm that it happened'),

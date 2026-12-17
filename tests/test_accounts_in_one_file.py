@@ -220,3 +220,9 @@ def test_rows_added_before_the_split_stay_visible_and_removable(app, joint, monk
     assert first["check"]["off"] == 100 and len(first["items"]) == 4
     app.delete(f"/api/sources/{r['source_id']}/rows", params={"added": extra["added"]})
     assert [s["check"]["off"] for s in doc(app, r)["sections"]] == [0, 0] and all(i["true"] for i in app.items())
+
+
+def test_a_different_number_is_never_expected(app):
+    app.ok("/api/accounts", {"name": "Savings 7731", "type": "savings", "institution": "Example Credit Union"})
+    d = doc(app, app.send_file("Statement.pdf", make_pdf([CHECKING, SAVINGS]), institution="Example Credit Union"))
+    assert [s["account_id"] for s in d["sections"]] == [None, None]

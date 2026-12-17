@@ -34,7 +34,7 @@ def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source
         i["kind"] = kind_of(table, i["category"], i["amount"])
         i["accepted"] = fine.get(i["id"])
         i["true"] = i["status"] == "confirmed" or bool(i["accepted"])
-        i["sorted"] = json.loads(i["basis"]).get("category") == "user"
+        i["sorted"] = json.loads(i["basis"]).get("category") in ("user", "rule")
     return [i for i in found if i["true"]] if trust == "confirmed" else found
 
 

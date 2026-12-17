@@ -6,8 +6,9 @@ from datetime import date, timedelta
 from .assess import assess
 from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh, suggest_again
+from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh
 from .db import Conflict, decide, insert, now, one, rows, transaction, update
+from .rules import learn, recategorise
 from .trust import accepted, official
 
 FIELDS = ("date", "amount", "merchant", "category", "account_id", "asset_id")
@@ -89,6 +90,8 @@ def bundle(conn, item_id):
     history = [r for r in rows(conn, "SELECT id,date,amount,currency,merchant,category,status FROM item WHERE id!=? AND status IN "
                                "('confirmed','unconfirmed') ORDER BY date DESC LIMIT 3000", item_id) if merchant_key(r["merchant"]) == key][:6]
     judged = assess(conn, item, held)
+    if rule := item["basis"].get("rule"):
+        item["rule"] = one(conn, "SELECT id, name FROM rule WHERE id=?", rule)
     item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
              "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
@@ -132,6 +135,8 @@ def confirm(conn, item_ids, fields=None):
     first = get_item(conn, item_ids[0])
     label = f"Confirmed {first['merchant']}" if len(item_ids) == 1 else f"Confirmed {len(item_ids)} items"
     with decide(conn, "confirm", label) as d:
+        if fields and "category" in fields:
+            learn(conn, d, first, fields["category"])
         for i in item_ids:
             _confirm(conn, d, i, fields or {})
 
@@ -247,6 +252,7 @@ def remove_source(conn, settings, source_id, never_again=False):
                 conn.execute("UPDATE item SET category='Uncategorised' WHERE id=? AND status='unconfirmed'", (other,))
             conn.execute("DELETE FROM question WHERE a_id=? OR b_id=?", (i, i))
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
+            conn.execute("DELETE FROM rule_member WHERE item_id=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
         for t in ("record", "section", "correction", "analysis", "balance", "trip", "reading", "point", "location"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
@@ -269,12 +275,14 @@ def bulk(conn, item_ids, values, and_confirm=False):
     what = " and ".join(words[k] for k in values) or "nothing"
     with decide(conn, "edit", f"Set {what} on {len(items)} item(s)" if values else f"Confirmed {len(items)} items") as d:
         for i in items:
+            if "category" in values:
+                learn(conn, d, i, values["category"])
             if values:
                 d.update("item", i["id"], **values, basis=json.dumps(i["basis"] | {k: "user" for k in values}))
             if and_confirm:
                 _confirm(conn, d, i["id"], {})
         if "category" in values:
-            suggest_again(conn, d)
+            recategorise(conn, d)
 
 
 def to_sort(conn, show="category", source_id=None, account_id=None):
@@ -287,7 +295,7 @@ def to_sort(conn, show="category", source_id=None, account_id=None):
         where.append("i.account_id=?")
         args.append(account_id)
     if show == "category":
-        where.append("COALESCE(json_extract(i.basis,'$.category'),'')!='user'")
+        where.append("COALESCE(json_extract(i.basis,'$.category'),'') NOT IN ('user','rule')")
     found = rows(conn, f"SELECT i.*, a.name account FROM item i LEFT JOIN account a ON a.id=i.account_id WHERE {' AND '.join(where)} ORDER BY i.date DESC, i.id DESC", *args)
     if show == "unconfirmed":
         found = [i for i in found if i["status"] == "unconfirmed" and i["id"] not in fine]
@@ -297,6 +305,33 @@ def to_sort(conn, show="category", source_id=None, account_id=None):
 
 
 # Documents
+
+def badges(conn):
+    """{source_id: (state, words)} for the list of documents. pass, review, fail, or none when there's nothing to judge."""
+    from .ingest import unplaced
+    fine, out = accepted(conn), {}
+    lines, stated = {}, {}
+    for r in rows(conn, "SELECT r.source_id, json_extract(r.data,'$.date') date, json_extract(r.data,'$.amount') amount, json_extract(r.locator,'$.section') part, i.id, i.status, i.held_for "
+                  "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status!='merged'"):
+        lines.setdefault(r["source_id"], []).append(r)
+    for b in rows(conn, "SELECT * FROM balance WHERE source_id IS NOT NULL AND status!='rejected' ORDER BY as_of"):
+        stated.setdefault(b["source_id"], []).append(b)
+    guessed = {r["id"] for r in rows(conn, "SELECT id FROM source WHERE expected=1 UNION SELECT source_id FROM section WHERE expected=1")}
+    for s in rows(conn, "SELECT * FROM source WHERE kind!='typed'"):
+        mine, off = lines.get(s["id"], []), 0
+        parts = rows(conn, "SELECT key, account_id FROM section WHERE source_id=?", s["id"]) or [{"key": None, "account_id": None}]
+        for p in parts:
+            ends = [b for b in stated.get(s["id"], []) if p["key"] is None or b["section"] == p["key"] or (b["section"] is None and b["account_id"] and b["account_id"] == p["account_id"])]
+            if len(ends) > 1:
+                first, last = ends[0], ends[-1]
+                total = sum(r["amount"] for r in mine if (p["key"] is None or r["part"] == p["key"]) and first["as_of"] < r["date"] <= last["as_of"])
+                off += total != last["amount"] - first["amount"]
+        waiting = sum(r["status"] == "unconfirmed" and r["id"] not in fine for r in mine)
+        out[s["id"]] = (("fail", "Couldn't be read") if s["status"] == "unread" else ("fail", "Doesn't add up") if off else
+                        ("review", "Choose account") if s["kind"] == "statement" and unplaced(conn, s["id"]) else ("review", f"{waiting} to check") if waiting else
+                        ("review", "Check the account") if s["id"] in guessed else ("pass", "Passed") if mine else ("none", "Nothing to check"))
+    return out
+
 
 def _claims(conn, source_id):
     return rows(conn, "SELECT r.id record_id, l.id link_id, l.item_id FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=? AND l.status!='rejected'", source_id)

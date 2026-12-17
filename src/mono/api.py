@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, correlate, forecast, institutions, ledger, locate, review
+from . import assess, categories, correlate, forecast, institutions, ledger, locate, review, rules
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, undo
 from .ingest import ingest, look, original as find_original, outdated, reread
@@ -92,6 +92,42 @@ class Stated(BaseModel):
 
 class Pages(BaseModel):
     pages: dict[str, int] = Field(max_length=500)        # page number to account, 0 for a page without transactions
+
+
+class Rule(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    conditions: dict
+    expected: dict = {"mode": "any"}
+    category: str = Field(min_length=1, max_length=60)
+    asset_id: int | None = None
+    decides: bool = False
+    enabled: bool = True
+    belong: list[int] = Field([], max_length=20000)       # only when creating
+    exclude: list[int] = Field([], max_length=20000)
+
+
+class RulePreview(BaseModel):
+    id: int | None = None
+    conditions: dict
+    expected: dict = {"mode": "any"}
+    belong: list[int] = []
+    exclude: list[int] = []
+
+
+class Ids(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=20000)
+
+
+class Said(Ids):
+    belongs: bool | None = None
+
+
+class Aspects(BaseModel):
+    fields: list[str] = Field(min_length=1, max_length=20)
+
+
+class Move(BaseModel):
+    by: int = Field(ge=-1, le=1)
 
 
 class RowFix(BaseModel):
@@ -236,9 +272,125 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "trips", "readings")),
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
                 "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
-                "institutions": [r["name"] for r in rows(conn, "SELECT name FROM institution ORDER BY name")], "known_institutions": institutions.KNOWN,
+                "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
+                                     "FROM institution n ORDER BY used DESC, n.name"), "known_institutions": institutions.KNOWN,
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
                 "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
+
+    # Rules
+    def rule_values(conn, body):
+        conditions = rules.clean(body.conditions)
+        if "op" not in conditions or not rules.leaves(conditions):
+            raise Conflict("Add at least one condition. Without one, the rule would fit everything.")
+        known(conn, "asset", body.asset_id)
+        return {"name": body.name.strip(), "conditions": conditions, "expected": rules.clean_expected(body.expected), "category": body.category,
+                "asset_id": body.asset_id, "decides": int(body.decides), "enabled": int(body.enabled)}
+
+    @app.get("/api/rules")
+    def list_rules(conn=Db):
+        return rules.overview(conn)
+
+    @app.post("/api/rules")
+    def add_rule(body: Rule, conn=Db):
+        values = rule_values(conn, body)
+        for i in {*body.belong, *body.exclude}:
+            known(conn, "item", i)
+        with decide(conn, "rule", f"Added rule {values['name']}") as d:
+            new = rules.save(conn, d, values)
+            rules.say(conn, d, new, dict.fromkeys(body.belong), True)
+            rules.say(conn, d, new, [i for i in dict.fromkeys(body.exclude) if i not in set(body.belong)], False)
+            rules.recategorise(conn, d)
+        return {"id": new}
+
+    @app.post("/api/rules/preview")
+    def preview_rule(body: RulePreview, conn=Db):
+        conditions = rules.clean(body.conditions)
+        old = rules.load(conn, body.id)[0] if body.id and one(conn, "SELECT id FROM rule WHERE id=?", body.id) else None
+        said = old["said"] if old else {i: False for i in body.exclude} | {i: True for i in body.belong}
+        return rules.preview(conn, {"id": body.id, "position": old and old["position"], "conditions": conditions, "expected": rules.clean_expected(body.expected), "said": said})
+
+    @app.post("/api/rules/draft")
+    def draft_rule(body: Ids, conn=Db):
+        return rules.draft(conn, body.ids)
+
+    @app.put("/api/rules/{rule_id}")
+    def edit_rule(rule_id: int, body: Rule, conn=Db):
+        known(conn, "rule", rule_id)
+        values = rule_values(conn, body)
+        with decide(conn, "rule", f"Changed rule {values['name']}") as d:
+            rules.save(conn, d, values, rule_id)
+            rules.recategorise(conn, d)
+        return {"id": rule_id}
+
+    @app.delete("/api/rules/{rule_id}")
+    def delete_rule(rule_id: int, conn=Db):
+        known(conn, "rule", rule_id)
+        with decide(conn, "rule", f"Deleted rule {one(conn, 'SELECT name n FROM rule WHERE id=?', rule_id)['n']}") as d:
+            d.touch("rule", rule_id)
+            for m in rows(conn, "SELECT id FROM rule_member WHERE rule_id=?", rule_id):
+                d.touch("rule_member", m["id"])
+            conn.execute("DELETE FROM rule_member WHERE rule_id=?", (rule_id,))
+            conn.execute("DELETE FROM rule WHERE id=?", (rule_id,))
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.post("/api/rules/{rule_id}/enabled")
+    def switch_rule(rule_id: int, body: Answer, conn=Db):
+        known(conn, "rule", rule_id)
+        with decide(conn, "rule", f"Turned a rule {'on' if body.yes else 'off'}") as d:
+            d.update("rule", rule_id, enabled=int(body.yes))
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.post("/api/rules/{rule_id}/duplicate")
+    def copy_rule(rule_id: int, conn=Db):
+        """A copy starts switched off, so two rules don't compete while it is being changed."""
+        known(conn, "rule", rule_id)
+        old = rules.load(conn, rule_id)[0]
+        with decide(conn, "rule", f"Duplicated rule {old['name']}") as d:
+            new = rules.save(conn, d, {k: old[k] for k in ("conditions", "expected", "category", "asset_id", "decides")} | {"name": f"{old['name']} (copy)"[:120], "enabled": 0})
+        return {"id": new}
+
+    @app.post("/api/rules/{rule_id}/move")
+    def move_rule(rule_id: int, body: Move, conn=Db):
+        known(conn, "rule", rule_id)
+        order = [r["id"] for r in rows(conn, "SELECT id FROM rule ORDER BY position, id")]
+        at = order.index(rule_id)
+        to = max(0, min(len(order) - 1, at + body.by))
+        order.insert(to, order.pop(at))
+        with decide(conn, "rule", "Changed the order of rules") as d:
+            for n, i in enumerate(order, start=1):
+                d.update("rule", i, position=n)
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.post("/api/rules/{rule_id}/members")
+    def rule_members(rule_id: int, body: Said, conn=Db):
+        known(conn, "rule", rule_id)
+        for i in body.ids:
+            known(conn, "item", i)
+        with decide(conn, "rule", f"Answered about {len(body.ids)} item(s) for a rule") as d:
+            rules.say(conn, d, rule_id, body.ids, body.belongs)
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.get("/api/rules/{rule_id}/refine")
+    def refine_options(rule_id: int, conn=Db):
+        known(conn, "rule", rule_id)
+        return rules.refinements(conn, rules.load(conn, rule_id)[0])
+
+    @app.post("/api/rules/{rule_id}/refine")
+    def refine_rule(rule_id: int, body: Aspects, conn=Db):
+        known(conn, "rule", rule_id)
+        rule, every = rules.load(conn, rule_id)[0], rules.contexts(conn)
+        found = rules.aspects([every[i] for i, yes in rule["said"].items() if yes and i in every]) if any(rule["said"].values()) else {}
+        chosen = {f: found[f] for f in body.fields if f in found}
+        if not chosen:
+            raise Conflict("There's nothing to narrow there any more.")
+        with decide(conn, "rule", f"Refined rule {rule['name']}") as d:
+            d.update("rule", rule_id, conditions=json.dumps(rules.narrowed(rule["conditions"], chosen)))
+            rules.recategorise(conn, d)
+        return {"ok": True}
 
     # Documents
     @app.post("/api/sources")
@@ -265,7 +417,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,"
                     "(SELECT path FROM location o WHERE o.source_id=s.id ORDER BY seen_at DESC LIMIT 1) at_path FROM source s LEFT JOIN account a ON a.id=s.account_id "
                     "LEFT JOIN asset t ON t.id=s.asset_id LEFT JOIN institution n ON n.id=s.institution_id WHERE s.kind!='typed' ORDER BY s.id DESC")
-        return [{**s, "outdated": outdated(s)} for s in found]
+        judged = review.badges(conn)
+        return [{**s, "outdated": outdated(s), "badge": judged[s["id"]][0], "badge_says": judged[s["id"]][1]} for s in found]
 
     @app.get("/api/sources/{source_id}")
     def source(source_id: int, conn=Db):
@@ -413,7 +566,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with decide(conn, "edit", f"Changed category {old['name']}") as d:
             d.update("category", category_id, name=name, kind=body.kind, need=body.need)
             if name != old["name"]:
-                for table, column in (("item", "category"), ("line", "category"), ("category", "parent")):
+                for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("category", "parent")):
                     for r in rows(conn, f"SELECT id FROM {table} WHERE {column}=?", old["name"]):
                         d.update(table, r["id"], **{column: name})
         return {"ok": True}

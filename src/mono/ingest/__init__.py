@@ -265,6 +265,9 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
     for at, metric, value in parsed.readings:
         if not settled("reading", at=at, metric=metric):
             insert(conn, "reading", source_id=source_id, asset_id=asset_id, at=at, metric=metric, value=value)
+    if parsed.claims or before:
+        from ..rules import recategorise
+        recategorise(conn)
     return {"new": new, "matched": matched, "replaced": replaced, "same": same, "gone": len(before), "trips": len(parsed.trips)}
 
 

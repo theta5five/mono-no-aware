@@ -8,7 +8,7 @@ from pathlib import Path
 # Add files here, never edit old ones: 001 is version 1, 002 is version 2, and so on.
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
-          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution"}
+          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member"}
 
 
 def now() -> str:
@@ -36,10 +36,10 @@ def migrate(conn, backups=None):
         conn.executescript(f"BEGIN IMMEDIATE;\n{script.read_text()}\nPRAGMA user_version={number};\nCOMMIT;")
     if version < 3:
         from .categories import seed
-        from .correlate import suggest_again
+        from .rules import recategorise
         with transaction(conn):
             seed(conn)
-            suggest_again(conn)
+            recategorise(conn)
 
 
 @contextmanager
@@ -121,6 +121,8 @@ def undo(conn, decision_id):
         for c in reversed(changes):
             if c["before"] is None:
                 conn.execute(f"DELETE FROM {c['table']} WHERE id=?", (c["id"],))
+            elif c["after"] is None:                        # it was deleted
+                insert(conn, c["table"], **c["before"])
             else:
                 update(conn, c["table"], c["id"], **{k: v for k, v in c["before"].items() if k != "id"})
         update(conn, "decision", decision_id, undone_at=now())

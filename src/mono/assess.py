@@ -63,7 +63,7 @@ def assess(conn, item, held=None):
             exact = 50 if not span else 10 if f == "amount" or days_apart(*span) > 8 else 20
         out[f] = {"state": "known", "sure": sure, "exact": exact if f != "merchant" else None, "sources": len(origins)}
     known = item["category"] != UNKNOWN
-    by_user = item["basis"].get("category") == "user"
+    by_user = item["basis"].get("category") in ("user", "rule")
     out["category"] = {"state": "known" if known else "unknown", "sure": 0 if not known else 35 if by_user else 10}
     given = any(e["data"].get("account_id") == item["account_id"] for e in docs)
     out["account"] = ({"state": "known", "sure": 50 if confirmed and given else 30 if given else 35 if confirmed else 10} if item["account_id"] else

@@ -117,4 +117,25 @@ export function categoryBox(app, value, checked, onpick) {
   wrap.append(open)
   return wrap
 }
-export const institutionInput = (app, value, placeholder) => [h('input', { list: 'inst', value: value || '', placeholder, maxlength: 80 }), h('datalist', { id: 'inst' }, [...new Set([...app.status.institutions, ...app.status.known_institutions])].map(n => h('option', { value: n })))]
+/** Choose an institution or type a new one. The ones in use stay at the top, also while searching. */
+export function institutionInput(app, value, placeholder) {
+  const input = h('input', { value: value || '', placeholder, maxlength: 80, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' }), list = h('div', { class: 'insts', role: 'listbox', hidden: true }), wrap = h('div', { class: 'combo' }, input, list)
+  let hits = [], mark = -1, last = input.value
+  const used = app.status.institutions.filter(i => i.used).map(i => i.name), rest = [...app.status.institutions.filter(i => !i.used).map(i => i.name), ...app.status.known_institutions].filter((n, k, all) => !used.includes(n) && all.indexOf(n) === k).sort()
+  const done = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); if (input.value.trim() !== last.trim()) { last = input.value; wrap.onchange?.() } }
+  const take = name => { input.value = name; done() }
+  const light = () => hits.forEach((x, n) => { x.setAttribute('aria-selected', String(n === mark)); if (n === mark) x.scrollIntoView({ block: 'nearest' }) })
+  const draw = (all) => {
+    const w = all ? '' : input.value.trim().toLowerCase(), fit = names => names.filter(n => n.toLowerCase().includes(w)), make = n => h('div', { role: 'option', onpointerdown: e => { e.preventDefault(); take(n) } }, n), top = fit(used).map(make), others = fit(rest).map(make)
+    hits = [...top, ...others]; mark = -1
+    list.replaceChildren(...(top.length ? [h('small', {}, 'Yours'), ...top] : []), ...(others.length ? [h('small', {}, 'Others'), ...others] : []), ...(hits.length ? [] : [h('small', {}, 'New. It will be added.')]))
+    list.hidden = false; input.setAttribute('aria-expanded', 'true')
+  }
+  input.onfocus = input.onclick = () => list.hidden && draw(true); input.oninput = () => draw(); input.onblur = done
+  input.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) draw(true); mark = Math.max(0, Math.min(hits.length - 1, mark + (e.key === 'ArrowDown' ? 1 : -1))); light() }
+    else if (e.key === 'Enter' && !list.hidden) { if (hits[mark]) { e.preventDefault(); take(hits[mark].textContent) } else done() } else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); list.hidden = true }
+  }
+  Object.defineProperty(wrap, 'value', { get: () => input.value }); Object.defineProperty(wrap, 'id', { get: () => input.id, set: v => { input.id = v } })
+  return [wrap, null]
+}

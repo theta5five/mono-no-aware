@@ -77,6 +77,26 @@ Each has a group and a kind: income, expense, debt payment, saving, or transfer 
 
 Picking a category teaches the app: other items from that shop get it as a suggestion. **One by one** walks through what still needs one, using only the keyboard if you like. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name.
 
+## Rules
+
+A rule sets a category, and optionally what the purchase was for, on every transaction that fits, including files added later. It never says that a transaction happened, and never changes a category you picked. Rules are tried from top to bottom and the first that fits wins.
+
+**Conditions** can look at who, amount, money in or out, institution, account, day, weekday, month, date, the bank's own category, the document, receipts and their lines, notes, and what it's for. Each takes several values, meaning any of them, and can be turned into "is not". Groups combine them as all, any or none, and can sit inside each other.
+
+**Expected amount** is separate. Something that fits the conditions but not the amount is marked unusual and waits for your answer instead of getting the category.
+
+| Setting | Range allowed |
+|---|---|
+| A range I set | exactly that |
+| A percentage | smallest and largest from the year around it, with that much more either way |
+| Some of the spread | the same, widened by a multiple of the difference between them |
+
+With "allow the same again next year", the typical amount of the last year is compared with the year before. If it rose by 5, the range reaches 5 higher for each year ahead, while the old amount still fits. It needs two years of history.
+
+**Belongs and doesn't belong** are your answers. The expected amount learns only from those that belong. Choosing a category for an item a rule suggested counts as an answer too.
+
+**Refine** looks at the ones that belong and offers to narrow each aspect to what they have in common. You pick which. **Make a rule**, in the Ledger, works out the fewest conditions that fit the ticked transactions and no others. Any that are identical to a ticked one are left out one by one.
+
 ## How good is this
 
 Each field has three separate answers: how sure, how exact, and whether it is known at all. They are never mixed into one score. Copies of one receipt count as one source. A task then says what it needs, so the same item can be good enough for budgeting but not for taxes.

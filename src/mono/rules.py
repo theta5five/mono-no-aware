@@ -1,0 +1,537 @@
+"""The user's own rules for categories.
+
+Conditions are a tree. A group is {"op": "all" | "any" | "none", "of": [...]}; a condition is
+{"field", "test", "values": [...], "not": bool} and holds when any of its values does.
+
+Beside the conditions a rule can expect an amount, learned from the transactions the user said
+belong to it. Something that meets the conditions but not the expected amount is "unusual":
+shown to the user, not categorised.
+
+Rules only ever set a category. Whether a transaction happened is decided elsewhere.
+"""
+import json
+import re
+from datetime import date
+from statistics import median
+
+from .categories import UNKNOWN
+from .correlate import merchant_key, suggest_category, _chosen
+from .db import Conflict, now, one, rows
+from .db import update as plain_update
+
+LIVE = "i.status IN ('confirmed','unconfirmed')"
+TESTS = {
+    "who": {"contains": "contains", "is": "is exactly", "starts": "starts with", "shop": "is the shop", "pattern": "fits the pattern"},
+    "amount": {"between": "is", "exact": "is exactly"}, "way": {"is": "is"}, "institution": {"is": "is"}, "account": {"is": "is"}, "document": {"is": "is"}, "asset": {"is": "is"},
+    "bank_category": {"is": "is"}, "day": {"between": "is"}, "weekday": {"is": "is"}, "month": {"is": "is"}, "date": {"between": "is"},
+    "receipt": {"is": "is"}, "line": {"contains": "contains"}, "note": {"contains": "contains"},
+}
+LABELS = {"who": "who", "amount": "amount", "way": "money goes", "institution": "institution", "account": "account", "document": "document", "asset": "what it's for",
+          "bank_category": "the bank's own category", "day": "day of the month", "weekday": "weekday", "month": "month", "date": "date", "receipt": "receipt", "line": "a receipt line", "note": "your note"}
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+
+# Checking what comes in
+
+def clean(node, depth=0, count=None):
+    """A safe copy of a condition tree, or a Conflict that says what's wrong."""
+    count = count if count is not None else [0]
+    count[0] += 1
+    if depth > 6 or count[0] > 200:
+        raise Conflict("That rule is too large. Split it into two.")
+    if not isinstance(node, dict):
+        raise Conflict("That rule couldn't be understood.")
+    if "op" in node:
+        if node["op"] not in ("all", "any", "none") or not isinstance(node.get("of"), list):
+            raise Conflict("A group needs to be all, any or none.")
+        return {"op": node["op"], "of": [clean(n, depth + 1, count) for n in node["of"]]}
+    field, test, values = node.get("field"), node.get("test"), node.get("values")
+    if field not in TESTS or test not in TESTS[field]:
+        raise Conflict("That rule uses something this app doesn't know.")
+    if not isinstance(values, list) or not values or len(values) > 500:
+        raise Conflict(f"Fill in a value for “{LABELS[field]}”, or remove it.")
+    out = []
+    for v in values:
+        if test == "between":
+            low, high = (v if isinstance(v, list) and len(v) == 2 else (None, None))
+            kind = str if field == "date" else int
+            if (low is None and high is None) or any(x is not None and type(x) is not kind for x in (low, high)):
+                raise Conflict(f"Fill in the range for “{LABELS[field]}”.")
+            if field == "date":
+                for x in (low, high):
+                    try:
+                        x and date.fromisoformat(x)
+                    except ValueError:
+                        raise Conflict("That isn't a real date.")
+            if field == "day" and not all(x is not None and 1 <= x <= 31 for x in (low, high)):
+                raise Conflict("Days run from 1 to 31.")
+            if field != "day" and low is not None and high is not None and low > high:
+                low, high = high, low
+            out.append([low, high])
+        elif field in ("who", "bank_category", "line", "note"):
+            v = str(v).strip()[:200]
+            if not v:
+                continue
+            if test == "pattern":
+                try:
+                    re.compile(v)
+                except re.error as e:
+                    raise Conflict(f"The pattern “{v}” isn't valid: {e}.")
+            out.append(v)
+        elif field in ("way", "receipt"):
+            if v not in {"way": ("in", "out"), "receipt": ("yes", "no")}[field]:
+                raise Conflict("That rule couldn't be understood.")
+            out.append(v)
+        elif type(v) is int:
+            out.append(v)
+        else:
+            raise Conflict("That rule couldn't be understood.")
+    if not out:
+        raise Conflict(f"Fill in a value for “{LABELS[field]}”, or remove it.")
+    return {"field": field, "test": test, "values": out, "not": bool(node.get("not"))}
+
+
+def leaves(node):
+    return [x for n in node["of"] for x in leaves(n)] if "op" in node else [node]
+
+
+def clean_expected(e):
+    mode = (e or {}).get("mode", "any")
+    if mode not in ("any", "fixed", "percent", "spread"):
+        raise Conflict("Unknown kind of expected amount.")
+    out = {"mode": mode}
+    if mode == "any":
+        return out
+    for k in ("low", "high"):
+        if e.get(k) is not None:
+            out[k] = abs(int(e[k]))
+    if "low" in out and "high" in out and out["low"] > out["high"]:
+        out["low"], out["high"] = out["high"], out["low"]
+    if mode == "fixed":
+        if "low" not in out and "high" not in out:
+            raise Conflict("Fill in the expected amount.")
+        return out
+    size = float(e.get("percent" if mode == "percent" else "times") or 0)
+    if not 0 <= size <= (500 if mode == "percent" else 20):
+        raise Conflict("That allowance is out of range.")
+    out["percent" if mode == "percent" else "times"] = size
+    out["follow"] = bool(e.get("follow"))
+    return out
+
+
+# Testing
+
+def contexts(conn, ids=None):
+    """Everything rules can look at, for all live items, keyed by id."""
+    out = {}
+    for i in rows(conn, f"SELECT i.*, a.institution_id FROM item i LEFT JOIN account a ON a.id=i.account_id WHERE {LIVE} ORDER BY i.date DESC, i.id DESC"):
+        day = date.fromisoformat(i["date"])
+        out[i["id"]] = {"id": i["id"], "item": i, "names": {i["merchant"]}, "shops": {merchant_key(i["merchant"])}, "amount": abs(i["amount"]), "way": "in" if i["amount"] > 0 else "out",
+                        "account": {i["account_id"] or 0}, "institution": {i["institution_id"]} - {None}, "document": set(), "asset": {i["asset_id"] or 0}, "bank_category": set(), "day": day.day,
+                        "weekday": day.weekday(), "month": day.month, "date": i["date"], "receipt": "no", "lines": [], "notes": []}
+    for r in rows(conn, "SELECT l.item_id, r.source_id, r.role, json_extract(r.data,'$.merchant') who, json_extract(r.data,'$.category') cat, s.institution_id inst FROM link l JOIN record r ON "
+                  "r.id=l.record_id JOIN source s ON s.id=r.source_id WHERE l.status!='rejected'"):
+        if c := out.get(r["item_id"]):
+            c["names"].add(r["who"])
+            c["shops"].add(merchant_key(r["who"]))
+            c["document"].add(r["source_id"])
+            if r["inst"]:
+                c["institution"].add(r["inst"])
+            if r["cat"]:
+                c["bank_category"].add(r["cat"].lower())
+            if r["role"] == "receipt":
+                c["receipt"] = "yes"
+    for n in rows(conn, "SELECT l.item_id, n.description FROM line n JOIN link l ON l.record_id=n.record_id WHERE l.status!='rejected'"):
+        if c := out.get(n["item_id"]):
+            c["lines"].append(n["description"].lower())
+    for o in rows(conn, "SELECT item_id, text FROM observation WHERE item_id IS NOT NULL"):
+        if c := out.get(o["item_id"]):
+            c["notes"].append(o["text"].lower())
+    return out if ids is None else {i: out[i] for i in ids if i in out}
+
+
+def _within(x, pair, wraps=False):
+    low, high = pair
+    if wraps and low > high:                                    # the 28th to the 3rd
+        return x >= low or x <= high
+    return (low is None or x >= low) and (high is None or x <= high)
+
+
+def _holds(leaf, c):
+    field, test, values = leaf["field"], leaf["test"], leaf["values"]
+    if field == "who":
+        names = [n.lower() for n in c["names"]]
+        if test == "shop":
+            return bool(c["shops"] & set(values))
+        if test == "pattern":
+            return any(re.search(v, n, re.I) for v in values for n in names)
+        check = {"contains": lambda v, n: v in n, "is": lambda v, n: v == n.strip(), "starts": lambda v, n: n.startswith(v)}[test]
+        return any(check(v.lower(), n) for v in values for n in names)
+    if field == "amount":
+        return any(_within(c["amount"], v) for v in values) if test == "between" else c["amount"] in values
+    if field in ("day", "date"):
+        return any(_within(c[field], v, field == "day") for v in values)
+    if field in ("line", "note"):
+        return any(v.lower() in t for v in values for t in c[field + "s"])
+    if field == "bank_category":
+        return bool(c[field] & {v.lower() for v in values})
+    have = c[field]
+    return bool(have & set(values)) if isinstance(have, set) else have in values
+
+
+def holds(node, c):
+    if "op" in node:
+        results = (holds(n, c) for n in node["of"])
+        return all(results) if node["op"] == "all" else any(results) if node["op"] == "any" else not any(results)
+    return _holds(node, c) != node.get("not", False)
+
+
+def expected_range(expected, history, on):
+    """(low, high) in cents expected on a day, from [(day, size)] the user confirmed. None for either end means open.
+
+    percent: the past year's smallest and largest, with that much more allowed either way.
+    spread:  the same, widened by so many times the difference between them.
+    follow:  if amounts moved over the last year, the same move may happen again each year ahead.
+    """
+    mode = expected["mode"]
+    if mode == "any":
+        return None, None
+    if mode == "fixed" or not history:
+        return expected.get("low"), expected.get("high")
+    on = date.fromisoformat(on)
+    history = sorted((date.fromisoformat(d), a) for d, a in history)
+    near = [a for d, a in history if abs((on - d).days) <= 365] or [a for _, a in sorted(history, key=lambda h: abs((on - h[0]).days))[:3]]
+    low, high = min(near), max(near)
+    if mode == "percent":
+        low, high = low * (1 - expected["percent"] / 100), high * (1 + expected["percent"] / 100)
+    else:
+        delta = high - low
+        low, high = low - delta * expected["times"], high + delta * expected["times"]
+    last = history[-1][0]
+    if expected.get("follow") and on > last:
+        move = yearly_move(history)
+        years = -(-(on - last).days // 365)
+        low, high = low + min(0, move) * years, high + max(0, move) * years
+    return max(0, round(low)), round(high)
+
+
+def yearly_move(history):
+    """How much the usual amount changed from one year to the next. 0 until there are two years to compare."""
+    last = history[-1][0]
+    recent = [a for d, a in history if (last - d).days < 365]
+    before = [a for d, a in history if 365 <= (last - d).days < 730]
+    return round(median(recent) - median(before)) if recent and before else 0
+
+
+def load(conn, rule_id=None):
+    found = rows(conn, "SELECT * FROM rule WHERE id=? OR ? IS NULL ORDER BY position, id", rule_id, rule_id)
+    said = {}
+    for m in rows(conn, "SELECT * FROM rule_member"):
+        said.setdefault(m["rule_id"], {})[m["item_id"]] = bool(m["belongs"])
+    return [{**r, "conditions": json.loads(r["conditions"]), "expected": json.loads(r["expected"]), "said": said.get(r["id"], {})} for r in found]
+
+
+def evaluate(rule, every):
+    """{item_id: 'belongs' | 'matches' | 'unusual' | 'excluded'} for one rule."""
+    said, out = rule["said"], {}
+    history = [(every[i]["date"], every[i]["amount"]) for i, yes in said.items() if yes and i in every]
+    for i, c in every.items():
+        if i in said:
+            out[i] = "belongs" if said[i] else "excluded"
+        elif leaves(rule["conditions"]) and holds(rule["conditions"], c):
+            low, high = expected_range(rule["expected"], history, c["date"])
+            out[i] = "matches" if _within(c["amount"], (low, high)) else "unusual"
+    return out
+
+
+# Putting categories on items
+
+def recategorise(conn, writer=None):
+    """Work out every category the user didn't choose: the first matching rule, then the general suggestions."""
+    every = contexts(conn)
+    chosen, taken = _chosen(conn), {}
+    for rule in (r for r in load(conn) if r["enabled"]):
+        for i, state in evaluate(rule, every).items():
+            if state in ("belongs", "matches"):
+                taken.setdefault(i, rule)
+    paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
+    told = {}
+    for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' ORDER BY json_extract(r.data,'$.category') IS NOT NULL"):
+        told[r["item_id"]] = r["data"]
+    put = writer.update if writer else lambda t, i, **v: plain_update(conn, t, i, **v)
+    for i, c in every.items():
+        item = c["item"]
+        basis = json.loads(item["basis"])
+        if basis.get("category") not in ("suggested", "rule"):
+            continue
+        rule, new = taken.get(i), dict(basis)
+        new.pop("rule", None)
+        values = {}
+        if rule:
+            new |= {"category": "rule" if rule["decides"] else "suggested", "rule": rule["id"]}
+            category = rule["category"]
+            if rule["asset_id"] and not item["asset_id"]:
+                values["asset_id"], new["asset_id"] = rule["asset_id"], "rule"
+        elif i in paired:
+            new["category"], category = "suggested", item["category"]
+        else:
+            new["category"] = "suggested"
+            category = suggest_category(conn, {**json.loads(told.get(i, "{}")), "merchant": item["merchant"], "amount": item["amount"]}, chosen)
+        if basis.get("asset_id") == "rule" and "asset_id" not in values and (not rule or rule["asset_id"] != item["asset_id"]):
+            values["asset_id"] = rule["asset_id"] if rule else None
+            if not values["asset_id"]:
+                new.pop("asset_id", None)
+        if category != item["category"]:
+            values["category"] = category
+        if new != basis:
+            values["basis"] = json.dumps(new)
+        if values:
+            put("item", i, **values)
+
+
+def say(conn, d, rule_id, item_ids, belongs):
+    """Record the user's answer. None takes it back."""
+    for i in item_ids:
+        old = one(conn, "SELECT * FROM rule_member WHERE rule_id=? AND item_id=?", rule_id, i)
+        if old and belongs is None:
+            d.touch("rule_member", old["id"])
+            conn.execute("DELETE FROM rule_member WHERE id=?", (old["id"],))
+        elif old:
+            d.update("rule_member", old["id"], belongs=int(belongs))
+        elif belongs is not None:
+            d.insert("rule_member", rule_id=rule_id, item_id=i, belongs=int(belongs))
+
+
+def learn(conn, d, item, category):
+    """Choosing a category for an item a rule was used on is an answer about that rule."""
+    rule_id = item["basis"].get("rule")
+    if rule_id and (rule := one(conn, "SELECT category FROM rule WHERE id=?", rule_id)):
+        say(conn, d, rule_id, [item["id"]], rule["category"] == category)
+
+
+# In words
+
+def names(conn):
+    table = lambda sql: {r["id"]: r["name"] for r in rows(conn, sql)}
+    return {"institution": table("SELECT id, name FROM institution"), "account": {0: "not set"} | table("SELECT id, name FROM account"),
+            "document": table("SELECT id, name FROM source"), "asset": {0: "nothing in particular"} | table("SELECT id, name FROM asset")}
+
+
+def _range(v, show=str):
+    low, high = v
+    return f"{show(low)} or more" if high is None else f"up to {show(high)}" if low is None else show(low) if low == high else f"{show(low)} to {show(high)}"
+
+
+def words(node, known, top=True):
+    if "op" in node:
+        joint = " and " if node["op"] == "all" else " or "
+        inner = joint.join(words(n, known, False) for n in node["of"]) or "nothing yet"
+        return f"none of ({inner})" if node["op"] == "none" else inner if top or len(node["of"]) < 2 else f"({inner})"
+    f, t, vs = node["field"], node["test"], node["values"]
+    show = {"amount": lambda v: _range(v, lambda x: f"{x / 100:,.2f}") if t == "between" else f"{v / 100:,.2f}", "day": _range, "date": _range, "weekday": lambda v: WEEKDAYS[v % 7], "month": lambda v: MONTHS[(v - 1) % 12],
+            "way": lambda v: v, "receipt": lambda v: "attached" if v == "yes" else "missing"}.get(f) or (
+                (lambda v: known[f].get(v, "something removed")) if f in known else lambda v: f"“{v}”")
+    verb = TESTS[f][t]
+    if node.get("not"):
+        verb = {"contains": "doesn't contain", "starts with": "doesn't start with", "fits the pattern": "doesn't fit the pattern"}.get(verb, verb.replace("is", "is not", 1))
+    shown = [show(v) for v in vs[:6]] + ([f"{len(vs) - 6} more"] if len(vs) > 6 else [])
+    return f"{LABELS[f]} {verb} {' or '.join(shown)}".replace("money goes is not in", "money doesn't go in").replace("money goes is not out", "money doesn't go out").replace("money goes is ", "money goes ")
+
+
+def expected_words(expected, history, today=None):
+    if expected["mode"] == "any":
+        return None
+    low, high = expected_range(expected, history, today or date.today().isoformat())
+    how = {"fixed": "", "percent": f", allowing {expected.get('percent', 0):g}% either way", "spread": f", allowing {expected.get('times', 0):g} times the usual spread"}[expected["mode"]]
+    if low is None and high is None:
+        return "Learns the amount from the transactions you say belong" + how
+    text = f"Expects {_range((low, high), lambda x: f'{x / 100:,.2f}')} now{how}"
+    ordered = sorted((date.fromisoformat(d), a) for d, a in history)
+    if expected.get("follow") and ordered:
+        move = yearly_move(ordered)
+        text += f". It {'rose' if move > 0 else 'fell'} by {abs(move) / 100:,.2f} in the last year, so the same again is allowed" if move else ". No yearly change seen so far"
+    return text
+
+
+def overview(conn):
+    every, known, out, taken = contexts(conn), names(conn), [], {}
+    for r in load(conn):
+        states = evaluate(r, every)
+        count = lambda s: sum(v == s for v in states.values())
+        first = {i for i, s in states.items() if s in ("belongs", "matches")}
+        shadowed = len(first & taken.keys()) if r["enabled"] else 0
+        if r["enabled"]:
+            taken |= {i: r["id"] for i in first if i not in taken}
+        history = [(every[i]["date"], every[i]["amount"]) for i, yes in r["said"].items() if yes and i in every]
+        out.append({k: r[k] for k in ("id", "name", "enabled", "position", "conditions", "expected", "category", "asset_id", "decides")} | {
+            "words": words(r["conditions"], known), "expects": expected_words(r["expected"], history), "belongs": count("belongs"), "matches": count("matches"),
+            "unusual": count("unusual"), "excluded": count("excluded"), "shadowed": shadowed})
+    return out
+
+
+def preview(conn, draft, limit=300):
+    """What a rule would do, before it is saved."""
+    every, known = contexts(conn), names(conn)
+    states = evaluate(draft, every)
+    history = [(every[i]["date"], every[i]["amount"]) for i, yes in draft["said"].items() if yes and i in every]
+    others = {}
+    for r in load(conn):
+        if r["enabled"] and r["id"] != draft.get("id") and (draft.get("position") is None or r["position"] < draft["position"]):
+            for i, s in evaluate(r, every).items():
+                if s in ("belongs", "matches") and i in states:
+                    others.setdefault(i, r["name"])
+    order = {"unusual": 0, "matches": 1, "belongs": 2, "excluded": 3}
+    accounts = known["account"]
+    listed = [{k: every[i]["item"][k] for k in ("id", "date", "merchant", "amount", "currency", "category")} | {
+        "state": s, "account": accounts.get(every[i]["item"]["account_id"]), "other_rule": others.get(i),
+        "own_category": json.loads(every[i]["item"]["basis"]).get("category") == "user"} for i, s in states.items()]
+    listed.sort(key=lambda i: order[i["state"]])
+    return {"items": listed[:limit], "counts": {s: sum(v == s for v in states.values()) for s in order}, "words": words(draft["conditions"], known),
+            "expects": expected_words(draft["expected"], history)}
+
+
+# Narrowing to what belongs, and drafting from a selection
+
+def _phrase(group):
+    """The longest run of text that every one of these names shares, cut back to whole words."""
+    texts = [sorted(c["names"], key=len)[0].lower() for c in group]
+    base, best = min(texts, key=len), ""
+    for a in range(len(base)):
+        for b in range(len(base), a + len(best), -1):
+            if all(base[a:b] in t for t in texts):
+                best = base[a:b]
+                break
+    if not best:
+        return None
+    start = base.index(best)
+    if start and base[start - 1].isalnum() and best[0].isalnum():
+        best = re.sub(r"^\w+", "", best)
+    end = base.index(best) + len(best) if best else 0
+    if best and end < len(base) and base[end].isalnum() and best[-1].isalnum():
+        best = re.sub(r"\w+$", "", best)
+    best = re.sub(r"^[\W_]+|[\s#*.,/&-]+$", "", best)
+    return best if len(re.findall(r"[a-z]", best)) >= 3 else None
+
+
+def _arc(days):
+    """The shortest stretch of the month holding all these days; it may run past the end."""
+    marks = sorted(set(days))
+    if len(marks) == 1:
+        return marks[0], marks[0]
+    gaps = [((marks[(k + 1) % len(marks)] - d) % 31, k) for k, d in enumerate(marks)]
+    _, k = max(gaps)
+    return marks[(k + 1) % len(marks)], marks[k]
+
+
+def aspects(group):
+    """The tightest condition on each aspect that still holds for every one of these items."""
+    leaf = lambda field, test, values: {"field": field, "test": test, "values": values, "not": False}
+    out = {}
+    if phrase := _phrase(group):
+        out["who"] = leaf("who", "contains", [phrase])
+    shops = sorted({merchant_key(c["item"]["merchant"]) for c in group})
+    if not phrase and len(shops) <= 40:
+        out["who"] = leaf("who", "shop", shops)
+    sizes = sorted({c["amount"] for c in group})
+    out["amount"] = leaf("amount", "between", [[sizes[0], sizes[-1]]])
+    if len({c["way"] for c in group}) == 1:
+        out["way"] = leaf("way", "is", [group[0]["way"]])
+    if all(len(c["account"]) == 1 for c in group):
+        out["account"] = leaf("account", "is", sorted({a for c in group for a in c["account"]}))
+    if all(c["institution"] for c in group):
+        out["institution"] = leaf("institution", "is", sorted({a for c in group for a in c["institution"]}))
+    low, high = _arc([c["day"] for c in group])
+    if (high - low) % 31 <= 15:
+        out["day"] = leaf("day", "between", [[low, high]])
+    for field, most in (("weekday", 4), ("month", 4)):
+        seen = sorted({c[field] for c in group})
+        if len(seen) <= most:
+            out[field] = leaf(field, "is", seen)
+    return out
+
+
+def refinements(conn, rule):
+    """For each aspect: what it is now, what it could narrow to, and which undecided matches that would drop."""
+    every, known = contexts(conn), names(conn)
+    group = [every[i] for i, yes in rule["said"].items() if yes and i in every]
+    if len(group) < 2:
+        raise Conflict("Mark at least two transactions as belonging to this rule first. It narrows to what they have in common.")
+    waiting = {i for i, s in evaluate(rule, every).items() if s in ("matches", "unusual")}
+    out = []
+    for field, leaf in aspects(group).items():
+        tighter = narrowed(rule["conditions"], {field: leaf})
+        if tighter == rule["conditions"]:
+            continue
+        here = [l for l in _top(rule["conditions"]) if l.get("field") == field and not l.get("not")]
+        out.append({"field": field, "label": {"way": "whether it comes in or goes out"}.get(field, LABELS[field]), "now": " and ".join(words(l, known) for l in here) or None, "then": words(leaf, known),
+                    "drops": sum(not holds(tighter, every[i]) for i in waiting)})
+    return {"from": len(group), "options": out}
+
+
+def _top(tree):
+    return tree["of"] if tree["op"] == "all" else []
+
+
+def narrowed(tree, chosen):
+    """Replace the plain top-level conditions on these aspects. Everything else the user wrote stays."""
+    of = [n for n in tree["of"] if n.get("field") not in chosen or n.get("not")] if tree["op"] == "all" else [tree]
+    return {"op": "all", "of": [*of, *chosen.values()]}
+
+
+def draft(conn, ids):
+    """A rule that holds for exactly these items, using as few conditions as it can."""
+    every = contexts(conn)
+    group, rest = [every[i] for i in ids if i in every], [c for i, c in every.items() if i not in set(ids)]
+    if not group:
+        raise Conflict("Select some transactions first.")
+    options = aspects(group)
+    who = options.pop("who", None)
+    sizes = sorted({c["amount"] for c in group})
+    if len(sizes) <= 12:
+        options["amounts"] = {"field": "amount", "test": "exact", "values": sizes, "not": False}
+    used = [who] if who else []
+    strays = [c for c in rest if all(holds(l, c) for l in used)]
+    while strays and options:
+        key = min(options, key=lambda k: sum(holds(options[k], c) for c in strays))
+        leaf = options.pop(key)
+        left = [c for c in strays if holds(leaf, c)]
+        if len(left) < len(strays):
+            used, strays = [*used, leaf], left
+    if strays:                                                  # still more than asked for: name the shops to leave out
+        mine = {s for c in group for s in c["shops"]}
+        others = sorted({s for c in strays for s in c["shops"]} - mine)
+        if others and len(others) <= 40:
+            leaf = {"field": "who", "test": "shop", "values": others, "not": True}
+            left = [c for c in strays if holds(leaf, c)]
+            if len(left) < len(strays):
+                used, strays = [*used, leaf], left
+    out_of = lambda conditions: [c["id"] for c in rest if all(holds(l, c) for l in conditions)]
+    if who in used and who["test"] == "contains":                # a store number only if it's needed to keep others out
+        words_, most = who["values"][0].split(), len(out_of(used))
+        while len(words_) > 1 and re.search(r"\d", words_[-1]):
+            words_.pop()
+        shorter = {**who, "values": [re.sub(r"[\W_]+$", "", " ".join(words_))]}
+        if len(re.findall(r"[a-z]", shorter["values"][0])) >= 3 and len(out_of([shorter if l is who else l for l in used])) == most:
+            used, who = [shorter if l is who else l for l in used], shorter
+    for leaf in list(used):                                     # drop any that turned out not to be needed
+        without = [l for l in used if l is not leaf]
+        if leaf is not who and without and len(out_of(without)) <= len(strays):
+            used = without
+    if not used:                                                # there is nothing else to tell apart
+        used = [{"field": "way", "test": "is", "values": sorted({c["way"] for c in group}), "not": False}]
+        strays = [c for c in rest if holds(used[0], c)]
+    chosen = [c["item"]["category"] for c in group if c["item"]["category"] != UNKNOWN]
+    category = max(set(chosen), key=chosen.count) if chosen else None
+    title = who["values"][0].title() if who and who["test"] == "contains" else category or "New rule"
+    return {"name": title, "conditions": {"op": "all", "of": used}, "expected": {"mode": "any"}, "category": category, "belong": [c["id"] for c in group],
+            "exclude": out_of(used)}
+
+
+def save(conn, d, values, rule_id=None):
+    values = {**values, "conditions": json.dumps(values["conditions"]), "expected": json.dumps(values["expected"])}
+    if rule_id:
+        d.update("rule", rule_id, **values)
+        return rule_id
+    last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM rule")["p"]
+    return d.insert("rule", **values, position=last + 1, created_at=now())
