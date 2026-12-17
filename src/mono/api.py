@@ -1,0 +1,521 @@
+"""HTTP surface. Thin: every rule lives in the modules it calls."""
+import base64
+import calendar
+import hashlib
+import json
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import assess, correlate, forecast, ledger, review
+from .config import Settings
+from .db import Conflict, connect, decide, migrate, now, one, rows, undo
+from .ingest import ingest, look, original as find_original, outdated, reread
+from .ingest.photo import preview
+from .ingest.shared import FORMAT
+from .prefs import DEFAULTS, prefs
+from .text import money
+
+STATIC = Path(__file__).with_name("static")
+SAFE_INLINE = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+CONVERT = {"image/heic", "image/heif", "image/tiff"}
+DAY = r"^\d{4}-\d{2}-\d{2}$"
+CENTS = Field(ge=-10**12, le=10**12)
+
+
+class Fields(BaseModel):
+    date: str | None = Field(None, pattern=DAY)
+    amount: int | None = Field(None, ge=-10**12, le=10**12)
+    merchant: str | None = Field(None, min_length=1, max_length=200)
+    category: str | None = Field(None, min_length=1, max_length=60)
+    account_id: int | None = None
+    asset_id: int | None = None
+
+
+class Confirm(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    fields: Fields | None = None
+
+
+class NewItem(BaseModel):
+    date: str = Field(pattern=DAY)
+    amount: int = CENTS
+    merchant: str = Field(min_length=1, max_length=200)
+    category: str | None = Field(None, max_length=60)
+    account_id: int | None = None
+    asset_id: int | None = None
+    amount_about: bool = False                       # "about $50"
+    date_about: str = Field("day", pattern="^(day|few|month)$")
+
+
+class Folder(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+    read_photos: bool = False
+
+
+class Dismiss(BaseModel):
+    key: str = Field(min_length=1, max_length=300)
+
+
+class Account(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    type: str = Field("checking", pattern="^(checking|savings|cash|credit|loan|investment)$")
+    currency: str = Field("USD", pattern="^[A-Z]{3}$")
+
+
+class Asset(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: str = Field(pattern="^(car|house|other)$")
+    distance_unit: str = Field("mi", pattern="^(mi|km)$")
+
+
+class Manual(BaseModel):
+    amount: int = CENTS
+    as_of: str = Field(pattern=DAY)
+    note: str | None = Field(None, max_length=300)
+
+
+class Note(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    item_id: int | None = None
+    about_date: str | None = Field(None, pattern=DAY)
+
+
+class Answer(BaseModel):
+    yes: bool
+
+
+class Settle(BaseModel):
+    accept: bool
+    asset_id: int | None = None
+
+
+class Snooze(BaseModel):
+    days: int = Field(7, ge=1, le=366)
+
+
+class Odometer(BaseModel):
+    at: str = Field(pattern=DAY)
+    value: float = Field(gt=0, lt=10_000_000)
+
+
+class Share(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    include_lines: bool = True
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        conn = connect(settings.db_path)
+        migrate(conn, settings.data_dir / "backups")
+        conn.close()
+        yield
+
+    app = FastAPI(title="mono-no-aware", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    if "*" not in settings.hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.hosts))
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if settings.password and request.url.path != "/api/health":
+            given = ""
+            try:
+                scheme, _, value = request.headers.get("authorization", "").partition(" ")
+                if scheme.lower() == "basic":
+                    given = base64.b64decode(value).decode().partition(":")[2]
+            except ValueError:
+                pass
+            if not secrets.compare_digest(given.encode(), settings.password.encode()):
+                return Response("Password needed", 401, {"WWW-Authenticate": 'Basic realm="mono-no-aware"'})
+        # Other sites can't set this header without permission, which blocks forged requests.
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-mono") != "1":
+            return JSONResponse({"detail": "Missing X-Mono header."}, 403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith(("/api/docs", "/api/sources")):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+                "frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        return response
+
+    @app.exception_handler(Conflict)
+    async def conflict(_, e):
+        return JSONResponse({"detail": str(e)}, 409)
+
+    def db():
+        conn = connect(settings.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    Db = Depends(db)
+
+    def known(conn, table, row_id):
+        if row_id is not None and not one(conn, f"SELECT id FROM {table} WHERE id=?", row_id):
+            raise HTTPException(404, f"No such {table}.")
+
+    def real_day(text):
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            raise HTTPException(422, "That isn't a real date.")
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/api/status")
+    def status(conn=Db):
+        q = review.queue(conn)
+        return {"owner": settings.owner, "currency": settings.currency,
+                "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "balances", "trips", "readings")),
+                "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
+                "accounts": rows(conn, "SELECT id,name,type,currency FROM account WHERE archived=0 ORDER BY name"),
+                "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
+                "categories": sorted({c for c, _ in correlate.CATEGORIES} | {"Uncategorised"} |
+                                     {r["category"] for r in rows(conn, "SELECT DISTINCT category FROM item")})}
+
+    # Documents
+    @app.post("/api/sources")
+    def upload(files: list[UploadFile] = File(...), account_id: int | None = Form(None), asset_id: int | None = Form(None), conn=Db):
+        known(conn, "account", account_id)
+        known(conn, "asset", asset_id)
+        out, limit = [], settings.max_upload_mb * 1024 * 1024
+        for f in files:
+            data = f.file.read(limit + 1)
+            if len(data) > limit:
+                out.append({"name": f.filename, "error": f"Larger than {settings.max_upload_mb} MB."})
+            elif not data:
+                out.append({"name": f.filename, "error": "The file is empty."})
+            else:
+                out.append(ingest(conn, settings, f.filename or "file", data, account_id, asset_id))
+        return out
+
+    @app.get("/api/sources")
+    def sources(conn=Db):
+        found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,a.name account,t.name asset,"
+                    "(SELECT COUNT(DISTINCT r.id) FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=s.id AND l.status!='rejected') records,"
+                    "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,"
+                    "(SELECT path FROM location o WHERE o.source_id=s.id ORDER BY seen_at DESC LIMIT 1) at_path FROM source s LEFT JOIN account a ON a.id=s.account_id "
+                    "LEFT JOIN asset t ON t.id=s.asset_id WHERE s.kind!='typed' ORDER BY s.id DESC")
+        return [{**s, "outdated": outdated(s)} for s in found]
+
+    @app.get("/api/sources/{source_id}")
+    def source(source_id: int, conn=Db):
+        known(conn, "source", source_id)
+        s = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+        s.pop("path")
+        s["text"] = s["text"][:200_000]
+        s["items"] = rows(conn, "SELECT i.id,i.date,i.merchant,i.amount,i.currency,i.status,l.status link_status FROM link l JOIN record r ON "
+                          "r.id=l.record_id JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND l.status!='rejected' AND i.status!='merged' ORDER BY i.date", source_id)
+        return s
+
+    @app.get("/api/sources/{source_id}/file")
+    def original(source_id: int, conn=Db):
+        known(conn, "source", source_id)
+        s = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+        if s["kind"] == "typed":
+            return Response(s["text"], media_type="text/plain; charset=utf-8")
+        path = find_original(conn, settings, s)
+        if not path:
+            raise HTTPException(404, "The original can't be found any more, or it has changed since it was read.")
+        if s["mime"] in CONVERT:
+            return Response(preview(path), media_type="image/jpeg")
+        # Anything that could run script is shown as plain text.
+        kind = s["mime"] if s["mime"] in SAFE_INLINE else "text/plain; charset=utf-8"
+        return FileResponse(path, media_type=kind, filename=s["name"], content_disposition_type="inline")
+
+    @app.delete("/api/sources/{source_id}")
+    def remove(source_id: int, never_again: bool = False, conn=Db):
+        review.remove_source(conn, settings, source_id, never_again)
+        return {"ok": True}
+
+    @app.post("/api/sources/{source_id}/reread")
+    def read_again(source_id: int, conn=Db):
+        return reread(conn, settings, source_id)
+
+    # Folders looked at in place
+    @app.get("/api/folders")
+    def folders(conn=Db):
+        return rows(conn, "SELECT * FROM folder ORDER BY path")
+
+    @app.post("/api/folders")
+    def add_folder(body: Folder, conn=Db):
+        path = Path(body.path).expanduser()
+        if not path.is_absolute() or not path.is_dir():
+            raise Conflict("That folder doesn't exist on the computer running the app. Write the full path, such as /home/you/Photos.")
+        path = path.resolve()
+        if path == settings.data_dir or settings.data_dir in path.parents:
+            raise Conflict("That's the app's own data folder.")
+        if one(conn, "SELECT id FROM folder WHERE path=?", str(path)):
+            raise Conflict("That folder is already on the list.")
+        with decide(conn, "add", f"Added folder {path}") as d:
+            return {"id": d.insert("folder", path=str(path), read_photos=int(body.read_photos), added_at=now())}
+
+    @app.patch("/api/folders/{folder_id}")
+    def edit_folder(folder_id: int, body: Folder, conn=Db):
+        known(conn, "folder", folder_id)
+        with decide(conn, "edit", "Changed what is read from a folder") as d:
+            d.update("folder", folder_id, read_photos=int(body.read_photos))
+        return {"ok": True}
+
+    @app.delete("/api/folders/{folder_id}")
+    def drop_folder(folder_id: int, conn=Db):
+        known(conn, "folder", folder_id)
+        conn.execute("DELETE FROM folder WHERE id=?", (folder_id,))
+        return {"ok": True}
+
+    @app.post("/api/folders/{folder_id}/look")
+    def look_in(folder_id: int, conn=Db):
+        known(conn, "folder", folder_id)
+        return look(conn, settings, folder_id)
+
+    # What the user doesn't want
+    @app.get("/api/ignored")
+    def ignored(conn=Db):
+        return rows(conn, "SELECT id, name, at FROM ignored ORDER BY id DESC")
+
+    @app.delete("/api/ignored/{ignored_id}")
+    def allow(ignored_id: int, conn=Db):
+        conn.execute("DELETE FROM ignored WHERE id=?", (ignored_id,))
+        return {"ok": True}
+
+    @app.post("/api/prefs")
+    def set_prefs(body: dict[str, bool], conn=Db):
+        if set(body) - set(DEFAULTS):
+            raise HTTPException(422, "Unknown setting.")
+        with decide(conn, "edit", "Changed what to keep track of") as d:
+            for key, value in body.items():
+                old = one(conn, "SELECT id FROM preference WHERE key=?", key)
+                d.update("preference", old["id"], value=str(int(value))) if old else d.insert("preference", key=key, value=str(int(value)))
+        return {"ok": True}
+
+    @app.post("/api/findings/dismiss")
+    def dismiss(body: Dismiss, conn=Db):
+        if not one(conn, "SELECT id FROM dismissal WHERE key=?", body.key):
+            with decide(conn, "dismiss", "Set aside something that didn't add up") as d:
+                d.insert("dismissal", key=body.key, at=now())
+        return {"ok": True}
+
+    # Review
+    @app.get("/api/review")
+    def queue(conn=Db):
+        return review.queue(conn)
+
+    @app.get("/api/items/{item_id}")
+    def item(item_id: int, conn=Db):
+        known(conn, "item", item_id)
+        return review.bundle(conn, item_id)
+
+    @app.get("/api/items/{item_id}/graph")
+    def item_graph(item_id: int, conn=Db):
+        known(conn, "item", item_id)
+        return assess.graph(conn, item_id)
+
+    @app.post("/api/items")
+    def add_item(body: NewItem, conn=Db):
+        """Something the user reports. It is kept as a source of its own, and joins the real record when that arrives."""
+        known(conn, "account", body.account_id)
+        known(conn, "asset", body.asset_id)
+        day = date.fromisoformat(real_day(body.date))
+        currency = one(conn, "SELECT currency FROM account WHERE id=?", body.account_id)["currency"] if body.account_id else settings.currency
+        data = {"date": day.isoformat(), "amount": body.amount, "merchant": body.merchant, "currency": currency,
+                "account_id": body.account_id, "asset_id": body.asset_id}
+        if body.category:
+            data["category"] = body.category
+        if body.amount_about:
+            give = max(abs(body.amount) // 10, 100)          # "about 100" covers 90 to 110
+            data["amount_range"] = [body.amount - give, body.amount + give]
+        if body.date_about == "few":
+            data["date_range"] = [(day - timedelta(days=3)).isoformat(), (day + timedelta(days=3)).isoformat()]
+        elif body.date_about == "month":
+            data["date_range"] = [day.replace(day=1).isoformat(), day.replace(day=calendar.monthrange(day.year, day.month)[1]).isoformat()]
+        said = (f"You typed: {body.merchant}, {'about ' if body.amount_about else ''}{money(body.amount, currency)}, "
+                f"{dict(day='on', few='around', month='some time in the month of')[body.date_about]} {day}")
+        stamp = now()
+        with decide(conn, "add", f"Added {body.merchant} by hand") as d:
+            source_id = d.insert("source", sha256=hashlib.sha256(f"{said}|{stamp}|{secrets.token_hex(8)}".encode()).hexdigest(), name="Typed by you",
+                                 mime="text/plain", kind="typed", path="", kept=0, size=len(said), added_at=stamp, occurred_at=day.isoformat(), text=said)
+            run = d.insert("analysis", source_id=source_id, reader="you", version=1, ran_at=stamp, status="read")
+            record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1}), data=json.dumps(data))
+            matched = correlate.place(conn, record_id, d)
+            new = one(conn, "SELECT item_id FROM link WHERE record_id=?", record_id)["item_id"]
+        return {"id": new, "matched": matched}
+
+    @app.post("/api/confirm")
+    def confirm(body: Confirm, conn=Db):
+        fields = body.fields.model_dump(exclude_unset=True) if body.fields else {}
+        if any(fields.get(k, "") is None for k in ("date", "amount", "merchant", "category")):
+            raise HTTPException(422, "Date, amount, merchant and category can't be empty.")
+        if "date" in fields:
+            fields["date"] = real_day(fields["date"])
+        known(conn, "account", fields.get("account_id"))
+        known(conn, "asset", fields.get("asset_id"))
+        review.confirm(conn, list(dict.fromkeys(body.ids)), fields)
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/reject")
+    def reject(item_id: int, conn=Db):
+        review.set_status(conn, item_id, "rejected")
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/reopen")
+    def reopen(item_id: int, conn=Db):
+        review.set_status(conn, item_id, "unconfirmed")
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/snooze")
+    def snooze(item_id: int, body: Snooze, conn=Db):
+        review.snooze(conn, item_id, body.days)
+        return {"ok": True}
+
+    @app.post("/api/links/{link_id}/split")
+    def split(link_id: int, conn=Db):
+        return {"new_item": review.split(conn, link_id)}
+
+    @app.post("/api/questions/{question_id}")
+    def answer(question_id: int, body: Answer, conn=Db):
+        review.answer(conn, question_id, body.yes)
+        return {"ok": True}
+
+    @app.post("/api/settle/{table}/{row_id}")
+    def settle(table: str, row_id: int, body: Settle, conn=Db):
+        known(conn, "asset", body.asset_id)
+        changes = {"asset_id": body.asset_id} if body.asset_id and table in ("trip", "reading") else {}
+        review.settle(conn, table, row_id, body.accept, **changes)
+        return {"ok": True}
+
+    @app.get("/api/decisions")
+    def decisions(conn=Db):
+        return rows(conn, "SELECT id,at,action,summary,undone_at FROM decision ORDER BY id DESC LIMIT 300")
+
+    @app.post("/api/decisions/{decision_id}/undo")
+    def undo_decision(decision_id: int, conn=Db):
+        undo(conn, decision_id)
+        return {"ok": True}
+
+    # Books
+    @app.get("/api/ledger")
+    def books(level: str = "item", start: str | None = None, end: str | None = None, trust: str = "all", asset_id: int | None = None,
+              currency: str | None = None, conn=Db):
+        if level not in ("month", "category", "item", "line") or trust not in ("all", "confirmed"):
+            raise HTTPException(422, "Unknown level or trust.")
+        start = real_day(start) if start else (date.today() - timedelta(days=365)).isoformat()
+        end = real_day(end) if end else "9999-12-31"
+        return ledger.explore(conn, level, start, end, trust, asset_id, currency or settings.currency)
+
+    @app.get("/api/accounts")
+    def accounts(conn=Db):
+        return ledger.accounts(conn)
+
+    @app.post("/api/accounts")
+    def add_account(body: Account, conn=Db):
+        if one(conn, "SELECT id FROM account WHERE name=?", body.name):
+            raise Conflict("There's already an account with that name.")
+        with decide(conn, "add", f"Added account {body.name}") as d:
+            return {"id": d.insert("account", **body.model_dump())}
+
+    @app.patch("/api/accounts/{account_id}")
+    def edit_account(account_id: int, body: Account, conn=Db):
+        known(conn, "account", account_id)
+        if one(conn, "SELECT id FROM account WHERE name=? AND id!=?", body.name, account_id):
+            raise Conflict("There's already an account with that name.")
+        with decide(conn, "edit", f"Edited account {body.name}") as d:
+            d.update("account", account_id, **body.model_dump())
+        return {"ok": True}
+
+    @app.post("/api/accounts/{account_id}/estimate")
+    def manual(account_id: int, body: Manual, conn=Db):
+        known(conn, "account", account_id)
+        with decide(conn, "estimate", "Entered a current balance by hand") as d:
+            d.insert("balance", account_id=account_id, as_of=real_day(body.as_of), amount=body.amount, note=body.note,
+                     basis="manual", created_at=now())
+        return {"ok": True}
+
+    @app.get("/api/assets")
+    def assets(conn=Db):
+        return ledger.assets(conn)
+
+    @app.post("/api/assets")
+    def add_asset(body: Asset, conn=Db):
+        if one(conn, "SELECT id FROM asset WHERE name=?", body.name):
+            raise Conflict("There's already something with that name.")
+        with decide(conn, "add", f"Added {body.name}") as d:
+            return {"id": d.insert("asset", **body.model_dump())}
+
+    @app.post("/api/assets/{asset_id}/odometer")
+    def odometer(asset_id: int, body: Odometer, conn=Db):
+        known(conn, "asset", asset_id)
+        unit = one(conn, "SELECT distance_unit u FROM asset WHERE id=?", asset_id)["u"]
+        with decide(conn, "estimate", "Entered an odometer reading by hand") as d:
+            d.insert("reading", asset_id=asset_id, at=real_day(body.at), metric="odometer_km", value=body.value * ledger.KM[unit])
+        return {"ok": True}
+
+    @app.get("/api/places")
+    def places(conn=Db):
+        trips = rows(conn, "SELECT t.*, s.name source_name, a.name asset FROM trip t JOIN source s ON s.id=t.source_id LEFT JOIN asset a "
+                     "ON a.id=t.asset_id WHERE t.status!='rejected' ORDER BY t.started_at DESC LIMIT 200")
+        for t in trips:
+            t["data"] = json.loads(t["data"])
+            pts = rows(conn, "SELECT lat,lon FROM point WHERE source_id=? AND (at IS NULL OR (at>=? AND at<=?)) ORDER BY at,id", t["source_id"],
+                       t["started_at"] or "", t["ended_at"] or "9999")
+            step = max(1, len(pts) // 200)
+            t["path"] = [[p["lat"], p["lon"]] for p in pts[::step]]
+        photos = rows(conn, "SELECT id,name,occurred_at,lat,lon,kind FROM source WHERE lat IS NOT NULL ORDER BY occurred_at DESC LIMIT 500")
+        return {"trips": trips, "photos": photos}
+
+    @app.get("/api/forecast")
+    def predict(months: int = 6, trust: str = "all", asset_id: int | None = None, conn=Db):
+        return forecast.project(conn, max(1, min(months, 24)), trust, settings.currency, asset_id=asset_id)
+
+    # Notes, search, sharing
+    @app.get("/api/observations")
+    def observations(conn=Db):
+        return rows(conn, "SELECT o.*, i.merchant, i.amount, i.currency FROM observation o LEFT JOIN item i ON i.id=o.item_id ORDER BY o.id DESC")
+
+    @app.post("/api/observations")
+    def observe(body: Note, conn=Db):
+        known(conn, "item", body.item_id)
+        with decide(conn, "note", "Wrote a note") as d:
+            about = real_day(body.about_date) if body.about_date else None
+            return {"id": d.insert("observation", text=body.text, item_id=body.item_id, about_date=about, created_at=now())}
+
+    @app.get("/api/search")
+    def search(q: str, conn=Db):
+        like = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        return {"items": rows(conn, "SELECT id,date,merchant,amount,currency,status FROM item WHERE merchant LIKE ? ESCAPE '\\' AND status!='merged' ORDER BY date DESC LIMIT 30", like),
+                "sources": rows(conn, "SELECT id,name,kind,occurred_at FROM source WHERE name LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 20", like, like),
+                "observations": rows(conn, "SELECT id,text,created_at FROM observation WHERE text LIKE ? ESCAPE '\\' LIMIT 20", like)}
+
+    @app.post("/api/share")
+    def share(body: Share, conn=Db):
+        """Only confirmed items, and never account names, notes or original files."""
+        items = []
+        for i in body.ids:
+            item = review.get_item(conn, i)
+            if item["status"] != "confirmed":
+                raise Conflict(f"{item['merchant']} isn't confirmed. Only confirmed items can be shared.")
+            items.append({k: item[k] for k in ("date", "amount", "currency", "merchant", "category")} | {
+                "lines": [{"description": n["description"], "amount": n["amount"]} for n in review.lines_for(conn, i)] if body.include_lines else []})
+        return Response(json.dumps({"format": FORMAT, "from": settings.owner, "items": items}, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="shared-{date.today()}.json"'})
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/")
+    def home():
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    return app

@@ -1,0 +1,26 @@
+# One service per person, each with its own data folder. Ports are only open on this computer.
+services:
+  mono:
+    build: .
+    restart: unless-stopped
+    user: "${MNA_UID:-1000}:${MNA_GID:-1000}"
+    ports: ["127.0.0.1:8420:8420"]
+    volumes:
+      - ./data:/data
+      # To look at folders in place, add them read-only, then use the right-hand path in Settings:
+      # - ~/Pictures:/look/pictures:ro
+    environment:
+      MNA_OWNER: ${MNA_OWNER:-me}
+      MNA_PASSWORD: ${MNA_PASSWORD:-}
+      MNA_CURRENCY: ${MNA_CURRENCY:-USD}
+      MNA_DATE_ORDER: ${MNA_DATE_ORDER:-MDY}
+      MNA_HOSTS: ${MNA_HOSTS:-localhost,127.0.0.1}
+
+  # A second person: create the folder first (mkdir data-sam), then uncomment.
+  # sam:
+  #   build: .
+  #   restart: unless-stopped
+  #   user: "${MNA_UID:-1000}:${MNA_GID:-1000}"
+  #   ports: ["127.0.0.1:8421:8420"]
+  #   volumes: ["./data-sam:/data"]
+  #   environment: { MNA_OWNER: sam, MNA_PASSWORD: "${SAM_PASSWORD:-}" }

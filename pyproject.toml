@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mono-no-aware"
+version = "0.1.0"
+description = "Personal records where nothing counts as true until you say so."
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.18",
+  "pillow>=11", "pillow-heif>=0.20", "pypdf>=5", "defusedxml>=0.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mono = ["migrations/*.sql", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

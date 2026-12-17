@@ -1,0 +1,75 @@
+// Small helpers: DOM building (always text, never HTML strings), money, server calls.
+export const $ = (s, root = document) => root.querySelector(s)
+
+export function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (k === 'value') el.value = v
+    else if (k === 'checked') el.checked = v
+    else if (k === 'class') el.className = v
+    else el.setAttribute(k, v === true ? '' : v)
+  }
+  el.append(...kids.flat(Infinity).filter(k => k != null && k !== false))
+  if (tag === 'select' && props?.value != null) el.value = props.value
+  return el
+}
+export function svg(tag, props = {}, ...kids) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') ? el.addEventListener(k.slice(2), v) : el.setAttribute(k, v)
+  el.append(...kids)
+  return el
+}
+
+export class ApiError extends Error {}
+export async function api(path, { method = 'GET', body, form } = {}) {
+  const headers = { 'X-Mono': '1' }
+  if (body) headers['Content-Type'] = 'application/json'
+  let r
+  try { r = await fetch('/api' + path, { method, headers, body: form || (body && JSON.stringify(body)) }) }
+  catch { throw new ApiError("Can't reach the app. Check that it's still running.") }
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(typeof data.detail === 'string' ? data.detail : 'Something in that form is missing or out of range.')
+  return data
+}
+export const post = (path, body = {}) => api(path, { method: 'POST', body })
+
+export const plain = (cents, currency = 'USD') => {
+  try { return (cents / 100).toLocaleString(undefined, { style: 'currency', currency }) } catch { return (cents / 100).toFixed(2) + ' ' + currency }
+}
+const SAYS = { ink: 'confirmed by you', pencil: 'not confirmed yet', guess: 'estimate' }
+export const amt = (cents, currency, trust = 'pencil') =>
+  cents == null ? h('span', { class: 'sub' }, 'unknown') : h('span', { class: `amt ${trust}`, title: SAYS[trust] }, plain(cents, currency))
+export const trustOf = row => row.approx ? 'guess' : row.status === 'confirmed' ? 'ink' : 'pencil'
+
+/** "1,234.5" to 123450. Null when it isn't an amount. Works on text so no cents go missing. */
+export function toCents(text) {
+  const m = String(text).replace(/[$€£,\s]/g, '').match(/^([-+]?)(\d*)(?:\.(\d{1,2}))?$/)
+  if (!m || (!m[2] && !m[3])) return null
+  return (m[1] === '-' ? -1 : 1) * (Number(m[2] || 0) * 100 + Number((m[3] || '0').padEnd(2, '0')))
+}
+export const fromCents = c => (c / 100).toFixed(2)
+export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }
+export const when = iso => iso ? iso.slice(0, 16).replace('T', ' ') : 'no date'
+export const distance = (m, unit = 'mi') => m == null ? '' : `${(m / (unit === 'mi' ? 1609.344 : 1000)).toFixed(1)} ${unit}`
+
+let timer
+export function toast(text, action) {
+  clearTimeout(timer)
+  $('#toast').replaceChildren(text, ...(action ? [h('button', { class: 'link', onclick: action.run }, action.label)] : []))
+  timer = setTimeout(() => $('#toast').replaceChildren(), action ? 9000 : 5000)
+}
+export const field = (label, id, control) => { control.id = id; return [h('label', { for: id }, label), h('div', {}, control)] }
+export const pick = (options, value, blank) => h('select', { value: value ?? '' }, blank != null && h('option', { value: '' }, blank),
+  options.map(o => h('option', { value: o.id ?? o }, o.name ?? o)))
+export function ask(title, body, action, run) {
+  const d = $('#dialog'), error = h('p', { class: 'warn', role: 'alert' })
+  const form = h('form', { onsubmit: async e => {
+    e.preventDefault()
+    try { await run(); d.close() } catch (x) { error.textContent = x.message }
+  } }, h('h1', {}, title), body, error, h('div', { class: 'row' },
+    h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'), h('button', { class: 'primary' }, action)))
+  d.replaceChildren(form)
+  d.showModal()
+}

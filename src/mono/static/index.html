@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mono no aware</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<nav id="side" aria-label="Main">
+  <div class="brand"><b>mono no aware</b><span id="owner"></span></div>
+  <div id="nav"></div>
+  <button id="add" class="primary">Add files</button>
+  <dl class="key" aria-label="How to read figures">
+    <dt><span class="amt ink">42.00</span></dt><dd>you confirmed it</dd>
+    <dt><span class="amt pencil">42.00</span></dt><dd>not confirmed yet</dd>
+    <dt><span class="amt guess">42.00</span></dt><dd>an estimate</dd>
+  </dl>
+</nav>
+<main id="main" tabindex="-1"></main>
+<form id="prompt" autocomplete="off">
+  <div id="commands" role="listbox" hidden></div>
+  <label for="line" id="about">Note</label>
+  <input id="line" placeholder="Write a note, or type / for commands">
+  <span class="hint"><kbd>Ctrl K</kbd></span>
+</form>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<input id="files" type="file" multiple hidden>
+<div id="drop" hidden>Drop to add. Nothing counts until you confirm it.</div>
+<noscript>This app needs JavaScript.</noscript>
+</body>
+</html>

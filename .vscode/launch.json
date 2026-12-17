@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Run the app", "type": "debugpy", "request": "launch", "module": "mono", "envFile": "${workspaceFolder}/.env", "env": { "PYTHONPATH": "${workspaceFolder}/src" } }
+  ]
+}
