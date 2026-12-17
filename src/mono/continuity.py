@@ -17,16 +17,19 @@ LIVE = "i.status IN ('confirmed','unconfirmed') AND i.held_for IS NULL"
 
 def anchors(conn, account_id, today):
     """One per day. A statement beats a typed amount, and the file added last beats earlier ones."""
-    best = {}
-    for b in rows(conn, "SELECT b.*, s.name source_name FROM balance b LEFT JOIN source s ON s.id=b.source_id WHERE b.account_id=? AND "
-                  "b.status!='rejected' AND b.as_of<=? ORDER BY b.basis='statement', b.status='confirmed', b.id", account_id, today):
+    from .trust import official
+    best, found = {}, rows(conn, "SELECT b.*, s.name source_name, s.kind source_kind FROM balance b LEFT JOIN source s ON s.id=b.source_id WHERE b.account_id=? AND "
+                  "b.status!='rejected' AND b.as_of<=? ORDER BY b.basis='statement', b.status='confirmed', b.id", account_id, today)
+    for b in sorted(found, key=lambda b: (b["basis"] == "statement", b["status"] == "confirmed",
+                                          bool(b["source_id"]) and official({"name": b["source_name"], "kind": b["source_kind"]}), b["id"])):
         best[b["as_of"]] = b
     return [best[k] for k in sorted(best)]
 
 
-def chain(conn, account_id, today=None):
+def chain(conn, account_id, today=None, firm=None):
+    """The stretches between known balances. `firm` picks which statements may serve as ends."""
     today = today or date.today().isoformat()
-    stops = anchors(conn, account_id, today)
+    stops = [b for b in anchors(conn, account_id, today) if not firm or (b["basis"] == "statement" and b["source_id"] and firm(b))]
     if not stops:
         return []
     items = rows(conn, f"SELECT i.id, i.amount, i.status, i.approx, i.merchant, {POSTED} posted FROM item i WHERE {LIVE} AND account_id=?", account_id)
@@ -34,10 +37,10 @@ def chain(conn, account_id, today=None):
     for a, b in zip(stops, stops[1:]):
         between = [i for i in items if a["as_of"] < i["posted"] <= b["as_of"]]
         expected = a["amount"] + sum(i["amount"] for i in between)
-        firm = a["basis"] == b["basis"] == "statement"
+        stated = a["basis"] == b["basis"] == "statement"
         gap = b["amount"] - expected
         out.append({"from": a, "to": b, "count": len(between), "moved": expected - a["amount"], "expected": expected, "gap": gap,
-                    "state": ("proven" if firm else "agrees") if gap == 0 else "gap" if firm else "estimate", "item_ids": [i["id"] for i in between]})
+                    "state": ("proven" if stated else "agrees") if gap == 0 else "gap" if stated else "estimate", "item_ids": [i["id"] for i in between]})
     return out
 
 
@@ -123,7 +126,7 @@ def time_findings(conn, today):
 
 def missing_findings(conn, today):
     from .forecast import recurring
-    items = rows(conn, f"SELECT i.* FROM item i WHERE {LIVE} AND i.date>=? AND category!='Transfer'", (date.fromisoformat(today) - timedelta(days=400)).isoformat())
+    items = rows(conn, f"SELECT i.* FROM item i WHERE {LIVE} AND i.date>=? AND category NOT IN (SELECT name FROM category WHERE kind='transfer')", (date.fromisoformat(today) - timedelta(days=400)).isoformat())
     newest = {}
     for i in items:
         newest[i["account_id"]] = max(newest.get(i["account_id"], ""), i["date"])

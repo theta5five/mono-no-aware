@@ -30,7 +30,7 @@ def test_balances_prove_the_items_between_them(app, checking):
     a = app.get(f"/api/items/{water['id']}").json()["assessment"]
     assert a["balance_proves"] and a["fields"]["amount"]["sure"] == 40 and a["fields"]["merchant"]["sure"] == 30
     assert review(app)["findings"] == []
-    assert len(review(app)["balances"]) == 1          # only the latest needs a look
+    assert water["true"] is False                     # one export agreeing with itself isn't enough
 
 
 def test_a_gap_is_found_explained_and_closes_when_fixed(app, checking):
@@ -73,7 +73,7 @@ def test_copies_of_a_receipt_are_one_source(app, checking):
 def test_tax_needs_more_than_budgeting(app, checking):
     app.send_file("a.csv", BANK, account_id=checking)
     i = next(i for i in app.items() if i["amount"] == -2050)
-    app.ok("/api/confirm", {"ids": [i["id"]]})
+    app.ok("/api/confirm", {"ids": [i["id"]], "fields": {"category": "Groceries"}})
     enough = lambda: {e["purpose"]: e for e in app.get(f"/api/items/{i['id']}").json()["assessment"]["enough_for"]}
     assert enough()["account"]["enough"] and enough()["tax"]["short"] == ["receipt is missing"]
     app.send_file("r.txt", RECEIPT)

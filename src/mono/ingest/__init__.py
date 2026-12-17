@@ -12,7 +12,7 @@ from pathlib import Path
 from .. import correlate
 from ..db import Conflict, insert, now, one, rows, transaction, update
 from ..prefs import prefs
-from .base import Parsed
+from .base import Claim, Parsed
 from .ofx import read_ofx
 from .paper import pdf_text, read_document
 from .photo import read_photo
@@ -24,7 +24,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 1, "bank": 1, "gpx": 1, "table": 2, "shared": 1, "text": 1}
+VERSIONS = {"photo": 1, "pdf": 3, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 1}
 ACTIVE = "l.status!='rejected'"
 
 
@@ -49,7 +49,7 @@ def read(name, data, settings, account_type=None, photo_text=True) -> Parsed:
         if reader == "photo":
             return read_photo(data, order, photo_text)
         if reader == "pdf" or data[:5] == b"%PDF-":
-            return read_document(pdf_text(data), order)
+            return read_document(pdf_text(data), order, account_type=account_type, name=name)
         if b"\0" in data[:2000]:
             return Parsed("document", status="unread", note="This file type can't be read yet. The original is kept.")
         text = _decode(data)
@@ -61,7 +61,7 @@ def read(name, data, settings, account_type=None, photo_text=True) -> Parsed:
             return shared
         if reader == "table":
             return read_csv(text, account_type, order)
-        return read_document([text], order)
+        return read_document([text], order, account_type=account_type, name=name)
     except Exception as e:                       # never lose a file because a reader failed
         return Parsed("document", status="unread", note=f"Couldn't be read ({type(e).__name__}). The original is kept.")
 
@@ -106,7 +106,8 @@ def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=N
                            kept=int(at_path is None), account_id=account_id, asset_id=asset_id)
         counts = _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_text)
     return {"source_id": source_id, "duplicate": False, "name": name, "kind": parsed.kind, "status": parsed.status,
-            "note": parsed.note, **counts}
+            "note": parsed.note, **counts,
+            "needs_account": parsed.kind == "statement" and not one(conn, "SELECT account_id a FROM source WHERE id=?", source_id)["a"]}
 
 
 def _account(conn, info, settings):
@@ -144,6 +145,7 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
     if len(set(accounts.values())) == 1:
         update(conn, "source", source_id, account_id=next(iter(accounts.values())))
 
+    _apply_corrections(conn, source_id, parsed)
     before = rows(conn, f"SELECT * FROM record r WHERE source_id=? AND EXISTS (SELECT 1 FROM link l WHERE l.record_id=r.id AND {ACTIVE})", source_id)
     new = matched = replaced = same = 0
     fresh = []
@@ -153,7 +155,7 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             "currency", settings.currency)
         data = {"date": c.date, "amount": c.amount, "merchant": c.merchant, "currency": currency, "account_id": acct,
                 "asset_id": asset_id, **c.extra}
-        where = {"line": c.line_no, "page": c.page}
+        where = {"line": c.line_no, "page": c.page} | ({"part": c.part} if c.part else {}) | ({"added": c.added} if c.added else {})
         lines = [(l["description"], l["quantity"], l["amount"]) for l in c.lines]
         twin = next((r for r in before if json.loads(r["data"]) == data and json.loads(r["locator"]) == where
                      and _lines(conn, r["id"]) == lines), None)
@@ -176,6 +178,7 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             insert(conn, "link", item_id=link["item_id"], record_id=record_id, reason="Newer reading of the same place in the file")
             correlate.refresh(conn, link["item_id"])
             _forget(conn, old["id"], link["item_id"])
+            correlate.settle_place(conn, record_id)
             replaced += 1
         elif correlate.place(conn, record_id):
             matched += 1
@@ -197,8 +200,8 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
     settled = lambda table, **k: one(conn, f"SELECT id FROM {table} WHERE source_id=? AND " + " AND ".join(f"{c} IS ?" for c in k),
                                      source_id, *k.values())
     for b in parsed.balances:
-        acct = accounts.get(b["account_key"], account_id)
-        if acct and not settled("balance", account_id=acct, as_of=b["as_of"]):
+        acct = accounts.get(b["account_key"], account_id)      # may be unknown still; the balance waits for it
+        if not one(conn, "SELECT id FROM balance WHERE source_id=? AND status='confirmed' AND account_id IS ?", source_id, acct):
             insert(conn, "balance", account_id=acct, as_of=b["as_of"], amount=b["amount"], basis="statement",
                    source_id=source_id, created_at=now())
     for t in parsed.trips:
@@ -211,6 +214,24 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
         if not settled("reading", at=at, metric=metric):
             insert(conn, "reading", source_id=source_id, asset_id=asset_id, at=at, metric=metric, value=value)
     return {"new": new, "matched": matched, "replaced": replaced, "same": same, "gone": len(before), "trips": len(parsed.trips)}
+
+
+def _apply_corrections(conn, source_id, parsed):
+    for fix in rows(conn, "SELECT * FROM correction WHERE source_id=? ORDER BY id", source_id):
+        data = json.loads(fix["data"])
+        if fix["line"] is None or data.get("from_line"):
+            parsed.claims.append(Claim("bank", data["date"], data["amount"], data["merchant"], line_no=data.get("from_line"), added=fix["id"]))
+            continue
+        claim = next((c for c in parsed.claims if c.line_no == fix["line"] and c.part == fix["part"] and not c.added), None)
+        if claim and data.get("skip"):
+            parsed.claims.remove(claim)
+        elif claim:
+            claim.date, claim.amount, claim.merchant, claim.confidence = data["date"], data["amount"], data["merchant"], 1.0
+            claim.extra.pop("direction_guessed", None)
+    if parsed.kind == "statement" and len(parsed.balances) == 2 and parsed.note and "closing balance" in parsed.note:
+        off = parsed.balances[1]["amount"] - parsed.balances[0]["amount"] - sum(c.amount for c in parsed.claims)
+        if not off:
+            parsed.note = "The rows add up to the closing balance."
 
 
 def _forget(conn, record_id, item_id):

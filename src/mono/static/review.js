@@ -1,5 +1,5 @@
 // The review desk. Documents come to the decision, not the other way round.
-import { amt, api, distance, field, fromCents, h, pick, plain, post, toCents, trustOf, when } from './lib.js'
+import { amt, api, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toCents, trustOf, when } from './lib.js'
 
 let current = null, order = [], chosen = new Set()
 export const openItem = () => current?.kind === 'item' ? current : null
@@ -37,10 +37,10 @@ export async function reviewView(app, wanted) {
     group('Purchases and income', q.items, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)),
       [i.date, i.category, i.documents > 1 && `${i.documents} documents`, i.documents === 0 && 'typed by you', i.approx && 'rough', i.confidence < .7 && 'hard to read'].filter(Boolean).join(', '),
       h('input', { type: 'checkbox', 'aria-label': `Select ${i.merchant}`, checked: chosen.has(i.id), onclick: e => e.stopPropagation(), onchange: e => { e.target.checked ? chosen.add(i.id) : chosen.delete(i.id); drawBulk() } }))),
-    group('Statement balances', q.balances, b => entry('balance', b.id, b.account, amt(b.amount, b.currency), `as of ${b.as_of}`)),
     group('Trips', q.trips, t => entry('trip', t.id, t.asset || t.source_name, null, `${when(t.started_at)}, ${distance(t.distance_m)}`)),
     group('Odometer', q.readings, r => entry('reading', r.id, r.asset || r.source_name || 'Reading', null, when(r.at))),
   ].flat(Infinity))
+  if (app.status.to_sort) list.prepend(h('p', {}, h('button', { onclick: () => app.go('sort') }, `${app.status.to_sort} need a category`)))
   if (q.snoozed) list.append(h('p', { class: 'sub' }, `${q.snoozed} put off until later`))
   list.append(bulk); drawBulk()
   if (!order.length) {
@@ -57,7 +57,7 @@ export async function reviewView(app, wanted) {
     order.find(o => o.kind === kind && o.id === id)?.el.scrollIntoView({ block: 'nearest' })
     const here = current
     try {
-      const content = await ({ item: itemDesk, question: questionDesk, finding: findingDesk, balance: simpleDesk, trip: simpleDesk, reading: simpleDesk }[kind])(app, q, kind, id)
+      const content = await ({ item: itemDesk, question: questionDesk, finding: findingDesk, trip: simpleDesk, reading: simpleDesk }[kind])(app, q, kind, id)
       if (here !== current) return                // moved on while loading
       desk.replaceChildren(...content); desk.scrollTop = 0
       app.noteAbout()
@@ -86,7 +86,7 @@ async function itemDesk(app, q, _, id) {
   const ro = !['confirmed', 'unconfirmed'].includes(i.status)
   const inputs = {
     date: h('input', { type: 'date', value: i.date }), amount: h('input', { value: fromCents(i.amount), inputmode: 'decimal' }), merchant: h('input', { value: i.merchant }),
-    category: h('input', { value: i.category, list: 'cats' }), account_id: pick(app.status.accounts, i.account_id, 'Not set'), asset_id: pick(app.status.assets, i.asset_id, 'Nothing in particular'),
+    category: categorySelect(app, i.category), account_id: pick(app.status.accounts, i.account_id, 'Not set'), asset_id: pick(app.status.assets, i.asset_id, 'Nothing in particular'),
   }
   const show = (f, v) => f === 'amount' ? plain(v, i.currency) : v
   const row = (label, f, note) => {
@@ -105,15 +105,15 @@ async function itemDesk(app, q, _, id) {
     const fields = {}, amount = toCents(inputs.amount.value)
     if (amount == null) return app.fail(new Error("The amount isn't a number like -12.50."))
     const now = { date: inputs.date.value, amount, merchant: inputs.merchant.value.trim(), category: inputs.category.value.trim(), account_id: +inputs.account_id.value || null, asset_id: +inputs.asset_id.value || null }
-    for (const k in now) if (now[k] !== i[k]) fields[k] = now[k]
+    for (const k in now) if (now[k] !== i[k] || (k === 'category' && now[k] !== 'Uncategorised')) fields[k] = now[k]
     app.act(() => post('/confirm', { ids: [id], fields }), `Confirmed ${now.merchant}`)
   }
   const typed = ['date', 'amount', 'merchant'].filter(f => i.basis[f] === 'user')
   const held = b.evidence.filter(e => e.link_status !== 'rejected'), docs = held.filter(e => e.role !== 'typed'), out = []
-  out.push(h('div', { class: 'head' }, h('h1', {}, i.merchant), amt(i.amount, i.currency, trustOf(i)),
-    h('span', { class: 'sub' }, { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
+  out.push(h('div', { class: 'head' }, h('h1', {}, i.merchant), amt(i.amount, i.currency, trustOf(i)), kindTag(i.kind),
+    h('span', { class: 'sub' }, i.accepted && i.status === 'unconfirmed' ? `Taken as true. ${i.accepted}.` : { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
   if (b.questions.length) out.push(h('p', { class: 'warn' }, 'This may be a duplicate or a transfer. Answer that question first.'))
-  out.push(h('datalist', { id: 'cats' }, app.status.categories.map(c => h('option', { value: c }))), h('div', { class: 'fields' },
+  out.push(h('div', { class: 'fields' },
     row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category === 'suggested' && 'Suggested'),
     row('Account', 'account_id'), row('For', 'asset_id')))
   if (typed.length) out.push(h('p', { class: 'sub' }, `No document shows this ${typed.join(', ')}. It rests on what you typed.`))
@@ -155,7 +155,7 @@ async function questionDesk(app, q, _, id) {
 }
 
 async function simpleDesk(app, q, kind, id) {
-  const x = { balance: q.balances, trip: q.trips, reading: q.readings }[kind].find(y => y.id === id), cars = app.status.assets
+  const x = { trip: q.trips, reading: q.readings }[kind].find(y => y.id === id), cars = app.status.assets
   const asset = kind !== 'balance' && pick(cars, x.asset_id, 'Not set'), unit = x.distance_unit || 'mi'
   const source = x.source_id ? await api(`/sources/${x.source_id}`) : null
   const title = { balance: () => `${x.account} balance on ${x.as_of}`, trip: () => `Trip on ${when(x.started_at)}`, reading: () => `Odometer on ${when(x.at)}` }[kind]()

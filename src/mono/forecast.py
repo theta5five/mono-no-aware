@@ -43,15 +43,15 @@ def recurring(items, newest, patience=1.5):
         found.append({"merchant": group[-1]["merchant"], "category": group[-1]["category"], "cadence": cadence[0],
                       "steps": (days[-1], cadence, max(d.day for d in days) if cadence[4] else 0),
                       "amount": round(typical), "next": _occurrence(days[-1], cadence, 1, max(d.day for d in days)).isoformat(), "seen": len(group),
-                      "confirmed": all(i["status"] == "confirmed" for i in group), "item_ids": [i["id"] for i in group]})
+                      "confirmed": all(i.get("true") for i in group), "item_ids": [i["id"] for i in group]})
     return sorted(found, key=lambda r: r["amount"])
 
 
 def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=None):
     today = today or date.today()
     start = date(*_add_months(today, -12), 1)
-    items = [i for i in _items(conn, start.isoformat(), today.isoformat(), trust, asset_id)
-             if i["currency"] == currency and i["category"] != "Transfer"]
+    items = [i for i in _items(conn, start.isoformat(), today.isoformat(), trust, asset_id=asset_id)
+             if i["currency"] == currency and i["kind"] != "transfer"]
     if not items:
         return {"ready": False, "why": "No items to learn from yet.", "recurring": [], "categories": [], "months": []}
     newest = max(date.fromisoformat(i["date"]) for i in items)
@@ -103,4 +103,4 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
             "recurring": repeats, "categories": typical, "months": out, "opening": opening, "learned_from": history, "since": first,
             "missing_accounts": [a["name"] for a in cash if a["estimate"] is None],
             "estimated_accounts": [a["name"] for a in known if a["trust"] != "confirmed"],
-            "unconfirmed_share": round(sum(i["status"] != "confirmed" for i in items) / len(items), 2)}
+            "unconfirmed_share": round(sum(not i["true"] for i in items) / len(items), 2)}

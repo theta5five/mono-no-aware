@@ -38,10 +38,10 @@ export const post = (path, body = {}) => api(path, { method: 'POST', body })
 export const plain = (cents, currency = 'USD') => {
   try { return (cents / 100).toLocaleString(undefined, { style: 'currency', currency }) } catch { return (cents / 100).toFixed(2) + ' ' + currency }
 }
-const SAYS = { ink: 'confirmed by you', pencil: 'not confirmed yet', guess: 'estimate' }
+const SAYS = { ink: 'taken as true', pencil: 'not confirmed yet', guess: 'estimate' }
 export const amt = (cents, currency, trust = 'pencil') =>
   cents == null ? h('span', { class: 'sub' }, 'unknown') : h('span', { class: `amt ${trust}`, title: SAYS[trust] }, plain(cents, currency))
-export const trustOf = row => row.approx ? 'guess' : row.status === 'confirmed' ? 'ink' : 'pencil'
+export const trustOf = row => row.approx ? 'guess' : row.true || row.status === 'confirmed' ? 'ink' : 'pencil'
 
 /** "1,234.5" to 123450. Null when it isn't an amount. Works on text so no cents go missing. */
 export function toCents(text) {
@@ -72,4 +72,15 @@ export function ask(title, body, action, run) {
     h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'), h('button', { class: 'primary' }, action)))
   d.replaceChildren(form)
   d.showModal()
+}
+
+export const KINDS = { income: 'Income', expense: 'Expense', debt: 'Debt payment', saving: 'Saving', transfer: 'Transfer' }
+export const NEEDS = { fixed: 'necessary, predictable', variable: 'necessary, varies', choice: 'optional', '': '' }
+export const kindTag = kind => h('span', { class: `kind ${kind}` }, KINDS[kind] || 'By direction')
+export const groupsOf = cats => { const g = new Map(); cats.forEach(c => { const k = c.parent || c.name; g.has(k) || g.set(k, []); g.get(k).push(c) }); return g }
+/** Every category in its group. Ones never used are dimmed but can still be chosen. */
+export function categorySelect(app, value, blank) {
+  const cats = app.status.categories, known = cats.some(c => c.name === value)
+  return h('select', { value: value ?? '' }, blank != null && h('option', { value: '' }, blank), !known && value && h('option', { value }, value), value !== 'Uncategorised' && blank == null && h('option', { value: 'Uncategorised' }, 'Uncategorised'),
+    [...groupsOf(cats)].map(([name, list]) => h('optgroup', { label: name }, list.map(c => h('option', { value: c.name, class: c.used ? '' : 'idle' }, c.name + (c.parent ? '' : list.length > 1 ? ' (general)' : ''))))))
 }

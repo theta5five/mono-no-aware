@@ -5,19 +5,21 @@ Levels are spaced so a new one can go in between without renumbering (35 already
 Nothing here is stored: it is worked out from the evidence each time, so it can't go stale.
 A task says what it needs; this says whether the item is good enough for that task.
 """
+from .categories import UNKNOWN, kinds
 from .continuity import proven_items
 from .correlate import days_apart, evidence, similar
 from .prefs import prefs
+from .trust import accepted
 
 SURE = {0: "Not known", 10: "You said so", 15: "Sources disagree", 20: "Hard to read", 30: "One source",
-        35: "You confirmed it, no document", 40: "Separate sources agree", 50: "You confirmed it, with a document"}
+        35: "You confirmed it, no document", 40: "Separate sources agree", 45: "Accepted: the bank's records add up", 50: "You confirmed it, with a document"}
 EXACT = {10: "Rough", 20: "Within a few days", 50: "Exact"}
 
 # field: (how sure, how exact). Being exact only matters for amounts and dates.
 PURPOSES = {
     "budget": ("Budgeting", {"amount": (10, 10), "date": (10, 10), "category": (10, 0)}),
     "account": ("Checking an account", {"amount": (30, 50), "date": (30, 50), "account": (30, 0)}),
-    "tax": ("Taxes or a claim", {"amount": (50, 50), "date": (50, 50), "merchant": (35, 0), "category": (35, 0), "receipt": (30, 0)}),
+    "tax": ("Taxes or a claim", {"amount": (45, 50), "date": (45, 50), "merchant": (35, 0), "category": (35, 0), "receipt": (30, 0)}),
 }
 NAMES = {"amount": "amount", "date": "date", "merchant": "who", "category": "category", "account": "account", "receipt": "receipt", "asset": "what it was for"}
 
@@ -37,7 +39,7 @@ def _agree(field, a, b):
 def assess(conn, item, held=None):
     held = evidence(conn, item["id"]) if held is None else [e for e in held if e["link_status"] != "rejected"]
     wants, docs = prefs(conn), [e for e in held if e["role"] != "typed"]
-    confirmed, out = item["status"] == "confirmed", {}
+    confirmed, out, why = item["status"] == "confirmed", {}, accepted(conn).get(item["id"])
     proven = item["account_id"] and any(e["role"] == "bank" for e in docs) and item["id"] in proven_items(conn, item["account_id"])
     for f in ("amount", "date", "merchant"):
         backing = [e for e in docs if _agree(f, e["data"][f], item[f])]
@@ -46,6 +48,8 @@ def assess(conn, item, held=None):
             sure = 50 if backing else 35
         elif not docs:
             sure = 10
+        elif why and len(backing) == len(docs):
+            sure = 45
         elif len(backing) < len(docs):
             sure = 15
         elif len(origins) > 1 or (f == "amount" and proven):
@@ -58,14 +62,14 @@ def assess(conn, item, held=None):
             span = told[0].get(f"{f}_range")
             exact = 50 if not span else 10 if f == "amount" or days_apart(*span) > 8 else 20
         out[f] = {"state": "known", "sure": sure, "exact": exact if f != "merchant" else None, "sources": len(origins)}
-    known = item["category"] != "Uncategorised"
+    known = item["category"] != UNKNOWN
     by_user = item["basis"].get("category") == "user"
     out["category"] = {"state": "known" if known else "unknown", "sure": 0 if not known else 35 if by_user else 10}
     given = any(e["data"].get("account_id") == item["account_id"] for e in docs)
     out["account"] = ({"state": "known", "sure": 50 if confirmed and given else 30 if given else 35 if confirmed else 10} if item["account_id"] else
                       {"state": "unknown" if wants["account"] else "not wanted", "sure": 0})
     receipts = [e for e in docs if e["role"] == "receipt"]
-    if item["amount"] > 0 or item["category"] == "Transfer":
+    if item["amount"] > 0 or kinds(conn).get(item["category"]) == "transfer":
         out["receipt"] = {"state": "not needed", "sure": 0}
     else:
         out["receipt"] = {"state": "known" if receipts else "unknown" if wants["receipt"] else "not wanted", "sure": 30 if receipts else 0}
@@ -73,7 +77,7 @@ def assess(conn, item, held=None):
     for name, f in out.items():
         f["says"] = "The account balance proves it" if name == "amount" and f["sure"] == 40 and f["sources"] < 2 else SURE[f["sure"]] if f["state"] == "known" else {"unknown": "Not known yet", "not wanted": "Left out on purpose", "not needed": "Not needed"}[f["state"]]
         f["exact_says"] = EXACT.get(f.get("exact"))
-    return {"fields": out, "independent_sources": len({origin(e) for e in docs}), "balance_proves": bool(proven),
+    return {"fields": out, "independent_sources": len({origin(e) for e in docs}), "balance_proves": bool(proven), "accepted": why,
             "enough_for": [sufficient(out, p) for p in PURPOSES]}
 
 

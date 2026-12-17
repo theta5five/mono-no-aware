@@ -1,4 +1,5 @@
 import os
+import sys
 
 import uvicorn
 
@@ -16,4 +17,8 @@ def load_env(path=".env"):
 
 if __name__ == "__main__":
     load_env()
+    if sys.argv[1:2] == ["layout"]:
+        from .layout import show
+        show(int(sys.argv[2]))
+        sys.exit()
     uvicorn.run(create_app(), host=os.getenv("MNA_BIND", "127.0.0.1"), port=int(os.getenv("MNA_PORT", "8420")))

@@ -10,11 +10,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, correlate, forecast, ledger, review
+from . import assess, categories, correlate, forecast, ledger, review
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, undo
 from .ingest import ingest, look, original as find_original, outdated, reread
@@ -62,6 +61,47 @@ class Folder(BaseModel):
 
 class Dismiss(BaseModel):
     key: str = Field(min_length=1, max_length=300)
+
+
+class Values(BaseModel):
+    category: str | None = Field(None, min_length=1, max_length=60)
+    account_id: int | None = None
+    asset_id: int | None = None
+
+
+class Bulk(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=20000)
+    set: Values = Values()
+    confirm: bool = False
+
+
+class SourceEdit(BaseModel):
+    account_id: int | None = None
+    trusted: bool | None = None
+
+
+class Stated(BaseModel):
+    opening_date: str | None = Field(None, pattern=DAY)
+    opening: int | None = Field(None, ge=-10**12, le=10**12)
+    closing_date: str = Field(pattern=DAY)
+    closing: int = CENTS
+
+
+class RowFix(BaseModel):
+    line: int | None = None                          # the row being corrected, if the reader found it
+    part: int = 0
+    from_line: int | None = None                     # for a missed row: where it stands in the document
+    skip: bool = False
+    date: str | None = Field(None, pattern=DAY)
+    amount: int | None = Field(None, ge=-10**12, le=10**12)
+    merchant: str | None = Field(None, min_length=1, max_length=200)
+
+
+class Category(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    parent: str | None = Field(None, max_length=60)
+    kind: str = Field("expense", pattern="^(income|expense|debt|saving|transfer)$")
+    need: str = Field("", pattern="^(fixed|variable|choice|)$")
 
 
 class Account(BaseModel):
@@ -180,12 +220,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def status(conn=Db):
         q = review.queue(conn)
         return {"owner": settings.owner, "currency": settings.currency,
-                "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "balances", "trips", "readings")),
+                "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "trips", "readings")),
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
                 "accounts": rows(conn, "SELECT id,name,type,currency FROM account WHERE archived=0 ORDER BY name"),
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
-                "categories": sorted({c for c, _ in correlate.CATEGORIES} | {"Uncategorised"} |
-                                     {r["category"] for r in rows(conn, "SELECT DISTINCT category FROM item")})}
+                "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
 
     # Documents
     @app.post("/api/sources")
@@ -241,6 +280,93 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def remove(source_id: int, never_again: bool = False, conn=Db):
         review.remove_source(conn, settings, source_id, never_again)
         return {"ok": True}
+
+    @app.get("/api/sources/{source_id}/document")
+    def document(source_id: int, conn=Db):
+        known(conn, "source", source_id)
+        return review.document(conn, source_id)
+
+    @app.patch("/api/sources/{source_id}")
+    def edit_source(source_id: int, body: SourceEdit, conn=Db):
+        known(conn, "source", source_id)
+        known(conn, "account", body.account_id)
+        if body.account_id:
+            review.set_account(conn, settings, source_id, body.account_id)
+        if body.trusted is not None:
+            review.set_trusted(conn, source_id, body.trusted)
+        return {"ok": True}
+
+    @app.put("/api/sources/{source_id}/balances")
+    def state_balances(source_id: int, body: Stated, conn=Db):
+        known(conn, "source", source_id)
+        closing_day = real_day(body.closing_date)
+        stated = [(closing_day, body.closing)]
+        if body.opening is not None:
+            if not body.opening_date or real_day(body.opening_date) >= closing_day:
+                raise HTTPException(422, "The opening date has to be before the closing date.")
+            stated.insert(0, (body.opening_date, body.opening))
+        review.set_balances(conn, source_id, stated)
+        return {"ok": True}
+
+    @app.post("/api/sources/{source_id}/rows")
+    def correct_row(source_id: int, body: RowFix, conn=Db):
+        known(conn, "source", source_id)
+        if body.skip and body.line is not None:
+            data = {"skip": True}
+        elif body.date and body.amount and body.merchant:
+            data = {"date": real_day(body.date), "amount": body.amount, "merchant": body.merchant}
+            if body.line is None and body.from_line:
+                data["from_line"] = body.from_line
+        else:
+            raise HTTPException(422, "A row needs a date, a name and an amount.")
+        return review.correct(conn, settings, source_id, body.line, body.part, data)
+
+    @app.delete("/api/sources/{source_id}/rows")
+    def drop_corrections(source_id: int, conn=Db):
+        known(conn, "source", source_id)
+        conn.execute("DELETE FROM correction WHERE source_id=?", (source_id,))
+        return reread(conn, settings, source_id)
+
+    # Categories, many at once, one by one
+    @app.post("/api/categories")
+    def add_category(body: Category, conn=Db):
+        name = body.name.strip()
+        if one(conn, "SELECT id FROM category WHERE name=? COLLATE NOCASE", name) or name.lower() == categories.UNKNOWN.lower():
+            raise Conflict("There's already a category with that name.")
+        with decide(conn, "add", f"Added category {name}") as d:
+            return {"id": categories.add(conn, d, name, body.parent or None, body.kind, body.need)}
+
+    @app.patch("/api/categories/{category_id}")
+    def edit_category(category_id: int, body: Category, conn=Db):
+        known(conn, "category", category_id)
+        old, name = one(conn, "SELECT * FROM category WHERE id=?", category_id), body.name.strip()
+        if one(conn, "SELECT id FROM category WHERE name=? COLLATE NOCASE AND id!=?", name, category_id) or name.lower() == categories.UNKNOWN.lower():
+            raise Conflict("There's already a category with that name.")
+        with decide(conn, "edit", f"Changed category {old['name']}") as d:
+            d.update("category", category_id, name=name, kind=body.kind, need=body.need)
+            if name != old["name"]:
+                for table, column in (("item", "category"), ("line", "category"), ("category", "parent")):
+                    for r in rows(conn, f"SELECT id FROM {table} WHERE {column}=?", old["name"]):
+                        d.update(table, r["id"], **{column: name})
+        return {"ok": True}
+
+    @app.post("/api/bulk")
+    def bulk(body: Bulk, conn=Db):
+        values = {k: v for k, v in body.set.model_dump(exclude_unset=True).items()}
+        if values.get("category", "") is None:
+            raise HTTPException(422, "Choose a category.")
+        known(conn, "account", values.get("account_id"))
+        known(conn, "asset", values.get("asset_id"))
+        if not values and not body.confirm:
+            raise HTTPException(422, "Nothing to change.")
+        review.bulk(conn, body.ids, values, body.confirm)
+        return {"ok": True}
+
+    @app.get("/api/sort")
+    def sort(show: str = "category", source_id: int | None = None, account_id: int | None = None, conn=Db):
+        if show not in ("category", "unconfirmed", "all"):
+            raise HTTPException(422, "Unknown choice.")
+        return review.to_sort(conn, show, source_id, account_id)
 
     @app.post("/api/sources/{source_id}/reread")
     def read_again(source_id: int, conn=Db):
@@ -409,12 +535,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Books
     @app.get("/api/ledger")
     def books(level: str = "item", start: str | None = None, end: str | None = None, trust: str = "all", asset_id: int | None = None,
+              account_id: int | None = None, source_id: int | None = None, category: str | None = None, find: str | None = None,
               currency: str | None = None, conn=Db):
         if level not in ("month", "category", "item", "line") or trust not in ("all", "confirmed"):
             raise HTTPException(422, "Unknown level or trust.")
-        start = real_day(start) if start else (date.today() - timedelta(days=365)).isoformat()
+        start = real_day(start) if start else "0001-01-01" if source_id else (date.today() - timedelta(days=365)).isoformat()
         end = real_day(end) if end else "9999-12-31"
-        return ledger.explore(conn, level, start, end, trust, asset_id, currency or settings.currency)
+        return ledger.explore(conn, level, start, end, trust, currency or settings.currency, asset_id=asset_id, account_id=account_id,
+                              source_id=source_id, category=category, find=find)
 
     @app.get("/api/accounts")
     def accounts(conn=Db):
@@ -512,10 +640,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(json.dumps({"format": FORMAT, "from": settings.owner, "items": items}, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="shared-{date.today()}.json"'})
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    @app.get("/static/{stamp}/{name}")
+    def screen(stamp: str, name: str):
+        """The address changes with the content, so a browser can't keep using an old screen after an update."""
+        path = STATIC / name
+        if path.parent != STATIC or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     @app.get("/")
     def home():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        digest = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.iterdir()) if p.is_file())).hexdigest()[:12]
+        return Response((STATIC / "index.html").read_text("utf-8").replace("/static/", f"/static/{digest}/"), media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store"})
 
     return app

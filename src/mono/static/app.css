@@ -82,3 +82,12 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid var(--r
 .pair { display: flex; gap: .4rem; } .pair > * { flex: none; } details { margin: .4rem 0; } summary { cursor: pointer; } details table { margin: .4rem 0; } ol { padding-left: 1.6rem; max-width: 90ch; } ol li { margin: .3rem 0; }
 #nav { min-height: max-content; }
 details td { white-space: nowrap; }
+
+.kind { font-size: .85em; border: 1px solid var(--rule); border-radius: 3px; padding: 0 .35em; white-space: nowrap; font-weight: 400; color: var(--text); } .kind.income { border-color: var(--band); } .kind.transfer, .kind.saving { border-style: dashed; } .kind.debt { border-color: var(--guess); }
+.idle { color: var(--pencil); opacity: .72; } option.idle { color: #8a94a8; }
+.selbar { position: sticky; top: -1.1rem; z-index: 2; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; background: var(--raise); border-radius: 5px; padding: .5rem .8rem; margin-bottom: .8rem; } .selbar b { color: var(--ink); } .selbar select { max-width: 14rem; }
+.cats { columns: 19rem; column-gap: 2rem; } .cats section { break-inside: avoid; margin-bottom: 1.1rem; } .plain { list-style: none; padding: 0; }
+.sorter { display: grid; grid-template-columns: minmax(18rem, 26rem) 1fr; gap: 2rem; align-items: start; } .sorter .doc { margin: .6rem 0; } .sorter .acts { bottom: -2rem; } .big { font-size: 1.4rem; } .sorter input[type=search] { width: 100%; margin-bottom: 1rem; }
+.cat { padding: .1rem .5rem; margin-bottom: .3rem; text-align: left; } .cat.on { outline: 2px solid var(--ask); } .pickcats { columns: 16rem; } .sheet { width: 100%; height: 70vh; border: 0; background: #fff; }
+@media (max-width: 800px) { .sorter { grid-template-columns: 1fr; gap: 1rem; } }
+.fields input[type=checkbox] { width: auto; }

@@ -7,6 +7,9 @@
 | `correlate.py` | which records describe the same event, transfers, suggested categories |
 | `review.py` | the review desk and every decision |
 | `continuity.py` | balances and odometers over time, and everything under "Doesn't add up" |
+| `trust.py` | what is taken as true without asking |
+| `categories.py` | the starting categories, their kinds, and the rules that suggest them |
+| `layout.py` | masked view of a document's layout |
 | `assess.py` | how sure, exact and complete; what is enough for a task; the provenance graph |
 | `prefs.py` | what you chose to leave out |
 | `ledger.py` | levels of detail, account balances, car and house |
@@ -24,6 +27,7 @@ API reference while the app runs: <http://localhost:8420/api/docs> (this page lo
 - User decisions go through `decide()` so they can be undone.
 - Once you have real data, change tables by adding a numbered file to `migrations/`. Never edit an old one.
 
+- Fixes the user makes to a reading live in `correction`, never in `record`.
 - When you improve a reader, raise its number in `VERSIONS` in `ingest/__init__.py` so old files are offered for reading again.
 
 ## Adding a reader

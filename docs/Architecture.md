@@ -34,7 +34,7 @@ flowchart LR
 
 ## Rules the code keeps
 
-1. Nothing is confirmed except by you.
+1. Nothing is true by itself. It takes your confirmation, bank balances that prove it, or a document you vouched for (your words, 16 December 2026).
 2. Every item leads back to where it came from, including things you typed.
 3. Copies of one original never count as separate confirmation.
 4. New information never silently changes something you confirmed.
@@ -53,9 +53,11 @@ flowchart LR
 
 **Levels have gaps.** How sure runs 0 to 50 in tens, so a level can go between two others without renumbering. 35 ("you confirmed it, no document") already does.
 
+**Acceptance is worked out, not stored.** `trust.py` decides each time, so a new conflict takes it back without anything having to be undone.
+
 ## Still open
 
-1. **Graph database or not.** The chat suggested modelling ten scenarios in two or three systems first. Seven are already tests here: copies of one receipt, receipt plus bank row, corrected reading, report without evidence, conflicting amounts, line items, and an impossible place. Predictions, batch clock correction and two disconnected devices are not.
+1. **Graph database or not.** The chat suggested modelling ten scenarios in two or three systems first. Seven are already tests here: copies of one receipt, receipt plus bank row, corrected reading, report without evidence, conflicting amounts, line items, and impossible place or date. Predictions, batch clock correction and two disconnected devices are not.
 2. **Keep observations separately?** Needed once two readers look at the same photo and disagree.
 3. **Ambiguity with several candidates.** Today a question offers the single best match. Your "three gas stations" case needs a list.
 4. **Attribution.** An item can point at one car, house or other thing. Who paid, who used it and who was there are not modelled.

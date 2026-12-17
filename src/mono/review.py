@@ -3,9 +3,11 @@ import json
 from datetime import date, timedelta
 
 from .assess import assess
+from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import evidence, is_rough, load, merchant_key, new_item, refresh
-from .db import Conflict, decide, insert, now, one, rows, transaction
+from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh, suggest_again
+from .db import Conflict, decide, insert, now, one, rows, transaction, update
+from .trust import accepted, official
 
 FIELDS = ("date", "amount", "merchant", "category", "account_id", "asset_id")
 
@@ -37,16 +39,14 @@ def queue(conn):
     items = rows(conn, f"SELECT i.*, (SELECT COUNT(*) FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.role!='typed') documents, "
                  f"(SELECT MIN(r.confidence) FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected') confidence "
                  f"FROM item i WHERE status='unconfirmed' AND {awake} ORDER BY ABS(amount) DESC", today)
+    fine = accepted(conn, today)
     added = rows(conn, f"SELECT DISTINCT i.* FROM item i JOIN link l ON l.item_id=i.id WHERE i.status='confirmed' "
                  f"AND l.status='proposed' AND {awake} ORDER BY i.date DESC", today)
     return {
         "findings": findings(conn, today),
         "questions": questions,
-        "items": [i for i in items if i["id"] not in asked],
+        "items": [i for i in items if i["id"] not in asked and i["id"] not in fine],
         "new_evidence": added,
-        "balances": rows(conn, "SELECT b.*, a.name account, a.currency, s.name source_name FROM balance b JOIN account a ON a.id=b.account_id "
-                         "LEFT JOIN source s ON s.id=b.source_id WHERE b.status='unconfirmed' AND b.basis='statement' AND NOT EXISTS (SELECT 1 FROM balance n WHERE "
-                         "n.source_id=b.source_id AND n.account_id=b.account_id AND n.as_of>b.as_of) ORDER BY as_of DESC"),
         "trips": rows(conn, "SELECT t.*, s.name source_name, a.name asset FROM trip t JOIN source s ON s.id=t.source_id "
                       "LEFT JOIN asset a ON a.id=t.asset_id WHERE t.status='unconfirmed' ORDER BY started_at DESC"),
         "readings": rows(conn, "SELECT r.*, s.name source_name, a.name asset, a.distance_unit FROM reading r LEFT JOIN source s ON s.id=r.source_id "
@@ -87,8 +87,11 @@ def bundle(conn, item_id):
     key = merchant_key(item["merchant"])
     history = [r for r in rows(conn, "SELECT id,date,amount,currency,merchant,category,status FROM item WHERE id!=? AND status IN "
                                "('confirmed','unconfirmed') ORDER BY date DESC LIMIT 3000", item_id) if merchant_key(r["merchant"]) == key][:6]
+    judged = assess(conn, item, held)
+    item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
+             "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
-        "item": item, "evidence": held, "assessment": assess(conn, item, held), "differs": differs, "lines": lines_for(conn, item_id), "history": history,
+        "item": item, "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "history": history,
         "related": [s for s in rows(conn, "SELECT id,name,kind,mime,occurred_at,lat,lon FROM source WHERE occurred_at>=? AND occurred_at<? "
                                     "AND kind NOT IN ('statement','typed') ORDER BY occurred_at LIMIT 20", *near) if s["id"] not in mine],
         "trips": rows(conn, "SELECT t.id,t.started_at,t.distance_m,t.status,a.name asset FROM trip t LEFT JOIN asset a ON a.id=t.asset_id "
@@ -111,8 +114,8 @@ def _confirm(conn, d, item_id, fields):
             values[f] = value
         if f in ("date", "amount", "merchant"):
             basis[f] = "document" if any(e["data"].get(f) == value for e in held if e["role"] != "typed") else "user"
-        elif value is not None:
-            basis[f] = "user"
+        elif value is not None and (f != "category" or f in fields or basis.get(f) == "user"):
+            basis[f] = "user"                          # a suggestion nobody looked at stays a suggestion
     still_rough = item["approx"] and all(is_rough(e["data"]) for e in held) and "amount" not in values and "date" not in values
     d.update("item", item_id, **values, approx=int(still_rough), basis=json.dumps(basis), status="confirmed", decided_at=now(), snoozed_until=None)
     for e in held:
@@ -194,13 +197,14 @@ def answer(conn, question_id, yes):
             d.update("item", b["id"], status="merged", merged_into=a["id"], held_for=None, decided_at=now())
             refresh(conn, a["id"], d)
         elif yes:
+            table = kinds(conn)
             for me, other in ((a, b), (b, a)):
-                d.update("item", me["id"], pair_id=other["id"], category="Transfer",
+                d.update("item", me["id"], pair_id=other["id"], category=one(conn, "SELECT category c FROM item WHERE id=?", me["id"])["c"] if table.get(me["category"]) == "transfer" else "Between my accounts",
                          basis=json.dumps({**me["basis"], "category": "user"}))
         else:
             for i in (a, b):
-                if i["status"] == "unconfirmed" and i["category"] == "Transfer":
-                    d.update("item", i["id"], category="Uncategorised")
+                if i["status"] == "unconfirmed" and kinds(conn).get(i["category"]) == "transfer":
+                    d.update("item", i["id"], category=UNKNOWN)
 
 
 def settle(conn, table, row_id, accept, **changes):
@@ -243,7 +247,7 @@ def remove_source(conn, settings, source_id, never_again=False):
             conn.execute("DELETE FROM question WHERE a_id=? OR b_id=?", (i, i))
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
-        for t in ("record", "analysis", "balance", "trip", "reading", "point", "location"):
+        for t in ("record", "correction", "analysis", "balance", "trip", "reading", "point", "location"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM source WHERE id=?", (source_id,))
         for i in items:
@@ -253,3 +257,159 @@ def remove_source(conn, settings, source_id, never_again=False):
             insert(conn, "ignored", sha256=src["sha256"], name=src["name"], at=now())
     if src["kept"] and src["path"]:                     # files left in place are never touched
         (settings.data_dir / src["path"]).unlink(missing_ok=True)
+
+
+def bulk(conn, item_ids, values, and_confirm=False):
+    """Change many items at once. Setting a category or account says nothing about whether they happened."""
+    items = [get_item(conn, i) for i in dict.fromkeys(item_ids)]
+    if any(i["status"] in ("merged", "rejected") for i in items):
+        raise Conflict("Some of these were rejected or merged. Clear the selection and try again.")
+    words = {"category": "category", "account_id": "account", "asset_id": "what it was for"}
+    what = " and ".join(words[k] for k in values) or "nothing"
+    with decide(conn, "edit", f"Set {what} on {len(items)} item(s)" if values else f"Confirmed {len(items)} items") as d:
+        for i in items:
+            if values:
+                d.update("item", i["id"], **values, basis=json.dumps(i["basis"] | {k: "user" for k in values}))
+            if and_confirm:
+                _confirm(conn, d, i["id"], {})
+        if "category" in values:
+            suggest_again(conn, d)
+
+
+def to_sort(conn, show="category", source_id=None, account_id=None):
+    """Items to go through one by one."""
+    fine, where, args = accepted(conn), ["i.status IN ('confirmed','unconfirmed')"], []
+    if source_id:
+        where.append("EXISTS (SELECT 1 FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.source_id=?)")
+        args.append(source_id)
+    if account_id:
+        where.append("i.account_id=?")
+        args.append(account_id)
+    if show == "category":
+        where.append("COALESCE(json_extract(i.basis,'$.category'),'')!='user'")
+    found = rows(conn, f"SELECT i.*, a.name account FROM item i LEFT JOIN account a ON a.id=i.account_id WHERE {' AND '.join(where)} ORDER BY i.date DESC, i.id DESC", *args)
+    if show == "unconfirmed":
+        found = [i for i in found if i["status"] == "unconfirmed" and i["id"] not in fine]
+    for i in found:
+        i |= {"accepted": fine.get(i["id"]), "key": merchant_key(i["merchant"]) + ("+" if i["amount"] > 0 else "-"), "basis": json.loads(i["basis"])}
+    return found
+
+
+# Documents
+
+def _claims(conn, source_id):
+    return rows(conn, "SELECT r.id record_id, l.id link_id, l.item_id FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=? AND l.status!='rejected'", source_id)
+
+
+def set_account(conn, settings, source_id, account_id):
+    """Say which account a document belongs to, afterwards. Its items, balances and matches follow."""
+    from .ingest import original, reread
+    src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    account = one(conn, "SELECT * FROM account WHERE id=?", account_id)
+    with transaction(conn):
+        update(conn, "source", source_id, account_id=account_id)
+        update_balance = "UPDATE balance SET account_id=? WHERE source_id=?"
+        conn.execute(update_balance, (account_id, source_id))
+        for c in _claims(conn, source_id):
+            record, item = load(conn, c["record_id"]), get_item(conn, c["item_id"])
+            conn.execute("UPDATE record SET data=? WHERE id=?", (json.dumps(record["data"] | {"account_id": account_id}), c["record_id"]))
+            others = [e for e in evidence(conn, item["id"]) if e["source_id"] != source_id]
+            if any(e["data"].get("account_id") not in (None, account_id) for e in others):
+                update(conn, "link", c["link_id"], status="rejected", reason=OTHER_ACCOUNT)
+                place(conn, c["record_id"])
+                refresh(conn, item["id"])
+                continue
+            if item["account_id"] in (None, src["account_id"]) or item["basis"].get("account_id") != "user":
+                update(conn, "item", item["id"], account_id=account_id)
+            if not others and item["status"] == "unconfirmed":      # it may now match something it couldn't before
+                found = find_match(conn, load(conn, c["record_id"]), skip=(item["id"],))
+                if found and found[0][0] == "same":
+                    move(conn, c["link_id"], c["record_id"], one(conn, "SELECT * FROM item WHERE id=?", item["id"]), found[1], found[0][2])
+        insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']} belongs to {account['name']}", changes="[]")
+    if src["kind"] != "typed" and original(conn, settings, src):     # the kind of account can change how a file reads
+        try:
+            reread(conn, settings, source_id)
+        except Conflict:
+            pass
+
+
+def set_trusted(conn, source_id, trusted):
+    src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    with decide(conn, "edit", f"Marked {src['name']} as {'accurate' if trusted else 'not checked'}") as d:
+        d.update("source", source_id, trusted=int(trusted))
+
+
+def set_balances(conn, source_id, stated):
+    """The user reads the balances off the statement when the app couldn't, or got them wrong."""
+    src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    with decide(conn, "edit", f"Set the balances stated by {src['name']}") as d:
+        old = rows(conn, "SELECT id FROM balance WHERE source_id=? AND status!='rejected'", source_id)
+        for b in old:
+            d.update("balance", b["id"], status="rejected")
+        for as_of, amount in stated:
+            d.insert("balance", account_id=src["account_id"], as_of=as_of, amount=amount, basis="statement", source_id=source_id,
+                     status="confirmed", created_at=now())
+
+
+def document(conn, source_id):
+    """What one document adds, what it confirms, and whether it adds up."""
+    src = one(conn, "SELECT s.*, a.name account, a.currency, a.type account_type FROM source s LEFT JOIN account a ON a.id=s.account_id WHERE s.id=?", source_id)
+    fine = accepted(conn)
+    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, json_extract(r.data,'$.amount') doc_amount, "
+                 "json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
+                 "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.added') added, r.role, r.confidence, (SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON "
+                 "s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' "
+                 "JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND i.status!='merged' ORDER BY doc_date, r.id", source_id)
+    for i in found:
+        i["accepted"] = fine.get(i["id"])
+    stated = rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected' ORDER BY as_of", source_id)
+    out = {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "account_id", "account", "account_type", "currency", "trusted", "kept", "occurred_at")},
+           "official": official(src), "items": found, "stated": stated, "check": None, "elsewhere": [], "clues": [],
+           "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
+    if len(stated) >= 2:
+        start, end = stated[0], stated[-1]
+        rows_total = sum(i["doc_amount"] for i in found if start["as_of"] < i["doc_date"] <= end["as_of"])
+        out["check"] = {"from": start["as_of"], "to": end["as_of"], "opening": start["amount"], "closing": end["amount"], "rows": rows_total,
+                        "off": end["amount"] - start["amount"] - rows_total}
+        if src["account_id"]:
+            mine = {i["id"] for i in found}
+            from .continuity import LIVE, POSTED
+            out["elsewhere"] = [i for i in rows(conn, f"SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.status, i.approx, {POSTED} posted FROM item i WHERE {LIVE} AND i.account_id=? "
+                                                "ORDER BY posted", src["account_id"]) if start["as_of"] < i["posted"] <= end["as_of"] and i["id"] not in mine]
+        if out["check"]["off"]:
+            out["clues"] = _clues(src["text"], out["check"]["off"], found, out["elsewhere"])
+    return out
+
+
+def _clues(text, off, found, elsewhere):
+    """What could explain why a statement's rows miss its closing balance, best guess first."""
+    import re
+    from .ingest.base import cents
+    from .ingest.paper import AMOUNT, CLOSING, DATE, DAY, OPENING
+    out, read_lines = [], {i["line"] for i in found}
+    for i in found:
+        if -2 * i["doc_amount"] == off:
+            out.append({"kind": "turn", "line": i["line"], "part": i["part"], "amount": -i["doc_amount"], "date": i["doc_date"], "merchant": i["doc_merchant"]})
+    for i in elsewhere:
+        if i["amount"] == off:
+            out.append({"kind": "add", "line": None, "amount": i["amount"], "date": i["posted"], "merchant": i["merchant"], "text": "It's in this account for these dates, but wasn't found on the statement"})
+    dated = []
+    for n, l in enumerate(text.splitlines(), start=1):
+        figures = [abs(cents(x) or 0) for x in re.findall(AMOUNT, l)]
+        if n in read_lines or not figures or OPENING.search(l) or CLOSING.search(l):
+            continue
+        clue = {"kind": "line", "line": n, "amount": off if abs(off) in figures else None, "text": re.sub(r"\s+", " ", l).strip()[:160]}
+        if clue["amount"]:
+            out.append(clue)
+        elif re.match(rf"\s*(?:{DAY}|{DATE.pattern})", l) and re.search(r"[A-Za-z]{3}", l):
+            dated.append(clue)
+    return out[:8] + dated[:12]
+
+
+def correct(conn, settings, source_id, line, part, data):
+    """Fix one row of a reading, or add one it missed. Kept apart from the reading, and applied every time."""
+    from .ingest import reread
+    if line is not None:
+        conn.execute("DELETE FROM correction WHERE source_id=? AND line=? AND part=?", (source_id, line, part))
+    insert(conn, "correction", source_id=source_id, line=line, part=part, data=json.dumps(data), at=now())
+    return reread(conn, settings, source_id)

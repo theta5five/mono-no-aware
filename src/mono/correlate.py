@@ -9,6 +9,7 @@ import re
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 
+from .categories import BANK_NAMES, RULES, UNKNOWN, kinds
 from .db import insert, now, one, rows, update
 
 BANK_WINDOW = 4          # days between two bank views of one transaction
@@ -16,20 +17,6 @@ RECEIPT_WINDOW = 6       # days a purchase can take to post
 NOISE = set("pos debit credit card purchase sq tst pp paypal the inc llc co ltd corp store payment checkcard visa recurring "
             "ach web online auth pending www com des id indn ppd".split())
 TRANSFER = re.compile(r"\b(transfer|xfer|autopay|auto pay|thank you|epayment|e-payment|card payment|payment received|crd pmt)\b", re.I)
-CATEGORIES = [
-    ("Transfer", r"online transfer|\bxfer\b|autopay payment|payment.{0,3}thank you|credit card payment"),
-    ("Fuel", r"shell|chevron|exxon|mobil\b|arco|texaco|valero|76\b|gas station|\bfuel\b|\bbp\b|circle k"),
-    ("Groceries", r"grocer|safeway|trader joe|whole foods|kroger|aldi|costco|publix|market\b|wegmans|h-e-b"),
-    ("Eating out", r"coffee|cafe|restaurant|pizza|grill|starbucks|mcdonald|chipotle|doordash|taqueria|bakery|\bbar\b"),
-    ("Car", r"auto parts|autozone|jiffy|tire|\bdmv\b|car wash|mechanic|smog|o'?reilly"),
-    ("Home", r"home depot|lowe'?s|ace hardware|ikea|plumb|roofing"),
-    ("Housing", r"mortgage|\brent\b|\bhoa\b|property tax"),
-    ("Utilities", r"electric|water|\bgas co|comcast|xfinity|verizon|t-mobile|at&t|internet|energy|utility"),
-    ("Insurance", r"insurance|geico|progressive|state farm|allstate"),
-    ("Subscriptions", r"netflix|spotify|hulu|icloud|youtube|adobe|prime"),
-    ("Health", r"pharmacy|walgreens|cvs|dental|medical|clinic"),
-    ("Income", r"payroll|salary|direct dep|dir dep"),
-]
 # Which kind of document to believe for each field until the user decides.
 PREFER = {"amount": ("bank", "receipt", "shared", "typed"), "date": ("receipt", "bank", "shared", "typed"),
           "merchant": ("receipt", "bank", "shared", "typed"), "account_id": ("bank", "typed", "receipt", "shared")}
@@ -68,6 +55,9 @@ def evidence(conn, item_id, rejected=False):
                  "s.mime FROM link l JOIN record r ON r.id=l.record_id JOIN source s ON s.id=r.source_id WHERE l.item_id=? "
                  + ("" if rejected else "AND l.status!='rejected' ") + "ORDER BY r.id", item_id)
     return [{**r, "data": json.loads(r["data"]), "locator": json.loads(r["locator"])} for r in found]
+
+
+OTHER_ACCOUNT = "Belongs to a different account"
 
 
 def spans(data):
@@ -153,11 +143,11 @@ def _compare(record, item, held):
     return None
 
 
-def place(conn, record_id, writer=None) -> bool:
-    """Attach a record to the item it describes, or make a new one. True if it matched."""
-    add = writer.insert if writer else lambda t, **v: insert(conn, t, **v)
-    record = load(conn, record_id)
+def find_match(conn, record, skip=()):
+    """The item a record most likely describes, as ((verdict, score, reason), item), or None."""
     d = record["data"]
+    # Where the user said "not about this", don't suggest it again. An account mix-up is another matter.
+    skip = {*skip, *(l["item_id"] for l in rows(conn, "SELECT item_id FROM link WHERE record_id=? AND status='rejected' AND reason!=?", record["id"], OTHER_ACCOUNT))}
     amounts, (first, last) = spans(d)
     reach = [int(a * f) for a in amounts for f in (.7, 1.4)]
     day = lambda text, n: (date.fromisoformat(text) + timedelta(days=n)).isoformat()
@@ -165,10 +155,21 @@ def place(conn, record_id, writer=None) -> bool:
     for item in rows(conn, "SELECT * FROM item WHERE status IN ('unconfirmed','confirmed') AND ((date BETWEEN ? AND ? AND amount BETWEEN ? AND ?) "
                      "OR (approx=1 AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -RECEIPT_WINDOW - 2), day(last, RECEIPT_WINDOW + 2),
                      min(reach) - 1, max(reach) + 1, day(first, -40), day(last, 40)):
+        if item["id"] in skip:
+            continue
         verdict = _compare(record, item, evidence(conn, item["id"]))
         if verdict and (best is None or verdict[1] > best[0][1]):
             best = verdict, item
+    return best
+
+
+def place(conn, record_id, writer=None) -> bool:
+    """Attach a record to the item it describes, or make a new one. True if it matched."""
+    add = writer.insert if writer else lambda t, **v: insert(conn, t, **v)
+    record = load(conn, record_id)
+    best = find_match(conn, record)
     if best and best[0][0] == "same":
+        conn.execute("DELETE FROM link WHERE item_id=? AND record_id=? AND status='rejected'", (best[1]["id"], record_id))
         add("link", item_id=best[1]["id"], record_id=record_id, reason=best[0][2])
         refresh(conn, best[1]["id"], writer)
         return True
@@ -178,6 +179,36 @@ def place(conn, record_id, writer=None) -> bool:
         add("question", kind="duplicate", a_id=best[1]["id"], b_id=item_id, reason=best[0][2])
         (writer.update if writer else lambda t, i, **v: update(conn, t, i, **v))("item", item_id, held_for=best[1]["id"])
     return False
+
+
+def move(conn, link_id, record_id, item, target, reason):
+    """Hand a record from an item nothing else supports to the one it really describes."""
+    conn.execute("DELETE FROM link WHERE item_id=? AND record_id=? AND status='rejected'", (target["id"], record_id))
+    update(conn, "link", link_id, item_id=target["id"], reason=reason)
+    mine, theirs = json.loads(item["basis"]), json.loads(target["basis"])
+    if mine.get("category") == "user" and theirs.get("category") != "user":
+        update(conn, "item", target["id"], category=item["category"], basis=json.dumps(theirs | {"category": "user"}))
+    conn.execute("UPDATE observation SET item_id=? WHERE item_id=?", (target["id"], item["id"]))
+    conn.execute("UPDATE question SET status='no' WHERE status='open' AND (a_id=? OR b_id=?)", (item["id"], item["id"]))
+    conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (item["id"],))
+    update(conn, "item", item["id"], status="merged", merged_into=target["id"], held_for=None)
+    refresh(conn, target["id"])
+
+
+def settle_place(conn, record_id):
+    """After a record changed: is it still on the right item?"""
+    link = one(conn, "SELECT * FROM link WHERE record_id=? AND status!='rejected'", record_id)
+    record, item = load(conn, record_id), one(conn, "SELECT * FROM item WHERE id=?", link["item_id"])
+    others = [e for e in evidence(conn, item["id"]) if e["source_id"] != record["source_id"]]
+    banks = [e for e in others if e["role"] == "bank"]
+    if banks and all(e["data"]["amount"] != record["data"]["amount"] for e in banks):
+        update(conn, "link", link["id"], status="rejected", reason="Read differently now, so it no longer fits")
+        place(conn, record_id)
+        refresh(conn, item["id"])
+    elif not others and item["status"] == "unconfirmed":
+        found = find_match(conn, record, skip=(item["id"],))
+        if found and found[0][0] == "same":
+            move(conn, link["id"], record_id, item, found[1], found[0][2])
 
 
 def new_item(conn, record, writer=None):
@@ -191,17 +222,43 @@ def new_item(conn, record, writer=None):
     return item_id
 
 
-def suggest_category(conn, d):
-    key = merchant_key(d["merchant"])
-    for r in conn.execute("SELECT merchant, category FROM item WHERE status='confirmed' AND category!='Uncategorised' "
-                          "ORDER BY decided_at DESC LIMIT 2000"):
-        if merchant_key(r["merchant"]) == key:
-            return r["category"]
-    if d.get("category"):
-        return d["category"]
+def _chosen(conn):
+    """The category the user last picked for each shop, and which way the money went."""
+    picked = {}
+    for r in conn.execute("SELECT merchant, category, amount FROM item WHERE json_extract(basis,'$.category')='user' AND category!=? "
+                          "AND status IN ('confirmed','unconfirmed') ORDER BY decided_at, id", (UNKNOWN,)):
+        picked[merchant_key(r["merchant"]), r["amount"] > 0] = r["category"]
+    return picked
+
+
+def suggest_category(conn, d, picked=None):
+    """The user's own choice for this shop first, then known names, then what the bank called it."""
+    picked = _chosen(conn) if picked is None else picked
+    if own := picked.get((merchant_key(d["merchant"]), d["amount"] > 0)):
+        return own
     if d.get("gallons"):
         return "Fuel"
-    return next((c for c, p in CATEGORIES if re.search(p, d["merchant"], re.I) and (c != "Income" or d["amount"] > 0)), "Uncategorised")
+    for name, pattern, *way in RULES:
+        if (not way or way[0] * d["amount"] > 0) and re.search(pattern, d["merchant"], re.I):
+            return name
+    given = (d.get("category") or "").strip()
+    known = {n.lower(): n for n in kinds(conn)}
+    return BANK_NAMES.get(given.lower()) or known.get(given.lower()) or given or UNKNOWN
+
+
+def suggest_again(conn, writer=None):
+    """Refresh suggestions the user hasn't decided on, after they teach the app something."""
+    picked = _chosen(conn)
+    paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
+    for i in rows(conn, "SELECT i.*, (SELECT r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' "
+                  "ORDER BY json_extract(r.data,'$.category') IS NULL LIMIT 1) data FROM item i WHERE status IN ('confirmed','unconfirmed') "
+                  "AND json_extract(basis,'$.category')='suggested'"):
+        if i["id"] in paired:
+            continue
+        told = json.loads(i["data"] or "{}")
+        new = suggest_category(conn, {**told, "merchant": i["merchant"], "amount": i["amount"]}, picked)
+        if new != i["category"]:
+            (writer.update if writer else lambda t, n, **v: update(conn, t, n, **v))("item", i["id"], category=new)
 
 
 def refresh(conn, item_id, writer=None):
@@ -246,4 +303,4 @@ def find_transfers(conn):
                reason="The same amount left one account and arrived in another within 5 days")
         for i in (out, arrive):
             if i["status"] == "unconfirmed":
-                update(conn, "item", i["id"], category="Transfer")
+                update(conn, "item", i["id"], category="Between my accounts")

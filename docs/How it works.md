@@ -11,15 +11,23 @@ flowchart LR
 
 A bank row and a receipt for the same purchase are two **records** linked to one **item**. The item counts once, and both documents stay attached.
 
+## What counts as true
+
+1. **You confirmed it.**
+2. **The bank's own balances prove it.** It lies between two balances stated on bank statements (PDF or OFX), and everything in between adds up to the cent.
+3. **You marked its document as accurate**, on the document's page.
+
+An export on its own stays unconfirmed, even if its own running balance adds up. If a conflict turns up later, 2 and 3 are withdrawn by themselves and Review says what doesn't fit. Categories are separate: something can be true and still need a category.
+
 ## Three kinds of figure
 
 | On screen | Meaning |
 |---|---|
-| solid | you confirmed it |
+| solid | taken as true |
 | dotted underline | not confirmed yet |
 | `~` | an estimate or a rough entry |
 
-A total is solid only when everything in it is confirmed. The Ledger can also show confirmed items only.
+A total is solid only when everything in it is. The Ledger can also show only those.
 
 ## Levels of detail
 
@@ -46,10 +54,20 @@ A wrong match can be split. A split is remembered.
 
 Between two stated balances, the items should explain the change exactly.
 
-- **Adds up**: every amount in that stretch is proven, even before you confirm it.
+- **Adds up**: the stretch is proven. If both balances come from the bank, its items are taken as true.
 - **Off by something**: it appears under "Doesn't add up" in Review, with items that would explain the gap. The app never picks one for you.
 
 Review also points out an odometer going backwards, two places too far apart in time, impossible photo dates and regular charges that didn't show up.
+
+## Documents
+
+Each document has a page showing the balances it states, whether its rows lead from one to the other, which items it confirms and which only it mentions, and what is in the account for those dates but not on it. You can set its account there afterwards, correct the balances, or mark it accurate.
+
+## Categories
+
+Each has a group and a kind: income, expense, debt payment, saving, or transfer between your own accounts. Transfers count as neither spending nor income. A refund in an expense category lowers spending. Expenses are also marked necessary and predictable, necessary but varying, or optional.
+
+Picking a category teaches the app: other items from that shop get it as a suggestion. **One by one** walks through what still needs one, using only the keyboard if you like. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name.
 
 ## How good is this
 

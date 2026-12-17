@@ -14,7 +14,9 @@ class Claim:
     merchant: str
     line_no: int | None = None
     page: int | None = None
+    part: int = 0                   # several rows on one line, as in a table of checks
     confidence: float = 1.0
+    added: int | None = None        # id of the correction that added this row
     extra: dict = field(default_factory=dict)     # fitid, category, notes
     lines: list = field(default_factory=list)     # [{description, quantity, amount}]
     account_key: str | None = None

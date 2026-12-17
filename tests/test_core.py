@@ -119,7 +119,7 @@ def test_transfers_are_not_spending(app):
     q = app.get("/api/review").json()["questions"]
     assert [x["kind"] for x in q] == ["transfer"] and totals(app)["count"] == 0
     app.ok(f"/api/questions/{q[0]['id']}", {"yes": True})
-    assert {i["category"] for i in app.items()} == {"Transfer"}
+    assert {i["category"] for i in app.items()} == {"Between my accounts"}
 
 
 def test_every_detail_level_adds_up(app, checking):
