@@ -114,7 +114,7 @@ async function itemDesk(app, q, _, id) {
     h('span', { class: 'sub' }, i.accepted && i.status === 'unconfirmed' ? `Taken as true. ${i.accepted}.` : { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
   if (b.questions.length) out.push(h('p', { class: 'warn' }, 'This may be a duplicate or a transfer. Answer that question first.'))
   out.push(h('div', { class: 'fields' },
-    row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.rule ? `From your rule “${i.rule.name}”` : i.basis.category === 'suggested' && 'Suggested'),
+    row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category !== 'user' && i.why.says),
     row('Account', 'account_id'), row('For', 'asset_id')))
   if (typed.length) out.push(h('p', { class: 'sub' }, `No document shows this ${typed.join(', ')}. It rests on what you typed.`))
   out.push(h('section', {}, h('h2', {}, docs.length ? `Documents for this (${docs.length})` : 'No documents yet'),

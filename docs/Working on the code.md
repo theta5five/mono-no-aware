@@ -10,8 +10,9 @@
 | `institutions.py` | recognising the institution and the likely account |
 | `locate.py` | finding and cropping a row on the printed page |
 | `rules.py` | the user's rules, expected amounts, refining, drafting from a selection |
+| `starters.py` | turns those patterns into readable rules, once |
 | `trust.py` | what is taken as true without asking |
-| `categories.py` | the starting categories, their kinds, and the rules that suggest them |
+| `categories.py` | the starting categories and their kinds, and the patterns the starter rules are made from |
 | `layout.py` | masked view of a document's layout |
 | `assess.py` | how sure, exact and complete; what is enough for a task; the provenance graph |
 | `prefs.py` | what you chose to leave out |

@@ -81,6 +81,10 @@ Picking a category teaches the app: other items from that shop get it as a sugge
 
 A rule sets a category, and optionally what the purchase was for, on every transaction that fits, including files added later. It never says that a transaction happened, and never changes a category you picked. Rules are tried from top to bottom and the first that fits wins.
 
+**Where a suggestion comes from** is shown under the category. The order is: your rules, transfers between your accounts, what you chose for that shop before, starter rules, and what your bank called it.
+
+**Starter rules** came with the app, about 90 of them, such as Chevron meaning Fuel. They are listed at the bottom of the Rules page. Each can be changed, switched off or deleted, and they only suggest.
+
 **Conditions** can look at who, amount, money in or out, institution, account, day, weekday, month, date, the bank's own category, the document, receipts and their lines, notes, and what it's for. Each takes several values, meaning any of them, and can be turned into "is not". Groups combine them as all, any or none, and can sit inside each other.
 
 **Expected amount** is separate. Something that fits the conditions but not the amount is marked unusual and waits for your answer instead of getting the category.

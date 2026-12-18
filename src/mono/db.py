@@ -34,12 +34,13 @@ def migrate(conn, backups=None):
         copy.close()
     for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
         conn.executescript(f"BEGIN IMMEDIATE;\n{script.read_text()}\nPRAGMA user_version={number};\nCOMMIT;")
-    if version < 3:
-        from .categories import seed
-        from .rules import recategorise
+    if version < 7:
+        from . import categories, rules, starters
         with transaction(conn):
-            seed(conn)
-            recategorise(conn)
+            if version < 3:
+                categories.seed(conn)
+            starters.seed(conn)
+            rules.recategorise(conn)
 
 
 @contextmanager

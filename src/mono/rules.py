@@ -21,7 +21,7 @@ from .db import update as plain_update
 
 LIVE = "i.status IN ('confirmed','unconfirmed')"
 TESTS = {
-    "who": {"contains": "contains", "is": "is exactly", "starts": "starts with", "shop": "is the shop", "pattern": "fits the pattern"},
+    "who": {"contains": "contains", "word": "has the word", "is": "is exactly", "starts": "starts with", "shop": "is the shop", "pattern": "fits the pattern"},
     "amount": {"between": "is", "exact": "is exactly"}, "way": {"is": "is"}, "institution": {"is": "is"}, "account": {"is": "is"}, "document": {"is": "is"}, "asset": {"is": "is"},
     "bank_category": {"is": "is"}, "day": {"between": "is"}, "weekday": {"is": "is"}, "month": {"is": "is"}, "date": {"between": "is"},
     "receipt": {"is": "is"}, "line": {"contains": "contains"}, "note": {"contains": "contains"},
@@ -162,6 +162,8 @@ def _holds(leaf, c):
     field, test, values = leaf["field"], leaf["test"], leaf["values"]
     if field == "who":
         names = [n.lower() for n in c["names"]]
+        if test == "word":
+            return any(re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", n) for v in values for n in names)
         if test == "shop":
             return bool(c["shops"] & set(values))
         if test == "pattern":
@@ -225,7 +227,7 @@ def yearly_move(history):
 
 
 def load(conn, rule_id=None):
-    found = rows(conn, "SELECT * FROM rule WHERE id=? OR ? IS NULL ORDER BY position, id", rule_id, rule_id)
+    found = rows(conn, "SELECT * FROM rule WHERE id=? OR ? IS NULL ORDER BY starter, position, id", rule_id, rule_id)
     said = {}
     for m in rows(conn, "SELECT * FROM rule_member"):
         said.setdefault(m["rule_id"], {})[m["item_id"]] = bool(m["belongs"])
@@ -234,27 +236,45 @@ def load(conn, rule_id=None):
 
 def evaluate(rule, every):
     """{item_id: 'belongs' | 'matches' | 'unusual' | 'excluded'} for one rule."""
-    said, out = rule["said"], {}
-    history = [(every[i]["date"], every[i]["amount"]) for i, yes in said.items() if yes and i in every]
-    for i, c in every.items():
-        if i in said:
-            out[i] = "belongs" if said[i] else "excluded"
-        elif leaves(rule["conditions"]) and holds(rule["conditions"], c):
-            low, high = expected_range(rule["expected"], history, c["date"])
-            out[i] = "matches" if _within(c["amount"], (low, high)) else "unusual"
-    return out
+    history = _history(rule, every)
+    return {i: state for i, c in every.items() if (state := state_of(rule, history, c))}
+
+
+def _history(rule, every):
+    return [(every[i]["date"], every[i]["amount"]) for i, yes in rule["said"].items() if yes and i in every]
+
+
+def state_of(rule, history, c):
+    if c["id"] in rule["said"]:
+        return "belongs" if rule["said"][c["id"]] else "excluded"
+    if leaves(rule["conditions"]) and holds(rule["conditions"], c):
+        return "matches" if _within(c["amount"], expected_range(rule["expected"], history, c["date"])) else "unusual"
+    return None
 
 
 # Putting categories on items
 
 def recategorise(conn, writer=None):
-    """Work out every category the user didn't choose: the first matching rule, then the general suggestions."""
-    every = contexts(conn)
+    """Work out every category the user didn't choose, and note why.
+
+    In order: the user's rules, transfers, what they chose for that shop before, the starter rules, the bank's own name for it.
+    """
+    every, active = contexts(conn), [r for r in load(conn) if r["enabled"]]
     chosen, taken = _chosen(conn), {}
-    for rule in (r for r in load(conn) if r["enabled"]):
+    for rule in (r for r in active if not r["starter"]):
         for i, state in evaluate(rule, every).items():
             if state in ("belongs", "matches"):
                 taken.setdefault(i, rule)
+    starters = [(r, _history(r, every), r["expected"]["mode"] == "any" and all(l["field"] in ("who", "way") for l in leaves(r["conditions"]))) for r in active if r["starter"]]
+    seen = {}                                                   # most shops come back often, so remember the answer
+
+    def fits(r, history, plain, c):
+        if not plain or c["id"] in r["said"]:
+            return state_of(r, history, c) in ("belongs", "matches")
+        key = r["id"], c["way"], frozenset(c["names"])
+        if key not in seen:
+            seen[key] = state_of(r, history, c) == "matches"
+        return seen[key]
     paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
     told = {}
     for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' ORDER BY json_extract(r.data,'$.category') IS NOT NULL"):
@@ -265,19 +285,21 @@ def recategorise(conn, writer=None):
         basis = json.loads(item["basis"])
         if basis.get("category") not in ("suggested", "rule"):
             continue
-        rule, new = taken.get(i), dict(basis)
-        new.pop("rule", None)
-        values = {}
+        rule, new, values = taken.get(i), {k: v for k, v in basis.items() if k not in ("rule", "why")}, {}
+        new["category"] = "suggested"
+        if not rule and i in paired:
+            category, new["why"] = item["category"], "transfer"
+        elif not rule:
+            def first():
+                nonlocal rule
+                rule = next((r for r, history, plain in starters if fits(r, history, plain, c)), None)
+                return rule and rule["category"]
+            category, new["why"] = suggest_category(conn, {**json.loads(told.get(i, "{}")), "merchant": item["merchant"], "amount": item["amount"]}, chosen, first)
         if rule:
-            new |= {"category": "rule" if rule["decides"] else "suggested", "rule": rule["id"]}
             category = rule["category"]
+            new |= {"category": "rule" if rule["decides"] else "suggested", "rule": rule["id"], "why": "rule"}
             if rule["asset_id"] and not item["asset_id"]:
                 values["asset_id"], new["asset_id"] = rule["asset_id"], "rule"
-        elif i in paired:
-            new["category"], category = "suggested", item["category"]
-        else:
-            new["category"] = "suggested"
-            category = suggest_category(conn, {**json.loads(told.get(i, "{}")), "merchant": item["merchant"], "amount": item["amount"]}, chosen)
         if basis.get("asset_id") == "rule" and "asset_id" not in values and (not rule or rule["asset_id"] != item["asset_id"]):
             values["asset_id"] = rule["asset_id"] if rule else None
             if not values["asset_id"]:
@@ -288,6 +310,21 @@ def recategorise(conn, writer=None):
             values["basis"] = json.dumps(new)
         if values:
             put("item", i, **values)
+
+
+def reasons(conn):
+    """A function that says where an item's category came from, as {"says", "rule"}."""
+    known = {r["id"]: r for r in rows(conn, "SELECT id, name, starter FROM rule")}
+
+    def why(basis):
+        basis = json.loads(basis) if isinstance(basis, str) else basis
+        if basis.get("category") == "user":
+            return {"says": "You chose it", "rule": None}
+        if r := known.get(basis.get("rule")):
+            return {"says": f"{'Starter' if r['starter'] else 'Your'} rule “{r['name']}”", "rule": r["id"]}
+        return {"says": {"shop": "What you chose for this shop before", "bank": "What your bank called it", "receipt": "The receipt lists gallons",
+                         "transfer": "Looks like a transfer between your accounts"}.get(basis.get("why"), "Nothing fits it yet"), "rule": None}
+    return why
 
 
 def say(conn, d, rule_id, item_ids, belongs):
@@ -326,7 +363,7 @@ def _range(v, show=str):
 def words(node, known, top=True):
     if "op" in node:
         joint = " and " if node["op"] == "all" else " or "
-        inner = joint.join(words(n, known, False) for n in node["of"]) or "nothing yet"
+        inner = joint.join(words(n, known, top and len(node["of"]) == 1) for n in node["of"]) or "nothing yet"
         return f"none of ({inner})" if node["op"] == "none" else inner if top or len(node["of"]) < 2 else f"({inner})"
     f, t, vs = node["field"], node["test"], node["values"]
     show = {"amount": lambda v: _range(v, lambda x: f"{x / 100:,.2f}") if t == "between" else f"{v / 100:,.2f}", "day": _range, "date": _range, "weekday": lambda v: WEEKDAYS[v % 7], "month": lambda v: MONTHS[(v - 1) % 12],
@@ -334,7 +371,7 @@ def words(node, known, top=True):
                 (lambda v: known[f].get(v, "something removed")) if f in known else lambda v: f"“{v}”")
     verb = TESTS[f][t]
     if node.get("not"):
-        verb = {"contains": "doesn't contain", "starts with": "doesn't start with", "fits the pattern": "doesn't fit the pattern"}.get(verb, verb.replace("is", "is not", 1))
+        verb = {"contains": "doesn't contain", "starts with": "doesn't start with", "has the word": "doesn't have the word", "fits the pattern": "doesn't fit the pattern"}.get(verb, verb.replace("is", "is not", 1))
     shown = [show(v) for v in vs[:6]] + ([f"{len(vs) - 6} more"] if len(vs) > 6 else [])
     return f"{LABELS[f]} {verb} {' or '.join(shown)}".replace("money goes is not in", "money doesn't go in").replace("money goes is not out", "money doesn't go out").replace("money goes is ", "money goes ")
 
@@ -356,7 +393,12 @@ def expected_words(expected, history, today=None):
 
 def overview(conn):
     every, known, out, taken = contexts(conn), names(conn), [], {}
+    used = {r["rule"]: r["n"] for r in rows(conn, f"SELECT json_extract(i.basis,'$.rule') rule, COUNT(*) n FROM item i WHERE {LIVE} GROUP BY 1")}
     for r in load(conn):
+        if r["starter"]:                                        # many, so only what they are used for now
+            out.append({k: r[k] for k in ("id", "name", "enabled", "starter", "position", "conditions", "expected", "category", "asset_id", "decides")} | {
+                "words": words(r["conditions"], known), "expects": expected_words(r["expected"], _history(r, every)), "used": used.get(r["id"], 0)})
+            continue
         states = evaluate(r, every)
         count = lambda s: sum(v == s for v in states.values())
         first = {i for i, s in states.items() if s in ("belongs", "matches")}
@@ -364,7 +406,7 @@ def overview(conn):
         if r["enabled"]:
             taken |= {i: r["id"] for i in first if i not in taken}
         history = [(every[i]["date"], every[i]["amount"]) for i, yes in r["said"].items() if yes and i in every]
-        out.append({k: r[k] for k in ("id", "name", "enabled", "position", "conditions", "expected", "category", "asset_id", "decides")} | {
+        out.append({k: r[k] for k in ("id", "name", "enabled", "starter", "position", "conditions", "expected", "category", "asset_id", "decides")} | {
             "words": words(r["conditions"], known), "expects": expected_words(r["expected"], history), "belongs": count("belongs"), "matches": count("matches"),
             "unusual": count("unusual"), "excluded": count("excluded"), "shadowed": shadowed})
     return out
@@ -377,7 +419,7 @@ def preview(conn, draft, limit=300):
     history = [(every[i]["date"], every[i]["amount"]) for i, yes in draft["said"].items() if yes and i in every]
     others = {}
     for r in load(conn):
-        if r["enabled"] and r["id"] != draft.get("id") and (draft.get("position") is None or r["position"] < draft["position"]):
+        if r["enabled"] and not r["starter"] and r["id"] != draft.get("id") and (draft.get("position") is None or draft.get("starter") or r["position"] < draft["position"]):
             for i, s in evaluate(r, every).items():
                 if s in ("belongs", "matches") and i in states:
                     others.setdefault(i, r["name"])
@@ -533,5 +575,5 @@ def save(conn, d, values, rule_id=None):
     if rule_id:
         d.update("rule", rule_id, **values)
         return rule_id
-    last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM rule")["p"]
+    last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM rule WHERE starter=0")["p"]
     return d.insert("rule", **values, position=last + 1, created_at=now())

@@ -6,6 +6,7 @@ from .categories import kind_of, kinds
 from .continuity import LIVE, POSTED, anchors, chain, odometer
 from .db import one, rows
 from .review import lines_for
+from .rules import reasons
 from .trust import accepted, official
 
 KM = {"mi": 1.609344, "km": 1.0}
@@ -29,11 +30,12 @@ def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source
     found = rows(conn, "SELECT i.*, a.name account, s.name asset, (SELECT COUNT(*) FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id "
                  "AND l.status!='rejected' AND r.role!='typed') documents FROM item i LEFT JOIN account a ON a.id=i.account_id LEFT JOIN asset s ON s.id=i.asset_id "
                  f"WHERE {' AND '.join(where)} ORDER BY i.date DESC, i.id DESC", *args)
-    table, fine = kinds(conn), accepted(conn)
+    table, fine, why = kinds(conn), accepted(conn), reasons(conn)
     for i in found:
         i["kind"] = kind_of(table, i["category"], i["amount"])
         i["accepted"] = fine.get(i["id"])
         i["true"] = i["status"] == "confirmed" or bool(i["accepted"])
+        i["why"] = why(i["basis"])
         i["sorted"] = json.loads(i["basis"]).get("category") in ("user", "rule")
     return [i for i in found if i["true"]] if trust == "confirmed" else found
 

@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 
-from .categories import BANK_NAMES, RULES, UNKNOWN, kinds
+from .categories import BANK_NAMES, UNKNOWN, kinds
 from .db import insert, now, one, rows, update
 
 BANK_WINDOW = 4          # days between two bank views of one transaction
@@ -218,7 +218,7 @@ def settle_place(conn, record_id):
 def new_item(conn, record, writer=None):
     add = writer.insert if writer else lambda t, **v: insert(conn, t, **v)
     d = record["data"]
-    category, by = suggest_category(conn, d), "reported" if record["role"] == "typed" else "document"
+    category, by = suggest_category(conn, d)[0], "reported" if record["role"] == "typed" else "document"
     item_id = add("item", approx=int(is_rough(d)), amount=d["amount"], currency=d["currency"], date=d["date"], merchant=d["merchant"],
                   category=category, account_id=d.get("account_id"), asset_id=d.get("asset_id"), created_at=now(),
                   basis=json.dumps({"amount": by, "date": by, "merchant": by, "category": "suggested"}))
@@ -235,19 +235,23 @@ def _chosen(conn):
     return picked
 
 
-def suggest_category(conn, d, picked=None):
-    """The user's own choice for this shop first, then known names, then what the bank called it."""
+def suggest_category(conn, d, picked=None, starter=None):
+    """(category, why) when no rule of the user's own fits: their choice for this shop, a starter rule, the bank's name for it.
+
+    starter() gives the category of the first starter rule that fits. Rules need the finished item,
+    so for a brand-new one they are applied a moment later, by rules.recategorise.
+    """
     picked = _chosen(conn) if picked is None else picked
     if own := picked.get((merchant_key(d["merchant"]), d["amount"] > 0)):
-        return own
-    if d.get("gallons"):
-        return "Fuel"
-    for name, pattern, *way in RULES:
-        if (not way or way[0] * d["amount"] > 0) and re.search(pattern, d["merchant"], re.I):
-            return name
+        return own, "shop"
+    if d.get("gallons") and "Fuel" in kinds(conn):
+        return "Fuel", "receipt"
+    if starter and (found := starter()):
+        return found, "rule"
     given = (d.get("category") or "").strip()
     known = {n.lower(): n for n in kinds(conn)}
-    return BANK_NAMES.get(given.lower()) or known.get(given.lower()) or given or UNKNOWN
+    name = BANK_NAMES.get(given.lower()) or known.get(given.lower()) or given or UNKNOWN
+    return name, "bank" if name != UNKNOWN else "none"
 
 
 def refresh(conn, item_id, writer=None):

@@ -68,7 +68,7 @@ def test_rules_set_categories_in_order_and_can_be_switched_copied_undone(app, ba
     assert cats() | {"QUUX LTD": ""} == {"ZORP GYM 12": "Fitness and gym", "ZORP GYM 99": "Fitness and gym", "ZORP CAFE": "Hobbies", "ZORP MERCH": "Hobbies", "QUUX LTD": ""}
     assert {i["merchant"] for i in app.items() if i["sorted"]} == {"ZORP CAFE", "ZORP MERCH"}            # only the rule that decides
     assert {i["status"] for i in app.items()} == {"unconfirmed"}
-    assert [r["shadowed"] for r in app.get("/api/rules").json()] == [0, 3]
+    assert [r["shadowed"] for r in app.get("/api/rules").json() if not r["starter"]] == [0, 3]
     app.ok(f"/api/rules/{b}/move", {"by": -1})
     assert cats()["ZORP GYM 12"] == "Hobbies"
     app.ok(f"/api/rules/{b}/enabled", {"yes": False})
@@ -79,7 +79,7 @@ def test_rules_set_categories_in_order_and_can_be_switched_copied_undone(app, ba
     app.delete(f"/api/rules/{a}")
     assert cats()["ZORP GYM 12"] == before["ZORP GYM 12"]
     app.ok(f"/api/decisions/{app.get('/api/decisions').json()[0]['id']}/undo")
-    assert cats()["ZORP GYM 12"] == "Fitness and gym" and len(app.get("/api/rules").json()) == 3
+    assert cats()["ZORP GYM 12"] == "Fitness and gym" and sum(not r["starter"] for r in app.get("/api/rules").json()) == 3
 
 
 def test_rules_cover_files_added_later_but_never_your_own_choice(app, bank):

@@ -1,7 +1,7 @@
 // The user's own rules for categories: the list, the editor with its live preview, and refining.
 import { amt, api, ask, categorySelect, field, fromCents, h, pick, post, toast, toCents } from './lib.js'
 
-const T = [['contains', 'contains', 'doesn’t contain'], ['is', 'is exactly', 'isn’t exactly'], ['starts', 'starts with', 'doesn’t start with'], ['pattern', 'fits the pattern', 'doesn’t fit the pattern']]
+const T = [['contains', 'contains', 'doesn’t contain'], ['word', 'has the word', 'doesn’t have the word'], ['is', 'is exactly', 'isn’t exactly'], ['starts', 'starts with', 'doesn’t start with'], ['pattern', 'fits the pattern', 'doesn’t fit the pattern']]
 const IS = [['is', 'is', 'is not']], RANGE = [['between', 'is between', 'is not between']]
 const FIELDS = {
   who: ['Who', T, 'text'], amount: ['Amount', [...RANGE, ['exact', 'is exactly', 'isn’t exactly']], 'money'], way: ['Money goes', IS, 'choice'], institution: ['Institution', IS, 'choice'], account: ['Account', IS, 'choice'],
@@ -14,7 +14,7 @@ const STATES = { belongs: ['pass', 'Belongs'], matches: ['review', 'Waiting'], u
 export const badge = (state, text) => h('span', { class: `badge ${state}` }, { pass: '✓ ', fail: '✗ ', review: '• ', none: '' }[state] + text)
 
 export async function rulesView(app) {
-  const list = await api('/rules')
+  const every = await api('/rules'), list = every.filter(r => !r.starter), starters = every.filter(r => r.starter)
   const act = (path, body, said) => app.act(() => post(`/rules/${path}`, body), said)
   return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),
     h('p', { class: 'sub' }, 'Rules choose categories for you, now and for files you add later. The first one that fits wins. A category you picked yourself is never changed.'),
@@ -25,7 +25,27 @@ export async function rulesView(app) {
       h('div', { class: 'ruleacts' }, h('label', {}, h('input', { type: 'checkbox', checked: !!r.enabled, onchange: e => act(`${r.id}/enabled`, { yes: e.target.checked }, e.target.checked ? 'Rule on' : 'Rule off') }), ' On'),
         h('button', { onclick: () => app.go('rule', { id: r.id }) }, 'Edit'), h('button', { onclick: () => refine(app, r) }, 'Refine'), h('button', { onclick: async () => { try { const c = await post(`/rules/${r.id}/duplicate`); toast('Copied. It stays off until you turn it on.'); app.go('rule', { id: c.id }) } catch (e) { app.fail(e) } } }, 'Duplicate'),
         h('button', { onclick: () => app.act(() => api(`/rules/${r.id}`, { method: 'DELETE' }), `Deleted ${r.name}`) }, 'Delete'))))
-      : h('div', { class: 'empty' }, h('h1', {}, 'No rules yet'), h('p', {}, 'Start one here, or tick some transactions in the Ledger and choose “Make a rule”. The app then works out conditions that fit those and nothing else.'))]
+      : h('div', { class: 'empty' }, h('h1', {}, 'No rules yet'), h('p', {}, 'Only the starter rules below are at work. Start your own here, or tick some transactions in the Ledger and choose “Make a rule”. The app then works out conditions that fit those and nothing else.')),
+    starterList(app, starters, act)]
+}
+
+let showStarters = false, starterWord = ''
+function starterList(app, starters, act) {
+  if (!starters.length) return null
+  const on = starters.filter(r => r.enabled).length, body = h('tbody'), find = h('input', { type: 'search', placeholder: 'Find, such as costco', 'aria-label': 'Find a starter rule', value: starterWord })
+  const draw = () => {
+    const w = starterWord.trim().toLowerCase()
+    body.replaceChildren(...starters.filter(r => !w || `${r.name} ${r.words}`.toLowerCase().includes(w)).sort((a, b) => b.used - a.used || a.position - b.position).map(r => h('tr', { class: r.enabled ? '' : 'idle' },
+      h('td', {}, h('input', { type: 'checkbox', 'aria-label': `${r.name} on`, checked: !!r.enabled, onchange: e => act(`${r.id}/enabled`, { yes: e.target.checked }, `${r.name} ${e.target.checked ? 'on' : 'off'}`) })),
+      h('td', {}, h('button', { class: 'link', onclick: () => app.go('rule', { id: r.id }) }, r.name), r.category !== r.name && h('div', { class: 'sub' }, `gives ${r.category}`)), h('td', { class: 'sub' }, r.words), h('td', { class: 'r' }, r.used || ''),
+      h('td', { class: 'nowrap' }, h('button', { onclick: () => app.go('rule', { id: r.id }) }, 'Edit'), ' ', h('button', { onclick: () => app.act(() => api(`/rules/${r.id}`, { method: 'DELETE' }), `Deleted ${r.name}`) }, 'Delete')))))
+  }
+  find.oninput = () => { starterWord = find.value; draw() }; draw()
+  const box = h('details', { open: showStarters || !!starterWord, ontoggle: () => { showStarters = box.open } }, h('summary', {}, h('b', { class: 'ink' }, 'Starter rules'), ` ${on} of ${starters.length} on, used for ${starters.reduce((n, r) => n + r.used, 0)} transactions now`),
+    h('p', { class: 'sub' }, 'These came with the app and only suggest. They are tried after your own rules and after what you chose for a shop before. Change, switch off or delete any of them.'),
+    h('div', { class: 'head' }, find, h('button', { onclick: () => act('starters', { yes: on === 0 }, on ? 'All starter rules off' : 'All starter rules on') }, on ? 'Switch all off' : 'Switch all on')),
+    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['On', 'Category', 'If', 'Used for', ''].map((t, n) => h('th', { class: n === 3 && 'r' }, t)))), body)))
+  return h('section', { class: 'starters' }, box)
 }
 
 /** Narrow a rule to what the transactions that belong to it have in common, aspect by aspect. */
@@ -148,7 +168,7 @@ export async function ruleView(app, arg) {
     } catch (e) { problem.textContent = e.message }
   }
   redraw(); expectedBox(); show()
-  return [h('div', { class: 'head' }, h('h1', {}, draft.id ? `Rule: ${draft.name}` : 'New rule'), h('span', { class: 'grow' }), draft.id && h('button', { onclick: () => refine(app, draft, () => app.go('rule', { id: draft.id })) }, 'Refine'), h('button', { onclick: () => app.go('rules') }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save rule')), problem,
+  return [h('div', { class: 'head' }, h('h1', {}, draft.id ? `${draft.starter ? 'Starter rule' : 'Rule'}: ${draft.name}` : 'New rule'), h('span', { class: 'grow' }), draft.id && h('button', { onclick: () => refine(app, draft, () => app.go('rule', { id: draft.id })) }, 'Refine'), h('button', { onclick: () => app.go('rules') }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save rule')), problem,
     draft.exclude?.length > 0 && !draft.id && h('p', { class: 'sub' }, `${draft.exclude.length} look exactly like ones you picked, so they were left out one by one.`),
     h('div', { class: 'ruleedit' }, h('div', {}, h('div', { class: 'fields' }, field('Name', 'r-n', name)), h('section', {}, h('h2', {}, 'If'), tree), h('section', {}, h('h2', {}, 'And the amount is'), exp),
       h('section', {}, h('h2', {}, 'Then'), h('div', { class: 'fields' }, field('Category', 'r-c', cat), app.status.assets.length ? field('For', 'r-f', what) : ''), h('p', {}, h('label', {}, sure, ' Count this as my choice, so these don’t show up in One by one')))), side)]

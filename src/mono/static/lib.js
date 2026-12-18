@@ -130,8 +130,10 @@ export function institutionInput(app, value, placeholder) {
     hits = [...top, ...others]; mark = -1
     list.replaceChildren(...(top.length ? [h('small', {}, 'Yours'), ...top] : []), ...(others.length ? [h('small', {}, 'Others'), ...others] : []), ...(hits.length ? [] : [h('small', {}, 'New. It will be added.')]))
     list.hidden = false; input.setAttribute('aria-expanded', 'true')
+    const r = input.getBoundingClientRect(), floor = input.closest('dialog')?.querySelector('.row')?.getBoundingClientRect().top ?? innerHeight   // floats, so nothing moves when it closes, and never covers the buttons
+    Object.assign(list.style, { left: `${r.left}px`, width: `${r.width}px`, top: `${r.bottom}px`, maxHeight: `${Math.max(96, Math.min(256, floor - r.bottom - 8))}px` })
   }
-  input.onfocus = input.onclick = () => list.hidden && draw(true); input.oninput = () => draw(); input.onblur = done
+  input.onclick = () => list.hidden && draw(true); input.oninput = () => draw(); input.onblur = done
   input.onkeydown = e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) draw(true); mark = Math.max(0, Math.min(hits.length - 1, mark + (e.key === 'ArrowDown' ? 1 : -1))); light() }
     else if (e.key === 'Enter' && !list.hidden) { if (hits[mark]) { e.preventDefault(); take(hits[mark].textContent) } else done() } else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); list.hidden = true }
@@ -139,3 +141,6 @@ export function institutionInput(app, value, placeholder) {
   Object.defineProperty(wrap, 'value', { get: () => input.value }); Object.defineProperty(wrap, 'id', { get: () => input.id, set: v => { input.id = v } })
   return [wrap, null]
 }
+
+/** Where a category nobody chose came from, with a way to the rule when there is one. */
+export const whyLine = (app, why) => !why ? null : why.rule ? h('button', { class: 'link why', onclick: e => { e.stopPropagation(); app.go('rule', { id: why.rule }) } }, why.says) : h('small', { class: 'why' }, why.says)

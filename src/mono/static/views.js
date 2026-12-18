@@ -1,6 +1,6 @@
 // Every screen except the review desk.
 import { badge } from './rules.js'
-import { amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when } from './lib.js'
+import { amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
 
 export const showItemsOf = source_id => Object.assign(state, { level: 'item', source_id, account_id: null, find: null, start: null, end: null, category: null, trust: 'all', sel: new Set() })
 const LEVELS = [['month', 'Months'], ['category', 'Categories'], ['item', 'Purchases'], ['line', 'Receipt lines']]
@@ -24,7 +24,7 @@ export async function ledgerView(app) {
       h('td', {}, h('button', { class: 'link' }, r.category)), h('td', { class: 'sub' }, r.group === r.category ? '' : r.group), h('td', {}, kindTag(r.kind), r.need && h('span', { class: 'sub' }, ' ' + NEEDS[r.need])), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', { class: 'r' }, r.count), h('td', {}, meter(r))))),
     item: () => table([h('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: rows.length > 0 && rows.every(r => state.sel.has(r.id)), onchange: e => { rows.forEach(r => e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id)); app.redraw() } }), 'Date', 'Who', 'Category', 'Kind', 'Account', '>Documents', '>Amount'], rows.map(r => h('tr', { class: 'go', onclick: () => open(r) },
       h('td', { onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', class: 'tick', 'aria-label': `Select ${r.merchant}`, checked: state.sel.has(r.id), onchange: e => { e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id); drawBar() } })),
-      h('td', {}, r.date), h('td', {}, h('button', { class: 'link' }, r.merchant)), h('td', { class: r.sorted ? '' : 'sub', title: r.sorted ? '' : 'Suggested, not checked by you' }, r.category), h('td', {}, kindTag(r.kind)), h('td', {}, r.account || ''), h('td', { class: 'r' }, r.documents), h('td', { class: 'r' }, amt(r.amount, cur, trustOf(r)))))),
+      h('td', {}, r.date), h('td', {}, h('button', { class: 'link' }, r.merchant)), h('td', { class: r.sorted ? '' : 'sub', title: r.sorted ? '' : 'Suggested, not checked by you' }, r.category, !r.sorted && h('div', {}, whyLine(app, r.why))), h('td', {}, kindTag(r.kind)), h('td', {}, r.account || ''), h('td', { class: 'r' }, r.documents), h('td', { class: 'r' }, amt(r.amount, cur, trustOf(r)))))),
     line: () => table(['Date', 'What', 'Where', 'Category', '>Amount'], rows.map(r => h('tr', { class: 'go', onclick: () => open(r) },
       h('td', {}, r.date), h('td', { class: r.id ? '' : 'sub' }, (r.quantity ? `${r.quantity} × ` : '') + r.description), h('td', {}, h('button', { class: 'link' }, r.merchant)), h('td', {}, r.category), h('td', { class: 'r' }, amt(r.amount, cur, trustOf(r)))))),
   }
@@ -326,7 +326,7 @@ function accountPart(app, d, x, accounts, now, send, many) {
         const part = many && pick(d.sections.map(y => ({ id: y.key, name: y.account || y.label })), x.key)
         if (part) { part.setAttribute('aria-label', `Account for ${i.doc_merchant}`); part.onchange = () => send('/rows', 'POST', { line: i.line, part: i.part || 0, section: part.value }, 'Moved to the other account') }
         return h('tr', {}, h('td', { class: 'nowrap' }, i.doc_date), h('td', {}, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.doc_merchant)), h('td', {}, i.also || h('span', { class: 'sub' }, 'Only here')),
-          h('td', {}, categoryBox(app, i.category, ['user', 'rule'].includes(i.category_by), name => app.act(() => post('/bulk', { ids: [i.id], set: { category: name } }), `${i.doc_merchant} set to ${name}`))),
+          h('td', {}, categoryBox(app, i.category, ['user', 'rule'].includes(i.category_by), name => app.act(() => post('/bulk', { ids: [i.id], set: { category: name } }), `${i.doc_merchant} set to ${name}`)), i.category_by !== 'user' && whyLine(app, i.why)),
           h('td', {}, status(i)), h('td', { class: 'r' }, amt(i.doc_amount, i.currency, i.accepted || i.status === 'confirmed' ? 'ink' : 'pencil')), many && h('td', { class: 'acct' }, i.added ? '' : part),
           h('td', { class: 'print' }, i.line != null && !i.added && statement ? h('button', { class: 'cropbtn', title: 'Click to correct this row', onclick: () => fix({ line: i.line, page: i.page, part: i.part, written: i.written, date: i.doc_date, merchant: i.doc_merchant, amount: i.doc_amount }, 'Correct this row', 'Save') }, crop(i)) : i.added ? h('span', { class: 'sub' }, 'Added by you. ', h('button', { class: 'link', onclick: () => send(`/rows?added=${i.added}`, 'DELETE', null, 'Row removed') }, 'Remove it')) : crop(i)))
       }))],

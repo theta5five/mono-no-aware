@@ -302,12 +302,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rules.recategorise(conn, d)
         return {"id": new}
 
+    @app.post("/api/rules/starters")
+    def switch_starters(body: Answer, conn=Db):
+        with decide(conn, "rule", f"Turned all starter rules {'on' if body.yes else 'off'}") as d:
+            for r in rows(conn, "SELECT id FROM rule WHERE starter=1 AND enabled!=?", int(body.yes)):
+                d.update("rule", r["id"], enabled=int(body.yes))
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
     @app.post("/api/rules/preview")
     def preview_rule(body: RulePreview, conn=Db):
         conditions = rules.clean(body.conditions)
         old = rules.load(conn, body.id)[0] if body.id and one(conn, "SELECT id FROM rule WHERE id=?", body.id) else None
         said = old["said"] if old else {i: False for i in body.exclude} | {i: True for i in body.belong}
-        return rules.preview(conn, {"id": body.id, "position": old and old["position"], "conditions": conditions, "expected": rules.clean_expected(body.expected), "said": said})
+        return rules.preview(conn, {"id": body.id, "position": old and old["position"], "starter": old and old["starter"], "conditions": conditions, "expected": rules.clean_expected(body.expected), "said": said})
 
     @app.post("/api/rules/draft")
     def draft_rule(body: Ids, conn=Db):
@@ -354,7 +362,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/rules/{rule_id}/move")
     def move_rule(rule_id: int, body: Move, conn=Db):
         known(conn, "rule", rule_id)
-        order = [r["id"] for r in rows(conn, "SELECT id FROM rule ORDER BY position, id")]
+        order = [r["id"] for r in rows(conn, "SELECT id FROM rule WHERE starter=0 ORDER BY position, id")]
+        if rule_id not in order:
+            raise Conflict("Starter rules always come after your own. Duplicate one to place it yourself.")
         at = order.index(rule_id)
         to = max(0, min(len(order) - 1, at + body.by))
         order.insert(to, order.pop(at))
@@ -699,6 +709,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1}), data=json.dumps(data))
             matched = correlate.place(conn, record_id, d)
             new = one(conn, "SELECT item_id FROM link WHERE record_id=?", record_id)["item_id"]
+            rules.recategorise(conn, d)
         return {"id": new, "matched": matched}
 
     @app.post("/api/confirm")

@@ -8,7 +8,7 @@ from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
 from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh
 from .db import Conflict, decide, insert, now, one, rows, transaction, update
-from .rules import learn, recategorise
+from .rules import learn, reasons, recategorise
 from .trust import accepted, official
 
 FIELDS = ("date", "amount", "merchant", "category", "account_id", "asset_id")
@@ -92,6 +92,7 @@ def bundle(conn, item_id):
     judged = assess(conn, item, held)
     if rule := item["basis"].get("rule"):
         item["rule"] = one(conn, "SELECT id, name FROM rule WHERE id=?", rule)
+    item["why"] = reasons(conn)(item["basis"])
     item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
              "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
@@ -167,6 +168,7 @@ def split(conn, link_id):
         d.update("link", link_id, status="rejected")
         made = new_item(conn, record, d)
         refresh(conn, link["item_id"], d)
+        recategorise(conn, d)
     return made
 
 
@@ -299,7 +301,9 @@ def to_sort(conn, show="category", source_id=None, account_id=None):
     found = rows(conn, f"SELECT i.*, a.name account FROM item i LEFT JOIN account a ON a.id=i.account_id WHERE {' AND '.join(where)} ORDER BY i.date DESC, i.id DESC", *args)
     if show == "unconfirmed":
         found = [i for i in found if i["status"] == "unconfirmed" and i["id"] not in fine]
+    why = reasons(conn)
     for i in found:
+        i["why"] = why(i["basis"])
         i |= {"accepted": fine.get(i["id"]), "key": merchant_key(i["merchant"]) + ("+" if i["amount"] > 0 else "-"), "basis": json.loads(i["basis"])}
     return found
 
@@ -375,6 +379,7 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
                 found = find_match(conn, load(conn, c["record_id"]), skip=(item["id"],))
                 if found and found[0][0] == "same":
                     move(conn, c["link_id"], c["record_id"], one(conn, "SELECT * FROM item WHERE id=?", item["id"]), found[1], found[0][2])
+        recategorise(conn)
         insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']}{', ' + part['label'] if key else ''} belongs to {account['name']}", changes="[]")
     if src["kind"] != "typed" and original(conn, settings, src):     # the kind of account can change how a file reads
         try:
@@ -433,13 +438,14 @@ def document(conn, settings, source_id):
     from .ingest import original
     src = one(conn, "SELECT s.*, n.name institution FROM source s LEFT JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id)
     fine, text = accepted(conn), src["text"].splitlines()
-    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, "
+    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.basis, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, "
                  "json_extract(r.data,'$.amount') doc_amount, json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
                  "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.page') page, json_extract(r.locator,'$.added') added, json_extract(r.locator,'$.section') section, r.role, r.confidence, "
                  "(SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also "
                  "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND i.status!='merged' ORDER BY doc_date, r.id", source_id)
+    why = reasons(conn)
     for i in found:
-        i["accepted"] = fine.get(i["id"])
+        i["accepted"], i["why"] = fine.get(i["id"]), why(i.pop("basis"))
         i["written"] = re.sub(r"\s+", " ", text[i["line"] - 1]).strip()[:240] if i["line"] and i["line"] <= len(text) else None
     every = rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected' ORDER BY as_of", source_id)
     parts = rows(conn, "SELECT * FROM section WHERE source_id=? ORDER BY id", source_id)

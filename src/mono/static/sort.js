@@ -1,5 +1,5 @@
 // One item at a time, mostly to give each a category. The keyboard is enough.
-import { amt, api, groupsOf, h, kindTag, NEEDS, pick, post, trustOf } from './lib.js'
+import { amt, api, groupsOf, h, kindTag, NEEDS, pick, post, trustOf, whyLine } from './lib.js'
 
 const state = { show: 'category', source_id: null, id: null, also: true, confirm: false, skipped: new Set() }
 let keys = null
@@ -53,7 +53,7 @@ export async function sortView(app, arg) {
   keys = e => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== '/') box.focus(); else if (e.key === 'PageDown') { e.preventDefault(); to(1) } else if (e.key === 'PageUp') { e.preventDefault(); to(-1) } }
   draw()
   const tick = (key, text) => h('p', {}, h('label', {}, h('input', { type: 'checkbox', checked: state[key], onchange: e => { state[key] = e.target.checked } }), ' ' + text))
-  const byRule = b.item.rule ? h('p', { class: 'sub' }, 'Suggested by your rule ', h('button', { class: 'link', onclick: () => app.go('rule', { id: b.item.rule.id }) }, b.item.rule.name), '.') : null
+  const byRule = i.basis.category === 'user' ? null : h('p', { class: 'sub' }, i.category === 'Uncategorised' ? 'No category suggested.' : [`Suggested: ${i.category}. `, whyLine(app, i.why)])
   const status = i.status === 'confirmed' ? 'You confirmed it.' : i.accepted ? `Taken as true. ${i.accepted}.` : 'Not confirmed: only one source so far, or something conflicts.'
   setTimeout(() => { if (document.contains(box) && matchMedia('(pointer: fine)').matches) box.focus() }, 0)
   return [head, h('p', { class: 'sub' }, `${at + 1} of ${list.length}`), h('div', { class: 'sorter' },
