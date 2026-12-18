@@ -24,7 +24,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 4, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 1}
+VERSIONS = {"photo": 1, "pdf": 5, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 2}
 ACTIVE = "l.status!='rejected'"
 
 

@@ -10,7 +10,7 @@ from .db import one, rows
 from .text import money
 
 # The day the bank counted it, which can be later than the purchase date on a receipt.
-POSTED = ("COALESCE((SELECT MIN(json_extract(r.data,'$.date')) FROM link l JOIN record r ON r.id=l.record_id "
+POSTED = ("COALESCE((SELECT COALESCE(MIN(json_extract(r.data,'$.posted')), MIN(json_extract(r.data,'$.date'))) FROM link l JOIN record r ON r.id=l.record_id "
           "WHERE l.item_id=i.id AND l.status!='rejected' AND r.role='bank'), i.date)")
 LIVE = "i.status IN ('confirmed','unconfirmed') AND i.held_for IS NULL"
 

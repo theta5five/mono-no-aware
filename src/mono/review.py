@@ -315,7 +315,7 @@ def badges(conn):
     from .ingest import unplaced
     fine, out = accepted(conn), {}
     lines, stated = {}, {}
-    for r in rows(conn, "SELECT r.source_id, json_extract(r.data,'$.date') date, json_extract(r.data,'$.amount') amount, json_extract(r.locator,'$.section') part, i.id, i.status, i.held_for "
+    for r in rows(conn, "SELECT r.source_id, COALESCE(json_extract(r.data,'$.posted'), json_extract(r.data,'$.date')) date, json_extract(r.data,'$.amount') amount, json_extract(r.locator,'$.section') part, i.id, i.status, i.held_for "
                   "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status!='merged'"):
         lines.setdefault(r["source_id"], []).append(r)
     for b in rows(conn, "SELECT * FROM balance WHERE source_id IS NOT NULL AND status!='rejected' ORDER BY as_of"):
@@ -449,7 +449,7 @@ def document(conn, settings, source_id):
     from .ingest import original
     src = one(conn, "SELECT s.*, n.name institution FROM source s LEFT JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id)
     fine, text = accepted(conn), src["text"].splitlines()
-    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.basis, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, "
+    found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.basis, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, COALESCE(json_extract(r.data,'$.posted'), json_extract(r.data,'$.date')) counted, "
                  "json_extract(r.data,'$.amount') doc_amount, json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
                  "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.page') page, json_extract(r.locator,'$.added') added, json_extract(r.locator,'$.section') section, r.role, r.confidence, "
                  "(SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also "
@@ -472,7 +472,7 @@ def document(conn, settings, source_id):
                "new_name": p["label"], "items": mine, "stated": stated, "check": None, "elsewhere": [], "clues": []}
         if len(stated) >= 2:
             start, end = stated[0], stated[-1]
-            total = sum(i["doc_amount"] for i in mine if start["as_of"] < i["doc_date"] <= end["as_of"])
+            total = sum(i["doc_amount"] for i in mine if start["as_of"] < i["counted"] <= end["as_of"])
             out["check"] = {"from": start["as_of"], "to": end["as_of"], "opening": start["amount"], "closing": end["amount"], "rows": total, "off": end["amount"] - start["amount"] - total}
             if p["account_id"]:
                 here = {i["id"] for i in mine}

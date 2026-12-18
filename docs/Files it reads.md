@@ -19,3 +19,7 @@ Open it from Documents. If its rows miss the closing balance, the page lists wha
 If that isn't enough: Run `python -m mono layout 2`, with the number from the document's link. It prints the layout with every digit and name masked, which is safe to share when asking for help.
 
 All reading happens on your machine. Nothing is sent anywhere.
+
+## Which days a statement covers
+
+The dates written on the balances come first ("Beginning balance on 10/27", "Ending balance on 11/25"), then a printed range, then other dates near the word statement. A missing year is taken from the full dates around it. A row dated before the first day still counts if the balances need it, and is left out if the statement adds up without it.

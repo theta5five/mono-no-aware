@@ -106,8 +106,49 @@ OUT = re.compile(r"withdrawal|purchases|debits|checks paid|fees|payments? (and o
 IN = re.compile(r"deposits|credits|money in|payments? (received|and (other )?credits)|additions", re.I)
 
 
-def _period(text, order, name):
-    """First and last day covered, as far as the statement says."""
+ON = re.compile(rf"\s*(?:on|as of|at|:|,|-|\()?\s*({DATE.pattern}|\d{{1,2}}/\d{{1,2}}(?![\d/])|[A-Z][a-z]{{2,8}}\.? \d{{1,2}}(?:,? \d{{4}})?(?!\d))", re.I)
+
+
+def _beside(text, pattern):
+    """The date written right after a label, as in 'Beginning balance on 10/27'."""
+    return next((d[1] for l in text.splitlines() if len(l) <= 220 and (m := pattern.search(l)) and (d := ON.match(l, m.end()))), None)
+
+
+def _in_year(written, order, dates):
+    """A date that may lack its year. The year comes from the full dates printed around it."""
+    if when := parse_date(written, order):
+        return when
+    today = date.today()
+    recent = [d for d in dates if d <= (today + timedelta(days=90)).isoformat()]
+    recent = [date.fromisoformat(d) for d in recent if int(d[:4]) >= int(max(recent)[:4]) - 1]
+    options = [date.fromisoformat(d) for y in {d.year + n for d in recent for n in (-1, 0, 1)} or {today.year, today.year - 1} if (d := parse_date(written, order, y))]
+    if not recent:
+        return max((o for o in options if o <= today), default=None)
+    return min(options, key=lambda o: min(abs((o - d).days) for d in recent), default=None)
+
+
+def _period(text, order, name, hint=None):
+    """First and last day covered. The dates written on the balances themselves come first."""
+    start, closing = _printed_period(text, order, name)
+    opened, ended = _beside(text, OPENING), _beside(text, CLOSING)
+    named = re.search(r"(\d{1,4})[ _.-]?(\d{2})[ _.-]?(\d{2,4})", name)
+    dates = [d for m in DATE.finditer(text) if (d := parse_date(m[0], order))] + ([hint] if hint else [])
+    if not dates and named and (d := parse_date("/".join(named.groups()) if len(named[1]) < 4 else "-".join(named.groups()), order)):
+        dates = [d]
+    if ended and (d := _in_year(ended, order, dates)):
+        closing = str(d)
+        start = start if start and 0 <= (date.fromisoformat(closing) - date.fromisoformat(start)).days <= 100 else None
+    if opened and closing:
+        first = parse_date(opened, order, int(closing[:4]))
+        if first and first > closing:
+            first = parse_date(opened, order, int(closing[:4]) - 1)
+        if first and (date.fromisoformat(closing) - date.fromisoformat(first)).days <= 100:
+            start = first
+    return start, closing
+
+
+def _printed_period(text, order, name):
+    """First and last day, from a range such as '10/27/2026 - 11/25/2026' or the dates near the word statement."""
     for m in PERIOD.finditer(text):
         end = parse_date(m[2], order)
         if not end:
@@ -117,7 +158,7 @@ def _period(text, order, name):
             start = parse_date(m[1], order, int(end[:4]) - 1)
         if start and 5 <= (date.fromisoformat(end) - date.fromisoformat(start)).days <= 100:
             return start, end
-    near = [d for line in text.splitlines() if re.search(r"closing|ending|statement|as of", line, re.I)
+    near = [d for line in text.splitlines() if re.search(r"closing|ending|statement|as of", line, re.I) and not re.search(r"\b(next|previous|prior|last|due)\b", line, re.I)
             for m in DATE.finditer(line) if (d := parse_date(m[0], order))]
     full = [d for m in DATE.finditer(text) if (d := parse_date(m[0], order))]
     if not near and (m := re.search(r"(\d{1,4})[ _.-](\d{1,2})[ _.-](\d{2,4})", name)):       # Statement 01_27_26.pdf
@@ -140,6 +181,22 @@ def _stated(text, pattern, summary_only=False):
     return None
 
 
+def _outside(claims, start, closing, change):
+    """Rows dated outside the period. Either they were bought earlier and count from its first day, or they aren't
+    transactions at all (a reminder, an example). Only the balances can tell, so without them nothing is changed."""
+    out = [c for c in claims if not start <= c.date <= closing]
+    if not out:
+        return 0
+    if sum(c.amount for c in claims) == change:
+        for c in out:
+            c.extra["posted"] = start if c.date < start else closing
+        return 0
+    if sum(c.amount for c in claims if c not in out) == change:
+        claims[:] = [c for c in claims if c not in out]
+        return len(out)
+    return 0
+
+
 def _columns(line):
     """Where 'deposits', 'withdrawals' and 'balance' columns end, when a table has such a heading."""
     found = {}
@@ -158,7 +215,7 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
     """
     text = "\n".join(pages)
     card = account_type == "credit" or (account_type is None and bool(CARD.search(text)))
-    start, closing = _period(text, order, name)
+    start, closing = _period(text, order, name, period and period[1])
     if period and not (start and closing):                      # one account's part: the dates may stand elsewhere
         start, closing = period
     year = int(closing[:4]) if closing else None
@@ -232,6 +289,7 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
             weak.append(claim)
     if len(out.claims) < 2 and not (out.claims and closing_amount is not None) and not (period and (out.claims or None not in (opening_amount, closing_amount))):
         return None
+    strays = _outside(out.claims, start, closing, (closing_amount - opening_amount) * (-1 if card else 1)) if None not in (start, closing, opening_amount, closing_amount) else 0
     if closing and closing_amount is not None:
         owed = -1 if card else 1
         first = start or min((c.date for c in out.claims), default=closing)
@@ -250,7 +308,9 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
         openings = {cents(x) for l in text.splitlines() if (m := OPENING.search(l)) for x in re.findall(AMOUNT, l[m.end():])[:1]}
         if off and len(openings) > 1:
             notes.append("It states more than one opening balance, so it may cover several accounts.")
-    elif not out.balances:
+    if strays:
+        notes.append(f"{strays} line(s) dated outside the statement's period were left out, because it adds up without them.")
+    if not out.balances:
         notes.append("No opening and closing balance were found. You can type them in on the document's page.")
     if guessed:
         notes.append(f"{guessed} row(s) didn't say money in or out; treated as out. Check the sign.")

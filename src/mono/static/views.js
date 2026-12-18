@@ -330,7 +330,7 @@ function accountPart(app, d, x, accounts, now, send, many) {
           h('td', {}, status(i)), h('td', { class: 'r' }, amt(i.doc_amount, i.currency, i.accepted || i.status === 'confirmed' ? 'ink' : 'pencil')), many && h('td', { class: 'acct' }, i.added ? '' : part),
           h('td', { class: 'print' }, i.line != null && !i.added && statement ? h('button', { class: 'cropbtn', title: 'Click to correct this row', onclick: () => fix({ line: i.line, page: i.page, part: i.part, written: i.written, date: i.doc_date, merchant: i.doc_merchant, amount: i.doc_amount }, 'Correct this row', 'Save') }, crop(i)) : i.added ? h('span', { class: 'sub' }, 'Added by you. ', h('button', { class: 'link', onclick: () => send(`/rows?added=${i.added}`, 'DELETE', null, 'Row removed') }, 'Remove it')) : crop(i)))
       }))],
-    x.elsewhere.length > 0 && [h('h2', { class: 'warn' }, 'In the account for these dates, but not on this document'), table(['Date', 'Who', '>Amount'], x.elsewhere.map(i => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, h('td', {}, i.posted), h('td', {}, h('button', { class: 'link' }, i.merchant)), h('td', { class: 'r' }, amt(i.amount, i.currency, trustOf(i))))))])
+    x.elsewhere.length > 0 && [h('h2', { class: 'warn' }, `In the account after ${x.check.from} and up to ${x.check.to}, but not on this document`), table(['Date', 'Who', '>Amount'], x.elsewhere.map(i => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, h('td', {}, i.posted), h('td', {}, h('button', { class: 'link' }, i.merchant)), h('td', { class: 'r' }, amt(i.amount, i.currency, trustOf(i))))))])
 }
 
 export async function categoriesView(app) {
