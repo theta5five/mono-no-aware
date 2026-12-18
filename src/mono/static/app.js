@@ -3,11 +3,12 @@ import { $, api, h, post, toast } from './lib.js'
 import { rulesView, ruleView } from './rules.js'
 import { addToQueue, addView, dropped, uploading } from './upload.js'
 import { readRuleView } from './reading.js'
+import { cryptoView } from './crypto.js'
 import { sortKey, sortView } from './sort.js'
 import { move, nextUp, openItem, reviewView } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
-const VIEWS = { review: ['Review', reviewView], sort: ['One by one', sortView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], things: ['Car and house', assetsView], places: ['Places', placesView],
+const VIEWS = { review: ['Review', reviewView], sort: ['One by one', sortView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], places: ['Places', placesView],
   forecast: ['Forecast', forecastView], documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], readrule: [null, readRuleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 
@@ -103,4 +104,7 @@ addEventListener('keydown', e => {
 })
 
 view = VIEWS[location.hash.slice(1)]?.[0] ? location.hash.slice(1) : 'review'
-app.refresh().catch(app.fail)
+app.refresh().then(async () => {
+  if (!app.status.prices_due) return
+  try { await post('/crypto/lookup'); app.status.prices_due = false; if (view === 'crypto') app.redraw() } catch { /* offline: the last prices stay */ }
+}).catch(app.fail)

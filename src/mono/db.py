@@ -8,7 +8,7 @@ from pathlib import Path
 # Add files here, never edit old ones: 001 is version 1, 002 is version 2, and so on.
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
-          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule"}
+          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count"}
 
 
 def now() -> str:

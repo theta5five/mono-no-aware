@@ -4,6 +4,7 @@
 |---|---|---|
 | CSV from a bank or card | date, name, amount, running balance | Choose the account when adding. Card exports with positive purchases are flipped only if the account type is credit card |
 | OFX, QFX, QBO | the same, plus bank transaction IDs and the account | The most reliable format. Prefer it when your bank offers it |
+| Coinbase transaction history (CSV) | every coin in and out, with price and fee | Stablecoins become a savings account, other coins go on the Crypto page |
 | PDF statement | period, opening and closing balance, rows | Money in or out comes from the sign, running balance, column or section. The page says if the rows miss the closing balance |
 | Receipt: PDF, photo or text | shop, date, total, lines, gallons, odometer | If the lines don't add up to the total, it says so |
 | Photo | time and place from the camera, then text | HEIC works |

@@ -147,3 +147,18 @@ Conditions look at the line, the heading above it, the amount, the institution a
 The first rule that fits wins, yours before the starter rules. A printed sign or a running balance is believed over a rule. If a statement adds up only with the direction its layout suggested, the balances win. Lines that were left out are listed at the bottom of the document's page and can be put back. An institution or account you chose yourself is never changed by a rule. After a change, the documents concerned are read again.
 
 Still built in, not rules: finding the opening and closing balance, the period, columns and section headings.
+
+### Crypto
+
+Coinbase's transaction history (CSV) is read in full precision. There are two lenses, chosen per coin:
+
+- **Counted as cash**, such as USDC: an ordinary savings account at $1.00 a coin. Rewards are interest, and buying it from a bank is a transfer.
+- **Everything else**, such as BTC and ETH: only on the Crypto page. Neither its value nor its rewards enter the totals for money. A bank payment that bought it gets the category "Crypto bought and sold", which is a transfer.
+
+What each of Coinbase's words means (Buy, Convert, Staking Income and so on) is a list you can change. A word the app doesn't know counts for nothing until you say what it means.
+
+The file has no running balance, so its rows stay unconfirmed until two counts of what you hold agree with everything between them, to the last digit, or you mark the file accurate. Count 0 before your first purchase to anchor the start.
+
+Prices come from your files, from a lookup about once a day when you open the app, or from you. A price you type is shown beside the others and never replaced. The lookup fetches Coinbase's public list for all coins, so it doesn't reveal which ones you hold. Switch it off in Settings.
+
+Cost and gain go first in, first out, with fees, and say when part of the history is missing. They are a guide, not a tax report.

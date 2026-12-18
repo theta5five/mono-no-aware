@@ -5,7 +5,8 @@ Nothing is stored: if a conflict turns up later, the item drops back by itself.
 An unconfirmed item is accepted when
   1. it lies between two balances that are both stated by the bank, or by documents marked
      accurate, and everything in between adds up to the cent; or
-  2. one of its documents was marked accurate by the user.
+  2. it is in a coin counted as cash, and what the user counted before and after adds up exactly; or
+  3. one of its documents was marked accurate by the user.
 It is not accepted while its stretch is off, it may be a duplicate, its documents disagree on
 the amount, or it is only a rough entry. One export on its own is never enough.
 """
@@ -37,6 +38,8 @@ def accepted(conn, today=None):
         for seg in chain(conn, a["id"], today, firm=lambda b: official(sources[b["source_id"]]) or sources[b["source_id"]]["trusted"]):
             if seg["state"] == "proven":
                 out |= {i: "The bank's balances before and after it add up" for i in seg["item_ids"]}
+    from .coins import proven_items
+    out |= {i: "What you counted before and after it adds up" for i in proven_items(conn) if i in items and i not in off}
     for i, docs in held.items():
         if i in items and i not in out and i not in off and any(sources[e["source_id"]]["trusted"] for e in docs):
             out[i] = "It comes from a document you marked as accurate"

@@ -14,6 +14,7 @@ services:
       MNA_PASSWORD: ${MNA_PASSWORD:-}
       MNA_CURRENCY: ${MNA_CURRENCY:-USD}
       MNA_DATE_ORDER: ${MNA_DATE_ORDER:-MDY}
+      TZ: ${TZ:-UTC}                          # your time zone, such as America/Los_Angeles
       MNA_HOSTS: ${MNA_HOSTS:-localhost,127.0.0.1}
 
   # A second person: create the folder first (mkdir data-sam), then uncomment.

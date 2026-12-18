@@ -4,6 +4,7 @@ import io
 import re
 from datetime import datetime
 
+from . import coinbase
 from .base import Claim, Parsed, cents, guess_order, parse_date, parse_time
 
 BANK_COLUMNS = {
@@ -41,6 +42,8 @@ def _find_columns(header):
 
 def read_csv(text, account_type=None, order="MDY"):
     table = _rows(text)
+    if (at := coinbase.find(table)) is not None:
+        return coinbase.read_coinbase(table, at, text)
     for i, header in enumerate(table[:15]):
         lowered = " ".join(header).lower()
         if re.search(r"engine rpm|rpm|coolant|speed \(obd\)|odometer", lowered) and len(header) >= 2:

@@ -256,7 +256,7 @@ def remove_source(conn, settings, source_id, never_again=False):
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
             conn.execute("DELETE FROM rule_member WHERE item_id=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
-        for t in ("record", "section", "correction", "analysis", "balance", "trip", "reading", "point", "location"):
+        for t in ("record", "section", "correction", "analysis", "balance", "trip", "reading", "point", "location", "coin_move"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM source WHERE id=?", (source_id,))
         for i in items:

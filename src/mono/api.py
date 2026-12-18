@@ -7,13 +7,14 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, correlate, forecast, institutions, ledger, locate, reading, review, rules
+from . import assess, categories, coins, correlate, forecast, institutions, ledger, locate, reading, review, rules
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest import ingest, look, needs, original as find_original, outdated, reread
@@ -138,6 +139,38 @@ class RuleStart(BaseModel):
     source_id: int
     line: int | None = None
     section: str | None = None
+
+
+Number = Annotated[str, Field(min_length=1, max_length=40)]
+
+
+class CoinPrice(BaseModel):
+    price: Number
+    at: str
+
+
+class CoinCount(BaseModel):
+    quantity: Number
+    as_of: str
+
+
+class CoinEdit(BaseModel):
+    cash: bool
+
+
+class CoinMeans(BaseModel):
+    means: str
+
+
+class NewMove(BaseModel):
+    symbol: str = Field(pattern="^[A-Za-z0-9]{2,12}$")
+    means: Literal["buy", "sell", "income", "spend", "receive", "send"]
+    quantity: Number
+    price: Number | None = None
+    total: Number | None = None
+    fee: Number | None = None
+    date: str
+    note: str | None = Field(None, max_length=300)
 
 
 class Ids(BaseModel):
@@ -301,7 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
                                      "FROM institution n ORDER BY used DESC, n.name"), "known_institutions": institutions.KNOWN,
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
-                "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
+                "prices_due": coins.due(conn, prefs(conn)["prices"]), "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
 
     # Rules
     def rule_values(conn, body):
@@ -425,6 +458,106 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise Conflict("There's nothing to narrow there any more.")
         with decide(conn, "rule", f"Refined rule {rule['name']}") as d:
             d.update("rule", rule_id, conditions=json.dumps(rules.narrowed(rule["conditions"], chosen)))
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    # Crypto
+    @app.get("/api/crypto")
+    def crypto(conn=Db):
+        return coins.overview(conn) | {"lookup": prefs(conn)["prices"]}
+
+    @app.post("/api/crypto/lookup")
+    def look_up_prices(conn=Db):
+        try:
+            rates = coins.fetch()
+        except (OSError, ValueError, KeyError):
+            raise HTTPException(502, "The price list couldn't be reached. Your last prices are still shown.")
+        with transaction(conn):
+            return {"found": coins.look_up(conn, rates)}
+
+    @app.post("/api/crypto/coins/{coin_id}/price")
+    def type_price(coin_id: int, body: CoinPrice, conn=Db):
+        known(conn, "coin", coin_id)
+        price = coins.exact(body.price)
+        if price <= 0:
+            raise Conflict("A price has to be more than zero.")
+        with decide(conn, "estimate", f"Typed a price for {one(conn, 'SELECT symbol s FROM coin WHERE id=?', coin_id)['s']}") as d:
+            d.insert("coin_price", coin_id=coin_id, at=real_day(body.at), price=coins.show(price), by="user")
+        return {"ok": True}
+
+    @app.delete("/api/crypto/prices/{price_id}")
+    def drop_price(price_id: int, conn=Db):
+        known(conn, "coin_price", price_id)
+        with decide(conn, "estimate", "Removed a typed price") as d:
+            d.touch("coin_price", price_id)
+            conn.execute("DELETE FROM coin_price WHERE id=? AND by='user'", (price_id,))
+        return {"ok": True}
+
+    @app.post("/api/crypto/coins/{coin_id}/count")
+    def count_coin(coin_id: int, body: CoinCount, conn=Db):
+        """What the user holds at the end of a day. For a coin that counts as cash, the account follows."""
+        known(conn, "coin", coin_id)
+        c, held = one(conn, "SELECT * FROM coin WHERE id=?", coin_id), coins.exact(body.quantity)
+        if held < 0:
+            raise Conflict("You can't hold less than nothing.")
+        day = real_day(body.as_of)
+        with decide(conn, "estimate", f"Counted {coins.show(held)} {c['symbol']} on {day}") as d:
+            d.insert("coin_count", coin_id=coin_id, as_of=day, quantity=coins.show(held), created_at=now())
+            account = one(conn, "SELECT id FROM account WHERE external_ref=?", f"coinbase:{c['symbol']}")
+            if c["cash"] and account:
+                d.insert("balance", account_id=account["id"], as_of=day, amount=coins.cents(held), note=f"Counted {coins.show(held)} {c['symbol']}", basis="manual", created_at=now())
+        return {"ok": True}
+
+    @app.patch("/api/crypto/coins/{coin_id}")
+    def edit_coin(coin_id: int, body: CoinEdit, conn=Db):
+        known(conn, "coin", coin_id)
+        with decide(conn, "edit", f"{one(conn, 'SELECT symbol s FROM coin WHERE id=?', coin_id)['s']} {'counts' if body.cash else 'no longer counts'} as cash") as d:
+            d.update("coin", coin_id, cash=int(body.cash))
+            return {"again": coins.to_read_again(conn, coin_id=coin_id)}
+
+    @app.put("/api/crypto/types/{type_id}")
+    def edit_type(type_id: int, body: CoinMeans, conn=Db):
+        known(conn, "coin_type", type_id)
+        if body.means not in coins.MEANS:
+            raise HTTPException(422, "Unknown meaning.")
+        with decide(conn, "rule", f"Changed what {one(conn, 'SELECT name n FROM coin_type WHERE id=?', type_id)['n']} means") as d:
+            d.update("coin_type", type_id, means=body.means)
+            return {"again": coins.to_read_again(conn, type_id=type_id)}
+
+    @app.post("/api/crypto/moves")
+    def type_move(body: NewMove, conn=Db):
+        """Something the user did with a coin, at the price they give. Gives way to the same thing in a file."""
+        day, quantity = real_day(body.date), coins.exact(body.quantity)
+        price, total, fee = (coins.exact(x) if x else None for x in (body.price, body.total, body.fee))
+        if quantity <= 0 or any(x is not None and x < 0 for x in (price, total, fee)):
+            raise Conflict("Write amounts without a minus. The kind says which way it went.")
+        if total is None and price is not None:
+            total = quantity * price + (fee or 0) * (-1 if body.means in ("sell", "spend", "send") else 1)
+        if price is None and total is not None:
+            price = total / quantity
+        symbol, stamp, label = body.symbol.upper(), now(), {"buy": "Buy", "sell": "Sell", "income": "Reward Income", "spend": "Payment", "receive": "Deposit", "send": "Withdrawal"}[body.means]
+        said = f"You typed: {label} {coins.show(quantity)} {symbol}{f' at {coins.show(price)}' if price is not None else ''} on {day}"
+        with decide(conn, "add", f"Added {label.lower()} of {coins.show(quantity)} {symbol} by hand") as d:
+            add = lambda table, **values: d.insert(table, **values)
+            c, kind = coins.coin(conn, symbol, add), one(conn, "SELECT * FROM coin_type WHERE means=? ORDER BY name=? DESC, id LIMIT 1", body.means, label) or coins.type_of(conn, label, add)
+            if kind["means"] != body.means:                      # the user gave that word another meaning
+                kind = {"id": d.insert("coin_type", name=f"{label} (typed)", means=body.means), "name": label, "means": body.means}
+            source_id = d.insert("source", sha256=hashlib.sha256(f"{said}|{stamp}|{secrets.token_hex(8)}".encode()).hexdigest(), name="Typed by you", mime="text/plain", kind="typed", path="", kept=0,
+                                 size=len(said), added_at=stamp, occurred_at=day, text=said)
+            run = d.insert("analysis", source_id=source_id, reader="you", version=1, ran_at=stamp, status="read")
+            move = {"quantity": coins.show(quantity), "way": 0, "price": price is not None and coins.show(price) or None, "value": total is not None and coins.show(total) or None, "fee": fee is not None and coins.show(fee) or None,
+                    "other": None, "note": body.note, "line": 1, "day": day, "at": f"{day}T12:00:00+00:00"}
+            ref = f"typed-{source_id}:{symbol}"
+            d.insert("coin_move", source_id=source_id, coin_id=c["id"], type_id=kind["id"], ref=ref, **move)
+            amount = coins.cents(coins.signed({**move, "means": body.means}))
+            if c["cash"] and amount:
+                key = f"coinbase:{symbol}"
+                account = one(conn, "SELECT id FROM account WHERE external_ref=?", key)
+                account = account["id"] if account else d.insert("account", name=f"{symbol} at Coinbase", type="savings", external_ref=key, currency="USD")
+                name, category = coins.row_name(label, body.means, symbol, None, amount)
+                record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1}),
+                                     data=json.dumps({"date": day, "amount": amount, "merchant": name, "currency": "USD", "account_id": account, "asset_id": None, "category": category, "fitid": ref}))
+                correlate.place(conn, record_id, d)
             rules.recategorise(conn, d)
         return {"ok": True}
 

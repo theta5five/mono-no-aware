@@ -194,7 +194,8 @@ export async function documentsView(app) {
 }
 
 const CARE = [['location', 'Where things happened', 'Off: places in photos, tracks and car logs are not stored from now on.'], ['receipt', 'Receipts', 'Off: purchases without a receipt are not pointed out.'],
-  ['account', 'Accounts', 'Off: items without an account are not pointed out.'], ['asset', 'What each purchase was for', 'On: items not tied to your car, house or other thing are pointed out.']]
+  ['account', 'Accounts', 'Off: items without an account are not pointed out.'], ['asset', 'What each purchase was for', 'On: items not tied to your car, house or other thing are pointed out.'],
+  ['prices', 'Crypto prices', 'On: about once a day, when you open the app, it gets Coinbase’s public list of prices for all coins. Nothing about you or your coins is sent.']]
 export async function settingsView(app) {
   const [folders, ignored] = await Promise.all([api('/folders'), api('/ignored')])
   const set = async (key, on) => { try { await post('/prefs', { [key]: on }); await app.refresh() } catch (e) { app.fail(e) } }

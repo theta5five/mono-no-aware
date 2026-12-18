@@ -6,6 +6,7 @@ DEFAULTS = {
     "receipt": True,       # point out purchases without a receipt
     "account": True,       # point out items without an account
     "asset": False,        # point out items not tied to a car, house or other thing
+    "prices": True,        # look up crypto prices about once a day
 }
 
 

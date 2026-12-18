@@ -271,6 +271,7 @@ def recategorise(conn, writer=None):
             if state in ("belongs", "matches"):
                 taken.setdefault(i, rule)
     starters = [(r, _history(r, every), r["expected"]["mode"] == "any" and all(l["field"] in ("who", "way") for l in leaves(r["conditions"]))) for r in active if r["starter"]]
+    known = {r["name"] for r in rows(conn, "SELECT name FROM category")}
     seen = {}                                                   # most shops come back often, so remember the answer
 
     def fits(r, history, plain, c):
@@ -281,6 +282,8 @@ def recategorise(conn, writer=None):
             seen[key] = state_of(r, history, c) == "matches"
         return seen[key]
     paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
+    from .coins import CATEGORY as COINS, paid
+    bought = paid(conn)
     told = {}
     for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' ORDER BY json_extract(r.data,'$.category') IS NOT NULL"):
         told[r["item_id"]] = r["data"]
@@ -294,6 +297,8 @@ def recategorise(conn, writer=None):
         new["category"] = "suggested"
         if not rule and i in paired:
             category, new["why"] = item["category"], "transfer"
+        elif not rule and i in bought and COINS in known:
+            category, new["why"] = COINS, "coins"
         elif not rule:
             def first():
                 nonlocal rule
@@ -328,7 +333,7 @@ def reasons(conn):
         if r := known.get(basis.get("rule")):
             return {"says": f"{'Starter' if r['starter'] else 'Your'} rule “{r['name']}”", "rule": r["id"]}
         return {"says": {"shop": "What you chose for this shop before", "bank": "What your bank called it", "receipt": "The receipt lists gallons",
-                         "transfer": "Looks like a transfer between your accounts"}.get(basis.get("why"), "Nothing fits it yet"), "rule": None}
+                         "transfer": "Looks like a transfer between your accounts", "coins": "It paid for crypto in your Coinbase history"}.get(basis.get("why"), "Nothing fits it yet"), "rule": None}
     return why
 
 

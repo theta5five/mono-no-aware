@@ -30,6 +30,7 @@ class Parsed:
     claims: list = field(default_factory=list)
     balances: list = field(default_factory=list)  # [{as_of, amount, account_key}]
     accounts: dict = field(default_factory=dict)  # key -> {name, type, ref}
+    moves: list = field(default_factory=list)     # coins in and out, see coins.py
     seen: list = field(default_factory=list)      # every dated row with an amount, before rules
     applied: list = field(default_factory=list)   # what reading rules did: [{rule, does, line, ...}]
     sections: list = field(default_factory=list)  # [{key, label, type, last4, account_id}] when a document covers several accounts

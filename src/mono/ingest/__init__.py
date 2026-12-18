@@ -9,7 +9,7 @@ import mimetypes
 import time
 from pathlib import Path
 
-from .. import correlate, institutions, reading
+from .. import coins, correlate, institutions, reading
 from ..db import Conflict, insert, now, one, rows, transaction, update
 from ..prefs import prefs
 from .base import Claim, Parsed
@@ -24,7 +24,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 6, "bank": 1, "gpx": 1, "table": 3, "shared": 1, "text": 3}
+VERSIONS = {"photo": 1, "pdf": 6, "bank": 1, "gpx": 1, "table": 4, "shared": 1, "text": 3}
 ACTIVE = "l.status!='rejected'"
 
 
@@ -200,6 +200,8 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
     wants = prefs(conn)
     if not wants["location"]:                       # left out on purpose, so not kept at all
         parsed.points, parsed.lat, parsed.lon = [], None, None
+    if parsed.moves:
+        coins.store(conn, source_id, parsed)
     run = insert(conn, "analysis", source_id=source_id, reader=reader_for(name), version=VERSIONS[reader_for(name)], ran_at=now(),
                  status=parsed.status, note=parsed.note, options=json.dumps({"photo_text": photo_text, "location": wants["location"]}))
     update(conn, "source", source_id, kind=parsed.kind, occurred_at=parsed.occurred_at, lat=parsed.lat, lon=parsed.lon,

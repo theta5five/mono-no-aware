@@ -117,3 +117,4 @@ table td:nth-child(4):has(+ td + td + td.r) { white-space: nowrap; }
 .why { display: block; font-size: .86em; color: var(--pencil); font-weight: 400; } .sub > .why, p .why { display: inline; } .starters { border-top: 1px solid var(--rule); padding-top: 1rem; } .starters > details > summary { width: auto; }
 .starters details td { white-space: normal; } .starters details td.nowrap { white-space: nowrap; } .rule + .starters, .empty + .starters { margin-top: 1.5rem; } .empty:has(+ .starters) { margin-top: 2rem; }
 .wide-meter { width: 100%; margin: 0 0 1rem; } .needs { border: 1px solid var(--wait); border-radius: 6px; padding: .8rem 1rem; } .need { border-top: 1px solid var(--rule); padding: .6rem 0 .2rem; } .need .head { margin-bottom: .3rem; } td .combo input { width: 13rem; }
+.stack { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; } .stack button { white-space: nowrap; }

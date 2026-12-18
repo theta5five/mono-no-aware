@@ -34,7 +34,7 @@ GROUPS = [
     ("Cash and unknown", "expense", C, "Cash withdrawal, Check, Other spending"),
     ("Debt payments", "debt", F, "Mortgage, Car loan, Student loan, Personal loan, Medical debt, Buy now pay later"),
     ("Saving and investing", "saving", "", "Emergency fund, Savings goal, Retirement contribution, Brokerage contribution, HSA contribution, College savings, Extra investing on dips"),
-    ("Transfer", "transfer", "", "Between my accounts, Credit card payment, Cash deposit, Paid back by a friend, Lent to a friend"),
+    ("Transfer", "transfer", "", "Between my accounts, Credit card payment, Crypto bought and sold, Cash deposit, Paid back by a friend, Lent to a friend"),
 ]
 KINDS = {"income": "Income", "expense": "Expense", "debt": "Debt payment", "saving": "Saving", "transfer": "Transfer"}
 NEEDS = {"fixed": "necessary, predictable", "variable": "necessary, varies", "choice": "optional", "": ""}
