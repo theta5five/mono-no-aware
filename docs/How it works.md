@@ -65,6 +65,10 @@ Each document has a page showing the balances it states, whether its rows lead f
 
 In its table you can change a category by typing part of its name, click a status to mark the row good, and click the picture of the printed row to correct it.
 
+### Adding many files
+
+Choose or drop any number of files, or whole folders. They are read one at a time, each with its own result, and you can use the rest of the app meanwhile. One that fails doesn't stop the others and can be tried again. Files that seem to be about the same account are grouped, so you choose that account once.
+
 ### Institutions and accounts
 
 When adding files you give the institution, not the account. The account is worked out from the last 4 digits, from rows already known from another document, or from the type if only one fits. It is shown as "expected" until you choose one yourself.

@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import assess, categories, correlate, forecast, institutions, ledger, locate, review, rules
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, undo
-from .ingest import ingest, look, original as find_original, outdated, reread
+from .ingest import ingest, look, needs, original as find_original, outdated, reread
 from .ingest.photo import preview
 from .ingest.shared import FORMAT
 from .prefs import DEFAULTS, prefs
@@ -80,6 +80,16 @@ class SourceEdit(BaseModel):
     section: str | None = None
     trusted: bool | None = None
     institution: str | None = Field(None, max_length=80)
+
+
+class DocumentPart(BaseModel):
+    source_id: int
+    section: str | None = None
+
+
+class PlaceMany(BaseModel):
+    account_id: int
+    documents: list[DocumentPart] = Field(min_length=1, max_length=2000)
 
 
 class Stated(BaseModel):
@@ -464,6 +474,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def document(source_id: int, conn=Db):
         known(conn, "source", source_id)
         return review.document(conn, settings, source_id)
+
+    @app.post("/api/sources/accounts")
+    def place_many(body: PlaceMany, conn=Db):
+        """One account for many documents. Answers with what every document still needs."""
+        known(conn, "account", body.account_id)
+        for p in body.documents:
+            known(conn, "source", p.source_id)
+        for n, p in enumerate(body.documents, start=1):
+            review.set_account(conn, settings, p.source_id, body.account_id, p.section, follow=n == len(body.documents))
+        return {"needs": {s["id"]: needs(conn, s["id"]) for s in rows(conn, "SELECT id FROM source WHERE kind='statement'")}}
 
     @app.patch("/api/sources/{source_id}")
     def edit_source(source_id: int, body: SourceEdit, conn=Db):

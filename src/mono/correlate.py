@@ -195,6 +195,13 @@ def move(conn, link_id, record_id, item, target, reason):
     refresh(conn, target["id"])
 
 
+def release(conn):
+    """Items set aside as possible duplicates, whose accounts turn out to differ, are separate after all."""
+    for b in rows(conn, "SELECT b.id, b.held_for FROM item b JOIN item a ON a.id=b.held_for WHERE a.account_id<>b.account_id"):
+        conn.execute("UPDATE question SET status='no' WHERE status='open' AND kind='duplicate' AND a_id=? AND b_id=?", (b["held_for"], b["id"]))
+        update(conn, "item", b["id"], held_for=None)
+
+
 def settle_place(conn, record_id):
     """After a record changed: is it still on the right item?"""
     link = one(conn, "SELECT * FROM link WHERE record_id=? AND status!='rejected'", record_id)

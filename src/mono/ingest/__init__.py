@@ -109,7 +109,7 @@ def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=N
         counts = _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_text)
     return {"source_id": source_id, "duplicate": False, "name": name, "kind": parsed.kind, "status": parsed.status,
             "note": parsed.note, **counts,
-            "needs_account": parsed.kind == "statement" and bool(unplaced(conn, source_id)), "institution": (one(conn, "SELECT n.name FROM source s JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id) or {}).get("name")}
+            "needs_account": bool(needs(conn, source_id)), "needs": needs(conn, source_id), "institution": (one(conn, "SELECT n.name FROM source s JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id) or {}).get("name")}
 
 
 def _heading(name, parsed):
@@ -123,6 +123,23 @@ def unplaced(conn, source_id):
     if parts:
         return [p for p in parts if not p["account_id"]]
     return rows(conn, "SELECT id FROM source WHERE id=? AND account_id IS NULL", source_id)
+
+
+def needs(conn, source_id):
+    """Accounts this document is about that the user still has to name, with what it says about each."""
+    source = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    if source["kind"] != "statement":
+        return []
+    return [p if "key" in p else {"key": None, **about(source)} for p in
+            ({k: u[k] for k in ("key", "label", "type", "last4")} if "key" in u else u for u in unplaced(conn, source_id))]
+
+
+def about(source):
+    """The kind of account and last digits a document covering one account prints, if it prints them."""
+    if reader_for(source["name"]) not in ("pdf", "text"):
+        return {"label": "Account", "type": None, "last4": None}
+    found = _describe(source["text"], 1)
+    return {"label": found["label"] if found["type"] or found["last4"] else "Account", "type": found["type"], "last4": found["last4"]}
 
 
 def _sections(conn, source_id, parsed, institution_id):

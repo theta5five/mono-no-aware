@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from .assess import assess
 from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh
+from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh, release
 from .db import Conflict, decide, insert, now, one, rows, transaction, update
 from .rules import learn, reasons, recategorise
 from .trust import accepted, official
@@ -341,9 +341,9 @@ def _claims(conn, source_id):
     return rows(conn, "SELECT r.id record_id, l.id link_id, l.item_id FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=? AND l.status!='rejected'", source_id)
 
 
-def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
+def set_account(conn, settings, source_id, account_id, key=None, guessed=False, follow=True):
     """Say which account a document, or one part of it, belongs to. Items, balances and matches follow."""
-    from .ingest import original, reread
+    from .ingest import about, original, reread
     src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
     account = one(conn, "SELECT * FROM account WHERE id=?", account_id)
     with transaction(conn):
@@ -352,12 +352,14 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
             if not part:
                 raise Conflict("That part of the document isn't there any more. Reload the page.")
             before = part["account_id"]
-            update(conn, "section", part["id"], account_id=account_id, expected=0)
+            update(conn, "section", part["id"], account_id=account_id, expected=int(guessed))
             if part["last4"] and not account["last4"]:
                 update(conn, "account", account_id, last4=part["last4"])
             conn.execute("UPDATE balance SET account_id=? WHERE source_id=? AND section=?", (account_id, source_id, key))
         else:
             before = src["account_id"]
+            if not guessed and not account["last4"] and src["kind"] == "statement" and (digits := about(src)["last4"]):
+                update(conn, "account", account_id, last4=digits)
             update(conn, "source", source_id, account_id=account_id, expected=int(guessed))
             conn.execute("UPDATE balance SET account_id=? WHERE source_id=?", (account_id, source_id))
         if src["institution_id"] and not account["institution_id"]:
@@ -379,6 +381,7 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
                 found = find_match(conn, load(conn, c["record_id"]), skip=(item["id"],))
                 if found and found[0][0] == "same":
                     move(conn, c["link_id"], c["record_id"], one(conn, "SELECT * FROM item WHERE id=?", item["id"]), found[1], found[0][2])
+        release(conn)
         recategorise(conn)
         insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']}{', ' + part['label'] if key else ''} belongs to {account['name']}", changes="[]")
     if src["kind"] != "typed" and original(conn, settings, src):     # the kind of account can change how a file reads
@@ -386,19 +389,27 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False):
             reread(conn, settings, source_id)
         except Conflict:
             pass
-    if not guessed:
+    if not guessed and follow:
         _place_others(conn, settings)
 
 
 def _place_others(conn, settings):
-    """With one document placed, the account of another that lists the same rows is often clear too."""
+    """With one document placed, others are often clear too: same last digits, or the same rows."""
+    from .ingest import about
     from .ingest.base import Claim
     from .institutions import expect
-    for s in rows(conn, "SELECT * FROM source s WHERE kind='statement' AND account_id IS NULL AND NOT EXISTS (SELECT 1 FROM section x WHERE x.source_id=s.id)"):
-        told = [json.loads(r["data"]) for r in rows(conn, "SELECT r.data FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' WHERE r.source_id=?", s["id"])]
-        claims = [Claim("bank", t["date"], t["amount"], t["merchant"]) for t in told]
-        if claims and (account := expect(conn, claims, s["institution_id"], source_id=s["id"])):
-            set_account(conn, settings, s["id"], account, guessed=True)
+    for s in rows(conn, "SELECT * FROM source s WHERE kind='statement' AND account_id IS NULL"):
+        parts = rows(conn, "SELECT * FROM section WHERE source_id=?", s["id"])
+        told = [(json.loads(r["data"]), json.loads(r["locator"]).get("section")) for r in rows(
+            conn, "SELECT r.data, r.locator FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' WHERE r.source_id=?", s["id"])]
+        for p in parts or [{"key": None, "account_id": None, **about(s)}]:
+            if p["account_id"]:
+                continue
+            claims = [Claim("bank", t["date"], t["amount"], t["merchant"]) for t, key in told if key == p["key"]]
+            account = expect(conn, claims, s["institution_id"], p["type"], p["last4"], s["id"], [x["account_id"] for x in parts if x["account_id"]])
+            if account:
+                set_account(conn, settings, s["id"], account, p["key"], guessed=True)
+                p["account_id"] = account
 
 
 def set_pages(conn, settings, source_id, pages):

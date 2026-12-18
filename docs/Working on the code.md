@@ -19,7 +19,7 @@
 | `ledger.py` | levels of detail, account balances, car and house |
 | `forecast.py` | repeating charges and typical months |
 | `api.py` | HTTP routes, password, request guards |
-| `static/` | the web interface, plain JavaScript with no build step |
+| `static/` | the web interface (`upload.js` is the list of files being added), plain JavaScript with no build step |
 
 API reference while the app runs: <http://localhost:8420/api/docs> (this page loads its viewer from a CDN).
 

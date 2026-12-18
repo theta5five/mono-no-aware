@@ -1,12 +1,13 @@
 // Shell: navigation, the prompt bar, uploads, keyboard.
-import { $, api, ask, field, h, institutionInput, pick, post, toast } from './lib.js'
+import { $, api, h, post, toast } from './lib.js'
 import { rulesView, ruleView } from './rules.js'
+import { addToQueue, addView, dropped, uploading } from './upload.js'
 import { sortKey, sortView } from './sort.js'
 import { move, nextUp, openItem, reviewView } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', reviewView], sort: ['One by one', sortView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], things: ['Car and house', assetsView], places: ['Places', placesView],
-  forecast: ['Forecast', forecastView], documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], search: [null, searchView] }
+  forecast: ['Forecast', forecastView], documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 
 const app = {
@@ -40,46 +41,32 @@ const app = {
   },
   async undo(id) { try { await post(`/decisions/${id}/undo`); arg = null; await app.refresh(); toast('Undone') } catch (e) { app.fail(e) } },
   addFiles: () => $('#files').click(),
+  addFolder: () => $('#folder').click(),
+  progress() { $('#add').textContent = uploading() ? `Adding ${uploading()}` : 'Add files'; if (view === 'add') app.redraw() },
   noteAbout() { const i = view === 'review' && openItem(); $('#about').textContent = i?.name ? `Note on ${i.name}` : 'Note' },
 }
 
 function drawNav() {
   const hidden = k => k === 'places' && !app.status.prefs.location
-  $('#owner').textContent = app.status.owner
+  $('#owner').textContent = app.status.owner; $('#add').textContent = uploading() ? `Adding ${uploading()}` : 'Add files'
   $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([k, v]) => v[0] && !hidden(k)).map(([k, [label]]) => h('button', { 'aria-current': k === view && 'page', onclick: () => app.go(k) }, label, k === 'review' && app.status.waiting > 0 && h('span', { class: 'n', title: 'waiting for you' }, app.status.waiting), k === 'sort' && app.status.to_sort > 0 && h('span', { class: 'n', title: 'need a category' }, app.status.to_sort))))
 }
 
 // Uploads
-function choose(files) {
-  if (!files.length) return
-  const [inst, names] = institutionInput(app, '', 'Work it out from the file'), asset = pick(app.status.assets, '', 'Nothing in particular')
-  ask(files.length === 1 ? `Add ${files[0].name}` : `Add ${files.length} files`, [h('p', {}, 'Everything read from these starts unconfirmed. Anything already here is recognised and not added again.'), names, h('div', { class: 'fields' }, field('Institution', 'u-i', inst), field('For', 'u-f', asset)), h('p', { class: 'sub' }, 'The bank or card issuer these come from. Each file’s accounts are worked out from it where possible, and you can check them on the file’s page.')], 'Add', async () => {
-    const form = new FormData(); [...files].forEach(f => form.append('files', f))
-    if (inst.value.trim()) form.append('institution', inst.value.trim())
-    if (asset.value) form.append('asset_id', asset.value)
-    toast('Reading…')
-    const results = await api('/sources', { method: 'POST', form }); arg = null; await app.refresh(); report(results)
-  })
-}
-const accountFor = r => h('div', {}, h('button', { type: 'button', class: 'link warn', onclick: () => { $('#dialog').close(); app.go('document', r.source_id) } }, 'Choose its account'))
-function report(results) {
-  const say = r => r.error || r.message || [r.new && `${r.new} new`, r.matched && `${r.matched} matched to items you had`, r.trips && `${r.trips} trip(s)`].filter(Boolean).join(', ') || (r.status === 'read' ? 'Kept, nothing to extract' : '')
-  $('#toast').replaceChildren()
-  setTimeout(() => ask('Added', h('ul', {}, results.map(r => h('li', {}, h('b', {}, r.name), ': ', say(r), r.note && h('div', { class: 'sub' }, r.note), r.needs_account && accountFor(r)))), 'Review now', () => app.go('review')), 0)
-}
-$('#files').onchange = e => { choose([...e.target.files]); e.target.value = '' }
-$('#add').onclick = app.addFiles
+$('#files').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addToQueue(app, f) }
+$('#folder').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addToQueue(app, f, true) }
+$('#add').onclick = () => app.go('add')
 let depth = 0
 const hasFiles = e => e.dataTransfer?.types.includes('Files')
 addEventListener('dragenter', e => { if (hasFiles(e)) { depth++; $('#drop').hidden = false } })
 addEventListener('dragleave', e => { if (hasFiles(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true } })
 addEventListener('dragover', e => hasFiles(e) && e.preventDefault())
-addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('#drop').hidden = true; choose([...e.dataTransfer.files]) })
+addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('#drop').hidden = true; dropped(e.dataTransfer).then(([f, folder]) => f.length && addToQueue(app, f, folder)).catch(app.fail) })
 
 // Prompt bar
 const line = $('#line'), menu = $('#commands'); let at = 0
 const COMMANDS = [...Object.entries(VIEWS).filter(([, v]) => v[0]).map(([k, [label]]) => ['/' + k, `Go to ${label}`, () => app.go(k)]),
-  ['/add', 'Add files', app.addFiles], ['/type', 'Type in a purchase or income', () => typeItem(app)], ['/account', 'Add an account', () => accountForm(app)], ['/car', 'Add a car, house or other thing', () => assetForm(app)],
+  ['/add', 'Add files', () => app.go('add')], ['/type', 'Type in a purchase or income', () => typeItem(app)], ['/account', 'Add an account', () => accountForm(app)], ['/car', 'Add a car, house or other thing', () => assetForm(app)],
   ['/find', 'Search everything, as in /find coffee', t => t ? app.go('search', t) : toast('Write what to look for after /find.')]]
 const matching = () => { const word = line.value.split(' ')[0].toLowerCase(); return line.value.startsWith('/') ? COMMANDS.filter(c => c[0].startsWith(word)) : [] }
 function drawMenu() {
