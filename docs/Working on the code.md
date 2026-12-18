@@ -11,6 +11,7 @@
 | `locate.py` | finding and cropping a row on the printed page |
 | `rules.py` | the user's rules, expected amounts, refining, drafting from a selection |
 | `starters.py` | turns those patterns into readable rules, once |
+| `reading.py` | rules for reading documents, their starters and the trial run |
 | `trust.py` | what is taken as true without asking |
 | `categories.py` | the starting categories and their kinds, and the patterns the starter rules are made from |
 | `layout.py` | masked view of a document's layout |

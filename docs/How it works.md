@@ -132,3 +132,18 @@ Notes are observations. They appear beside related items and never change a figu
 ## Sharing
 
 Each person runs their own instance. "Share selected" in the Ledger saves a file with confirmed items. Account names, notes and originals are left out. The other person adds that file like any document, and it arrives unconfirmed.
+
+### Reading rules
+
+Rules, on the tab **Reading documents**, say how to read PDF and text statements:
+
+- a line isn't a transaction (a credit limit, a total)
+- money comes in, or goes out (a mobile deposit, a withdrawal)
+- read a line as usual, as an exception to later rules
+- the document belongs to an institution or account, going by text on it
+
+Conditions look at the line, the heading above it, the amount, the institution and the kind of account, or for documents at the whole text, one account's part and the file name. The editor shows what a rule fits in documents already here, and whether statements would start or stop adding up.
+
+The first rule that fits wins, yours before the starter rules. A printed sign or a running balance is believed over a rule. If a statement adds up only with the direction its layout suggested, the balances win. Lines that were left out are listed at the bottom of the document's page and can be put back. An institution or account you chose yourself is never changed by a rule. After a change, the documents concerned are read again.
+
+Still built in, not rules: finding the opening and closing balance, the period, columns and section headings.

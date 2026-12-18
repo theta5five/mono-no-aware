@@ -1,6 +1,7 @@
 // Every screen except the review desk.
 import { badge } from './rules.js'
-import { amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
+import { again } from './reading.js'
+import { $, amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
 
 export const showItemsOf = source_id => Object.assign(state, { level: 'item', source_id, account_id: null, find: null, start: null, end: null, category: null, trust: 'all', sel: new Set() })
 const LEVELS = [['month', 'Months'], ['category', 'Categories'], ['item', 'Purchases'], ['line', 'Receipt lines']]
@@ -186,14 +187,9 @@ export async function documentsView(app) {
     const never = h('input', { type: 'checkbox' })
     ask(`Remove ${s.name}?`, [h('p', {}, (s.kept ? 'Deletes the copy kept here' : 'Forgets this file') + ' and every unconfirmed item that came only from it. This can’t be undone. Your own file isn’t touched.'), h('p', {}, h('label', {}, never, ' Don’t add this file again'))], 'Remove', async () => { await api(`/sources/${s.id}?never_again=${never.checked}`, { method: 'DELETE' }); await app.refresh() })
   }
-  const again = async files => {
-    let changed = 0, failed = 0
-    for (const s of files) { toast(`Reading ${s.name} again…`); try { const r = await post(`/sources/${s.id}/reread`); changed += r.replaced + r.new + r.matched + r.gone } catch (e) { failed++; if (files.length === 1) return app.fail(e) } }
-    await app.refresh(); toast([changed ? `${changed} entries changed. Nothing you confirmed was altered.` : 'Read again. Nothing changed.', failed && `${failed} couldn’t be read.`].filter(Boolean).join(' '))
-  }
   return [h('div', { class: 'head' }, h('h1', {}, 'Documents'), every.length > 0 && seg([['', `All ${every.length}`], ['fail', `Failed ${count('fail')}`], ['review', `To review ${count('review')}`], ['pass', `Passed ${count('pass')}`]], docFilter, k => { docFilter = k; app.redraw() }, 'Which documents'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: app.addFiles }, 'Add files')),
-    old.length > 0 && h('p', {}, `The app can now read more from ${old.length} of these. `, h('button', { onclick: () => again(old) }, 'Read them again')),
-    list.length ? table(['Status', 'Name', 'Kind', 'About', 'Institution', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', { class: 'nowrap' }, h('button', { class: 'plainbtn', title: 'Open its page', onclick: () => app.go('document', s.id) }, badge(s.badge, s.badge_says))), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind), h('td', {}, when(s.occurred_at)), h('td', {}, s.institution || ''), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again([s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
+    old.length > 0 && h('p', {}, `${old.length} of these can be read better now, because the app or a reading rule changed. `, h('button', { onclick: () => again(app, old) }, 'Read them again')),
+    list.length ? table(['Status', 'Name', 'Kind', 'About', 'Institution', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', { class: 'nowrap' }, h('button', { class: 'plainbtn', title: 'Open its page', onclick: () => app.go('document', s.id) }, badge(s.badge, s.badge_says))), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind), h('td', {}, when(s.occurred_at)), h('td', {}, s.institution || ''), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again(app, [s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
       : empty('No documents yet', 'Drop files anywhere on this page. Files you add are copied. To leave files where they are, add their folder in Settings.')]
 }
 
@@ -257,7 +253,24 @@ export async function documentView(app, id) {
     all.length > 0 && h('div', { class: 'head' }, h('button', { onclick: () => app.go('sort', { source_id: id }) }, 'Go through them one by one'), h('button', { onclick: () => { showItemsOf(id); app.go('ledger') } }, 'Edit them together'),
       d.corrections > 0 && h('button', { class: 'link', onclick: () => send('/rows', 'DELETE', null, 'Your corrections were removed') }, `Drop my ${d.corrections} correction(s)`)),
     d.pages > 1 && pagesPart(app, d, accounts, send),
-    d.sections.map(x => accountPart(app, d, x, accounts, books.find(b => b.id === x.account_id), send, many))]
+    d.sections.map(x => accountPart(app, d, x, accounts, books.find(b => b.id === x.account_id), send, many)),
+    d.left_out.length > 0 && leftOut(app, d, id)]
+}
+
+const byRule = (app, a, text) => a.gone ? h('small', { class: 'sub why' }, `${text} ${a.name}`) : h('button', { class: 'link why', onclick: () => app.go('readrule', { id: a.rule }) }, `${text} “${a.name}”`)
+
+/** Lines that rules kept out, so nothing disappears unseen. */
+function leftOut(app, d, id) {
+  const cur = d.sections[0]?.currency || app.status.currency
+  return h('details', {}, h('summary', {}, `${d.left_out.length} line${d.left_out.length === 1 ? '' : 's'} left out by rules`), table(['Date', 'As written', '>Amount', 'Why', ''], d.left_out.map(a => h('tr', {}, h('td', { class: 'nowrap' }, a.date), h('td', {}, a.text), h('td', { class: 'r' }, plain(a.amount, cur)), h('td', {}, byRule(app, a, 'Rule')),
+    h('td', {}, h('button', { onclick: () => putBack(app, id, a, -a.amount) }, 'It is a transaction'))))))
+}
+function putBack(app, id, a, amount) {
+  const f = { date: h('input', { type: 'date', required: true, value: a.date }), who: h('input', { required: true, value: a.text }), amount: h('input', { required: true, inputmode: 'decimal', value: fromCents(amount) }) }
+  ask('Count this line', [h('div', { class: 'fields' }, field('Date', 'r-d', f.date), field('Who', 'r-w', f.who), field('Amount', 'r-a', f.amount)), h('p', { class: 'sub' }, 'Minus means money out. This is for this document only; the rule stays as it is.')], 'Count it', async () => {
+    const cents = toCents(f.amount.value); if (!cents) throw new Error('Write the amount like -12.50.')
+    await post(`/sources/${id}/rows`, { line: a.line, part: 0, date: f.date.value, merchant: f.who.value.trim(), amount: cents }); await app.refresh(); toast('Counted')
+  })
 }
 
 function pagesPart(app, d, accounts, send) {
@@ -297,12 +310,12 @@ function accountPart(app, d, x, accounts, now, send, many) {
   const crop = (row, big) => row.line == null ? null : d.pictures && row.page !== undefined ? h('img', { class: big ? 'crop big' : 'crop', loading: 'lazy', alt: row.written || 'The row as printed', src: `/api/sources/${id}/crop?line=${row.line}${row.page ? `&page=${row.page}` : ''}`, onerror: e => e.target.replaceWith(h('code', {}, row.written || 'Not found on the page')) }) : h('code', {}, row.written)
   const fix = (row, title, action) => {
     const f = { date: h('input', { type: 'date', required: true, value: row.date || last?.as_of || '' }), who: h('input', { required: true, value: row.merchant || '' }), amount: h('input', { required: true, inputmode: 'decimal', value: row.amount == null ? '' : fromCents(row.amount) }), skip: h('input', { type: 'checkbox' }) }
-    ask(title, [row.written ? h('div', { class: 'cropbox' }, crop(row, true)) : row.text && h('pre', {}, row.text), h('div', { class: 'fields' }, field('Date', 'r-d', f.date), field('Who', 'r-w', f.who), field('Amount', 'r-a', f.amount)), h('p', { class: 'sub' }, 'Minus means money out. This changes only how the document is read, and is remembered if it is read again.'), row.line != null && h('p', {}, h('label', {}, f.skip, ' This isn’t a real transaction, leave it out'))], action, async () => {
+    ask(title, [row.written ? h('div', { class: 'cropbox' }, crop(row, true)) : row.text && h('pre', {}, row.text), h('div', { class: 'fields' }, field('Date', 'r-d', f.date), field('Who', 'r-w', f.who), field('Amount', 'r-a', f.amount)), h('p', { class: 'sub' }, 'Minus means money out. This changes only how the document is read, and is remembered if it is read again.'), row.line != null && [h('p', {}, h('label', {}, f.skip, ' This isn’t a real transaction, leave it out')), h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => { $('#dialog').close(); app.go('readrule', { source_id: id, line: row.line }) } }, 'Make a rule for lines like this'))]], action, async () => {
       const amount = toCents(f.amount.value); if (!f.skip.checked && !amount) throw new Error('Write the amount like -12.50.')
       await post(`/sources/${id}/rows`, f.skip.checked ? { line: row.line, part: row.part || 0, skip: true } : { line: row.line ?? null, part: row.part || 0, from_line: row.from_line ?? null, section: x.key, date: f.date.value, merchant: f.who.value.trim(), amount }); await app.refresh(); toast('Corrected')
     })
   }
-  const clue = k => k.kind === 'turn' ? h('li', {}, `${k.merchant} on ${k.date} may have gone the other way. `, h('button', { onclick: () => send('/rows', 'POST', { line: k.line, part: k.part || 0, date: k.date, merchant: k.merchant, amount: k.amount }, 'Turned around') }, `Make it ${plain(k.amount, cur)}`))
+  const clue = k => k.kind === 'extra' ? h('li', {}, `${k.merchant} on ${k.date}, ${plain(k.amount, cur)}, may not be a transaction: without it, the statement adds up. `, h('button', { onclick: () => send('/rows', 'POST', { line: k.line, part: k.part || 0, skip: true }, 'Left out') }, 'Leave it out'), ' ', h('button', { onclick: () => app.go('readrule', { source_id: id, line: k.line }) }, 'Make a rule for lines like this')) : k.kind === 'ruled' ? h('li', {}, `${k.merchant}, ${plain(Math.abs(k.amount), cur)}, was left out by the rule “${k.name}” and has exactly that amount. `, h('button', { onclick: () => putBack(app, id, { ...k, text: k.merchant }, k.amount) }, 'It is a transaction')) : k.kind === 'turn' ? h('li', {}, `${k.merchant} on ${k.date} may have gone the other way. `, h('button', { onclick: () => send('/rows', 'POST', { line: k.line, part: k.part || 0, date: k.date, merchant: k.merchant, amount: k.amount }, 'Turned around') }, `Make it ${plain(k.amount, cur)}`))
     : k.kind === 'add' ? h('li', {}, `${k.merchant}, ${plain(k.amount, cur)} on ${k.date}. ${k.text}. `, h('button', { onclick: () => fix(k, 'Add this row', 'Add row') }, 'Add it'))
     : h('li', {}, `${k.amount ? 'This line has exactly that amount and wasn’t read as a row' : 'Line with a date and an amount that wasn’t read'}: `, h('span', { class: 'ink' }, k.text), ' ', h('button', { onclick: () => fix({ from_line: k.line, amount: k.amount, text: k.text, merchant: '' }, 'Add this row', 'Add row') }, 'Add it'))
   const status = i => {
@@ -314,7 +327,8 @@ function accountPart(app, d, x, accounts, now, send, many) {
   }
   const both = x.items.filter(i => i.also), only = x.items.length - both.length, files = [...new Set(both.flatMap(i => i.also.split(',')))]
   return h('section', { class: many ? 'part' : '' }, many && h('h2', { class: 'partname' }, x.label),
-    (statement || x.account_id) && h('div', { class: 'fields' }, field('Account', `d-a${x.key || ''}`, acct), x.expected ? [h('span'), h('small', { class: 'sub' }, 'Expected from the document. ', h('button', { onclick: () => place(x.account_id) }, 'That’s right'))] : ''),
+    (statement || x.account_id) && h('div', { class: 'fields' }, field('Account', `d-a${x.key || ''}`, acct), x.expected ? [h('span'), h('small', { class: 'sub' }, 'Expected from the document. ', h('button', { onclick: () => place(x.account_id) }, 'That’s right'))] : '',
+      statement && x.account_id && [h('span'), h('div', {}, d.identified.filter(a => a.key === x.key || a.key === null).map(a => byRule(app, a, 'Recognized by the rule')), !d.identified.some(a => a.key === x.key) && h('button', { class: 'link why', onclick: () => app.go('readrule', { source_id: id, section: x.key }) }, 'Recognize this account by a rule'))]),
     statement && [h('div', { class: 'head' }, h('h2', {}, 'Does it add up?'), h('button', { onclick: balances }, x.stated.length ? 'Correct the balances' : 'Type in the balances')),
       c ? h('p', {}, `${plain(c.opening, cur)} on ${c.from}, then ${x.items.length} row(s) making ${plain(c.rows, cur)}, should give ${plain(c.closing, cur)} on ${c.to}. `, h('b', { class: c.off ? 'warn' : 'goodtext' }, c.off ? `They miss it by ${plain(Math.abs(c.off), cur)}.` : 'They do, exactly.')) : h('p', {}, last ? `It states ${plain(last.amount, cur)} on ${last.as_of}, but no opening balance, so the rows can’t be checked.` : 'No balances were found in it.'),
       c?.off ? h('div', {}, h('h2', {}, 'What could explain it'), x.clues.length ? h('ul', {}, x.clues.map(clue)) : h('p', {}, 'No single row explains it. Compare the rows below with the printed ones, and check that every page is about this account.')) : '',
@@ -325,7 +339,7 @@ function accountPart(app, d, x, accounts, now, send, many) {
       table(['Date', 'As written', 'Also in', 'Category', 'Status', '>Amount', ...(many ? ['Account'] : []), 'In the document'], x.items.map(i => {
         const part = many && pick(d.sections.map(y => ({ id: y.key, name: y.account || y.label })), x.key)
         if (part) { part.setAttribute('aria-label', `Account for ${i.doc_merchant}`); part.onchange = () => send('/rows', 'POST', { line: i.line, part: i.part || 0, section: part.value }, 'Moved to the other account') }
-        return h('tr', {}, h('td', { class: 'nowrap' }, i.doc_date), h('td', {}, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.doc_merchant)), h('td', {}, i.also || h('span', { class: 'sub' }, 'Only here')),
+        return h('tr', {}, h('td', { class: 'nowrap' }, i.doc_date), h('td', {}, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.doc_merchant), i.way_by && byRule(app, i.way_by, i.way_by.does === 'in' ? 'Money in, by the rule' : 'Money out, by the rule')), h('td', {}, i.also || h('span', { class: 'sub' }, 'Only here')),
           h('td', {}, categoryBox(app, i.category, ['user', 'rule'].includes(i.category_by), name => app.act(() => post('/bulk', { ids: [i.id], set: { category: name } }), `${i.doc_merchant} set to ${name}`)), i.category_by !== 'user' && whyLine(app, i.why)),
           h('td', {}, status(i)), h('td', { class: 'r' }, amt(i.doc_amount, i.currency, i.accepted || i.status === 'confirmed' ? 'ink' : 'pencil')), many && h('td', { class: 'acct' }, i.added ? '' : part),
           h('td', { class: 'print' }, i.line != null && !i.added && statement ? h('button', { class: 'cropbtn', title: 'Click to correct this row', onclick: () => fix({ line: i.line, page: i.page, part: i.part, written: i.written, date: i.doc_date, merchant: i.doc_merchant, amount: i.doc_amount }, 'Correct this row', 'Save') }, crop(i)) : i.added ? h('span', { class: 'sub' }, 'Added by you. ', h('button', { class: 'link', onclick: () => send(`/rows?added=${i.added}`, 'DELETE', null, 'Row removed') }, 'Remove it')) : crop(i)))

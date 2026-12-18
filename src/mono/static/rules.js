@@ -1,22 +1,26 @@
 // The user's own rules for categories: the list, the editor with its live preview, and refining.
+import { readingView } from './reading.js'
+import { conditionEditor, gaps, IS, leafOf, pickOf, RANGE, strip, TEXTS as T } from './conditions.js'
 import { amt, api, ask, categorySelect, field, fromCents, h, pick, post, toast, toCents } from './lib.js'
 
-const T = [['contains', 'contains', 'doesn’t contain'], ['word', 'has the word', 'doesn’t have the word'], ['is', 'is exactly', 'isn’t exactly'], ['starts', 'starts with', 'doesn’t start with'], ['pattern', 'fits the pattern', 'doesn’t fit the pattern']]
-const IS = [['is', 'is', 'is not']], RANGE = [['between', 'is between', 'is not between']]
 const FIELDS = {
   who: ['Who', T, 'text'], amount: ['Amount', [...RANGE, ['exact', 'is exactly', 'isn’t exactly']], 'money'], way: ['Money goes', IS, 'choice'], institution: ['Institution', IS, 'choice'], account: ['Account', IS, 'choice'],
   day: ['Day of the month', RANGE, 'days'], weekday: ['Weekday', IS, 'choice'], month: ['Month', IS, 'choice'], date: ['Date', RANGE, 'dates'], bank_category: ['The bank’s own category', IS, 'text'], document: ['Document', IS, 'choice'],
   receipt: ['Receipt', IS, 'choice'], line: ['A receipt line', [['contains', 'contains', 'doesn’t contain']], 'text'], note: ['Your note', [['contains', 'contains', 'doesn’t contain']], 'text'], asset: ['What it’s for', IS, 'choice'],
 }
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const newLeaf = (f = 'who') => ({ field: f, test: FIELDS[f][1][0][0], values: ['money', 'days', 'dates'].includes(FIELDS[f][2]) ? [[null, null]] : [], not: false })
+const newLeaf = f => leafOf(FIELDS, f)
 const STATES = { belongs: ['pass', 'Belongs'], matches: ['review', 'Waiting'], unusual: ['fail', 'Unusual amount'], excluded: ['none', 'Doesn’t belong'] }
 export const badge = (state, text) => h('span', { class: `badge ${state}` }, { pass: '✓ ', fail: '✗ ', review: '• ', none: '' }[state] + text)
 
+let tab = 'category'
+export const openTab = t => { tab = t }
+const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
 export async function rulesView(app) {
+  if (tab === 'reading') return readingView(app, tabs(app))
   const every = await api('/rules'), list = every.filter(r => !r.starter), starters = every.filter(r => r.starter)
   const act = (path, body, said) => app.act(() => post(`/rules/${path}`, body), said)
-  return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),
+  return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabs(app), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),
     h('p', { class: 'sub' }, 'Rules choose categories for you, now and for files you add later. The first one that fits wins. A category you picked yourself is never changed.'),
     list.length ? list.map((r, n) => h('article', { class: `rule ${r.enabled ? '' : 'idle'}` },
       h('div', { class: 'order' }, h('button', { disabled: n === 0, 'aria-label': `Move ${r.name} up`, onclick: () => act(`${r.id}/move`, { by: -1 }, 'Moved up') }, '↑'), h('button', { disabled: n === list.length - 1, 'aria-label': `Move ${r.name} down`, onclick: () => act(`${r.id}/move`, { by: 1 }, 'Moved down') }, '↓')),
@@ -67,7 +71,7 @@ export async function ruleView(app, arg) {
   const [all, sources] = await Promise.all([api('/rules'), api('/sources')])
   if (arg) {
     const old = arg.id && all.find(r => r.id === arg.id)
-    draft = old ? structuredClone(old) : { name: '', conditions: { op: 'all', of: [newLeaf()] }, expected: { mode: 'any' }, category: '', asset_id: null, decides: 0, enabled: 1, belong: [], exclude: [], ...structuredClone(arg.draft || {}) }
+    draft = old ? structuredClone(old) : { name: '', conditions: { op: 'all', of: [newLeaf('who')] }, expected: { mode: 'any' }, category: '', asset_id: null, decides: 0, enabled: 1, belong: [], exclude: [], ...structuredClone(arg.draft || {}) }
     delete arg.id; delete arg.draft; delete arg.fresh
   }
   if (!draft) return [h('p', {}, 'That rule is gone.')]
@@ -75,50 +79,10 @@ export async function ruleView(app, arg) {
     way: [['out', 'out'], ['in', 'in']], receipt: [['yes', 'attached'], ['no', 'missing']], weekday: DAYS.map((d, n) => [n, d]), month: MONTHS.map((m, n) => [n + 1, m]),
     institution: app.status.institutions.map(i => [i.id, i.name]), account: [...app.status.accounts.map(a => [a.id, a.name]), [0, 'not set']], asset: [...app.status.assets.map(a => [a.id, a.name]), [0, 'nothing in particular']], document: sources.map(s => [s.id, s.name]),
   }
-  const tree = h('div'), side = h('div', { class: 'preview' }), problem = h('p', { class: 'warn', role: 'alert' })
-  const strip = n => n.op ? { op: n.op, of: n.of.map(strip) } : { field: n.field, test: n.test, values: n.values, not: n.not }
+  const side = h('div', { class: 'preview' }), problem = h('p', { class: 'warn', role: 'alert' })
   let timer, turn = 0
   const changed = () => { clearTimeout(timer); timer = setTimeout(show, 250) }
-  const redraw = () => { tree.replaceChildren(groupBox(draft.conditions)); changed() }
-
-  // Conditions
-  function groupBox(g, remove) {
-    return h('div', { class: 'cond group' }, h('div', { class: 'head' }, pickOf([['all', 'All of these are true'], ['any', 'Any of these is true'], ['none', 'None of these is true']], g.op, v => { g.op = v; changed() }, 'How these combine'), remove && h('button', { class: 'link', onclick: remove }, 'Remove group')),
-      g.of.map((n, k) => { const drop = () => { g.of.splice(k, 1); redraw() }; return n.op ? groupBox(n, drop) : leafRow(n, drop) }),
-      h('div', { class: 'head' }, h('button', { onclick: () => { g.of.push(newLeaf()); redraw() } }, 'Add a condition'), h('button', { onclick: () => { g.of.push({ op: 'any', of: [newLeaf(), newLeaf()] }); redraw() } }, 'Add a group')))
-  }
-  const pickOf = (options, value, set, label) => { const s = pick(options.map(([id, name]) => ({ id, name })), value); s.setAttribute('aria-label', label); s.onchange = () => set(s.value); return s }
-  function leafRow(n, remove) {
-    const [, tests, type] = FIELDS[n.field], shown = n.test === 'shop' ? [['shop', 'is the shop', 'isn’t the shop']] : tests
-    return h('div', { class: 'cond leaf' }, pickOf(Object.entries(FIELDS).map(([k, v]) => [k, v[0]]), n.field, v => { Object.assign(n, newLeaf(v)); redraw() }, 'What to look at'),
-      pickOf(shown.flatMap(([t, yes, no]) => [[t, yes], [`${t}!`, no]]), n.test + (n.not ? '!' : ''), v => { const t = v.replace('!', ''); if ((t === 'between') !== (n.test === 'between')) n.values = t === 'between' ? [[null, null]] : []; n.test = t; n.not = v.endsWith('!'); redraw() }, 'Comparison'),
-      h('div', { class: 'vals' }, editor(n, type)), h('button', { class: 'link', 'aria-label': 'Remove condition', onclick: remove }, 'Remove'))
-  }
-  function editor(n, type) {
-    if (type === 'text' || n.test === 'exact') return chips(n, n.test === 'exact')
-    if (type === 'choice') return choices(n, CHOICES[n.field])
-    const one = (v, k, end) => {
-      const money = type === 'money', i = h('input', { type: type === 'dates' ? 'date' : 'text', inputmode: type === 'dates' ? null : 'decimal', class: 'short', 'aria-label': end ? 'Up to' : 'From', placeholder: type === 'days' ? (end ? '31' : '1') : money ? (end ? 'no limit' : '0.00') : '', value: v[end] == null ? '' : money ? fromCents(v[end]) : v[end] })
-      i.oninput = () => { const t = i.value.trim(), x = !t ? null : money ? toCents(t) : type === 'days' ? (/^\d+$/.test(t) ? +t : null) : t; v[end] = money && x != null ? Math.abs(x) : x; changed() }
-      return i
-    }
-    return [n.values.map((v, k) => h('span', { class: 'range' }, k ? 'or ' : '', one(v, k, 0), ' to ', one(v, k, 1), n.values.length > 1 && h('button', { class: 'link', 'aria-label': 'Remove range', onclick: () => { n.values.splice(k, 1); redraw() } }, '✕'))), h('button', { class: 'link', onclick: () => { n.values.push([null, null]); redraw() } }, 'or another range')]
-  }
-  function chips(n, money) {
-    const box = h('span', { class: 'chips' }), i = h('input', { class: 'short wide', placeholder: n.values.length ? 'or…' : money ? '12.50' : 'Type and press Enter', 'aria-label': 'Add a value' })
-    const add = () => { const t = i.value.trim(); if (!t) return; const v = money ? Math.abs(toCents(t) ?? NaN) : t; if (money && !v) return toast('Write the amount like 12.50.'); if (!n.values.includes(v)) n.values.push(v); i.value = ''; i.placeholder = 'or…'; draw(); changed() }
-    i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); i.focus() } else if (e.key === 'Backspace' && !i.value && n.values.length) { n.values.pop(); draw(); i.focus(); changed() } }
-    i.onblur = add
-    const draw = () => box.replaceChildren(...n.values.map((v, k) => h('span', { class: 'chip' }, money ? fromCents(v) : v, h('button', { 'aria-label': `Remove ${money ? fromCents(v) : v}`, onclick: () => { n.values.splice(k, 1); draw(); changed() } }, '✕'))), i)
-    draw(); return box
-  }
-  function choices(n, options) {
-    if (!options.length) return h('span', { class: 'sub' }, 'Nothing to choose from yet')
-    if (options.length <= 12) return h('span', { class: 'chips' }, options.map(([v, name]) => { const b = h('button', { class: 'cat', 'aria-pressed': String(n.values.includes(v)), onclick: () => { n.values.includes(v) ? n.values.splice(n.values.indexOf(v), 1) : n.values.push(v); b.setAttribute('aria-pressed', String(n.values.includes(v))); changed() } }, name); return b }))
-    const left = options.filter(([v]) => !n.values.includes(v)), s = pick(left.map(([id, name]) => ({ id, name })), '', n.values.length ? 'or…' : 'Choose…')
-    s.setAttribute('aria-label', 'Add a value'); s.onchange = () => { n.values.push(left.find(([v]) => String(v) === s.value)[0]); redraw() }
-    return h('span', { class: 'chips' }, n.values.map((v, k) => h('span', { class: 'chip' }, options.find(o => o[0] === v)?.[1] ?? 'removed', h('button', { 'aria-label': 'Remove', onclick: () => { n.values.splice(k, 1); redraw() } }, '✕'))), s)
-  }
+  const tree = conditionEditor(FIELDS, CHOICES, draft.conditions, changed)
 
   // Expected amount
   const exp = h('div')
@@ -133,7 +97,6 @@ export async function ruleView(app, arg) {
   }
 
   // What it would do
-  const gaps = n => n.op ? n.of.some(gaps) || !n.of.length : !n.values.length || (n.test === 'between' && n.values.some(v => n.field === 'day' ? v[0] == null || v[1] == null : v[0] == null && v[1] == null))
   async function show() {
     const mine = ++turn
     if (gaps(draft.conditions) || (draft.expected.mode === 'fixed' && draft.expected.low == null && draft.expected.high == null)) {
@@ -164,10 +127,10 @@ export async function ruleView(app, arg) {
       if (!draft.category) throw new Error('Choose the category this rule gives.')
       const body = { name: draft.name.trim() || draft.category, conditions: strip(draft.conditions), expected: draft.expected, category: draft.category, asset_id: draft.asset_id, decides: !!draft.decides, enabled: !!draft.enabled }
       draft.id ? await api(`/rules/${draft.id}`, { method: 'PUT', body }) : await post('/rules', { ...body, belong: draft.belong, exclude: draft.exclude })
-      draft = null; app.status = await api('/status'); await app.go('rules'); toast('Saved. Categories were worked out again.')
+      draft = null; tab = 'category'; app.status = await api('/status'); await app.go('rules'); toast('Saved. Categories were worked out again.')
     } catch (e) { problem.textContent = e.message }
   }
-  redraw(); expectedBox(); show()
+  expectedBox(); show()
   return [h('div', { class: 'head' }, h('h1', {}, draft.id ? `${draft.starter ? 'Starter rule' : 'Rule'}: ${draft.name}` : 'New rule'), h('span', { class: 'grow' }), draft.id && h('button', { onclick: () => refine(app, draft, () => app.go('rule', { id: draft.id })) }, 'Refine'), h('button', { onclick: () => app.go('rules') }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save rule')), problem,
     draft.exclude?.length > 0 && !draft.id && h('p', { class: 'sub' }, `${draft.exclude.length} look exactly like ones you picked, so they were left out one by one.`),
     h('div', { class: 'ruleedit' }, h('div', {}, h('div', { class: 'fields' }, field('Name', 'r-n', name)), h('section', {}, h('h2', {}, 'If'), tree), h('section', {}, h('h2', {}, 'And the amount is'), exp),

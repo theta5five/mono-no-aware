@@ -13,9 +13,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, correlate, forecast, institutions, ledger, locate, review, rules
+from . import assess, categories, correlate, forecast, institutions, ledger, locate, reading, review, rules
 from .config import Settings
-from .db import Conflict, connect, decide, migrate, now, one, rows, undo
+from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest import ingest, look, needs, original as find_original, outdated, reread
 from .ingest.photo import preview
 from .ingest.shared import FORMAT
@@ -122,6 +122,22 @@ class RulePreview(BaseModel):
     expected: dict = {"mode": "any"}
     belong: list[int] = []
     exclude: list[int] = []
+
+
+class ReadingRule(BaseModel):
+    id: int | None = None                                # only used by the preview
+    name: str = Field("", max_length=120)
+    does: str
+    conditions: dict
+    institution: str | None = Field(None, max_length=80)
+    account_id: int | None = None
+    enabled: bool = True
+
+
+class RuleStart(BaseModel):
+    source_id: int
+    line: int | None = None
+    section: str | None = None
 
 
 class Ids(BaseModel):
@@ -412,6 +428,82 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rules.recategorise(conn, d)
         return {"ok": True}
 
+    # Rules for reading documents. Each change answers with the documents it concerns, to be read again.
+    def reading_values(conn, body, adding=False):
+        known(conn, "account", body.account_id)
+        name = (body.institution or "").strip()
+        bank = (institutions.get_or_add(conn, name) if adding else (one(conn, "SELECT id FROM institution WHERE name=?", name) or {"id": -1})["id"]) if name else None
+        return reading.clean(conn, body.name or "New rule", body.does, body.conditions, bank, body.account_id)
+
+    def change_reading(conn, summary, rule_ids, change):
+        with decide(conn, "rule", summary) as d:
+            before = [r for i in rule_ids for r in reading.load(conn, i)]
+            made = change(d)
+            after = [r for i in {*rule_ids, *([made] if made else [])} for r in reading.load(conn, i)]
+            return {"id": made or (rule_ids[0] if rule_ids else None), "again": reading.mark(conn, settings, *before, *after)}
+
+    @app.get("/api/reading-rules")
+    def reading_rules(conn=Db):
+        return reading.overview(conn)
+
+    def stored(values):
+        return {**values, "conditions": json.dumps(values["conditions"])}
+
+    @app.post("/api/reading-rules")
+    def add_reading_rule(body: ReadingRule, conn=Db):
+        def change(d):
+            last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM reading_rule WHERE starter=0")["p"]
+            return d.insert("reading_rule", **stored(reading_values(conn, body, True)), enabled=int(body.enabled), position=last + 1, created_at=now())
+        return change_reading(conn, f"Added reading rule {body.name.strip()}", [], change)
+
+    @app.post("/api/reading-rules/preview")
+    def preview_reading_rule(body: ReadingRule, conn=Db):
+        return reading.preview(conn, settings, {**reading_values(conn, body), "id": body.id, "bank": (body.institution or "").strip()})
+
+    @app.post("/api/reading-rules/draft")
+    def draft_reading_rule(body: RuleStart, conn=Db):
+        known(conn, "source", body.source_id)
+        return reading.draft(conn, settings, body.source_id, body.line, body.section)
+
+    @app.put("/api/reading-rules/{rule_id}")
+    def edit_reading_rule(rule_id: int, body: ReadingRule, conn=Db):
+        known(conn, "reading_rule", rule_id)
+        return change_reading(conn, f"Changed reading rule {body.name.strip()}", [rule_id], lambda d: d.update("reading_rule", rule_id, **stored(reading_values(conn, body, True)), enabled=int(body.enabled)))
+
+    @app.delete("/api/reading-rules/{rule_id}")
+    def delete_reading_rule(rule_id: int, conn=Db):
+        known(conn, "reading_rule", rule_id)
+
+        def change(d):
+            d.touch("reading_rule", rule_id)
+            conn.execute("DELETE FROM reading_rule WHERE id=?", (rule_id,))
+        return change_reading(conn, f"Deleted reading rule {reading.load(conn, rule_id)[0]['name']}", [rule_id], change)
+
+    @app.post("/api/reading-rules/{rule_id}/enabled")
+    def switch_reading_rule(rule_id: int, body: Answer, conn=Db):
+        known(conn, "reading_rule", rule_id)
+        return change_reading(conn, f"Turned reading rule {reading.load(conn, rule_id)[0]['name']} {'on' if body.yes else 'off'}", [rule_id], lambda d: d.update("reading_rule", rule_id, enabled=int(body.yes)))
+
+    @app.post("/api/reading-rules/{rule_id}/duplicate")
+    def copy_reading_rule(rule_id: int, conn=Db):
+        known(conn, "reading_rule", rule_id)
+        old = reading.load(conn, rule_id)[0]
+
+        def change(d):
+            last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM reading_rule WHERE starter=0")["p"]
+            return d.insert("reading_rule", **stored({k: old[k] for k in ("does", "conditions", "institution_id", "account_id")}), name=f"{old['name']} (copy)"[:120], enabled=0, position=last + 1, created_at=now())
+        return change_reading(conn, f"Duplicated reading rule {old['name']}", [], change)
+
+    @app.post("/api/reading-rules/{rule_id}/move")
+    def move_reading_rule(rule_id: int, body: Move, conn=Db):
+        known(conn, "reading_rule", rule_id)
+        order = [r["id"] for r in rows(conn, "SELECT id FROM reading_rule WHERE starter=0 ORDER BY position, id")]
+        if rule_id not in order:
+            raise Conflict("Starter rules always come after your own. Duplicate one to place it yourself.")
+        at = order.index(rule_id)
+        order.insert(max(0, min(len(order) - 1, at + body.by)), order.pop(at))
+        return change_reading(conn, "Changed the order of reading rules", [rule_id], lambda d: [d.update("reading_rule", i, position=n) for n, i in enumerate(order, start=1)] and None)
+
     # Documents
     @app.post("/api/sources")
     def upload(files: list[UploadFile] = File(...), account_id: int | None = Form(None), asset_id: int | None = Form(None),
@@ -434,7 +526,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,COALESCE(a.name,(SELECT GROUP_CONCAT(COALESCE(x.name,c.label||' (no account yet)'),', ') FROM section c LEFT JOIN account x ON x.id=c.account_id WHERE c.source_id=s.id)) account,"
                     "t.name asset,n.name institution,"
                     "(SELECT COUNT(DISTINCT r.id) FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=s.id AND l.status!='rejected') records,"
-                    "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,"
+                    "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,(SELECT stale FROM analysis n WHERE n.source_id=s.id ORDER BY id DESC LIMIT 1) stale,"
                     "(SELECT path FROM location o WHERE o.source_id=s.id ORDER BY seen_at DESC LIMIT 1) at_path FROM source s LEFT JOIN account a ON a.id=s.account_id "
                     "LEFT JOIN asset t ON t.id=s.asset_id LEFT JOIN institution n ON n.id=s.institution_id WHERE s.kind!='typed' ORDER BY s.id DESC")
         judged = review.badges(conn)
@@ -493,7 +585,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             review.set_account(conn, settings, source_id, body.account_id, body.section)
         if body.institution is not None:
             with decide(conn, "edit", "Changed a document's institution") as d:
-                d.update("source", source_id, institution_id=institutions.get_or_add(conn, body.institution))
+                d.update("source", source_id, institution_id=institutions.get_or_add(conn, body.institution), institution_by="user" if body.institution.strip() else None)
         if body.trusted is not None:
             review.set_trusted(conn, source_id, body.trusted)
         return {"ok": True}
@@ -782,6 +874,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/decisions/{decision_id}/undo")
     def undo_decision(decision_id: int, conn=Db):
         undo(conn, decision_id)
+        told = [c for c in json.loads(one(conn, "SELECT changes FROM decision WHERE id=?", decision_id)["changes"]) if c["table"] == "reading_rule"]
+        if told:
+            with transaction(conn):
+                reading.mark(conn, settings, *[{**r, "conditions": json.loads(r["conditions"])} for c in told for r in (c["before"], c["after"]) if r])
         return {"ok": True}
 
     # Books

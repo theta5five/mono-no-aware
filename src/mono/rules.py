@@ -26,15 +26,20 @@ TESTS = {
     "bank_category": {"is": "is"}, "day": {"between": "is"}, "weekday": {"is": "is"}, "month": {"is": "is"}, "date": {"between": "is"},
     "receipt": {"is": "is"}, "line": {"contains": "contains"}, "note": {"contains": "contains"},
 }
+CATEGORY = set(TESTS)                                           # what category rules can look at
+TEXT = {k: v for k, v in TESTS["who"].items() if k != "shop"}
+TESTS |= {"row": TEXT, "heading": TEXT, "kind": {"is": "is"}, "page": TEXT, "part": TEXT, "file": TEXT}      # and reading rules, see reading.py
+KINDS = {"checking": "checking", "savings": "savings", "credit": "credit card", "loan": "loan"}
 LABELS = {"who": "who", "amount": "amount", "way": "money goes", "institution": "institution", "account": "account", "document": "document", "asset": "what it's for",
-          "bank_category": "the bank's own category", "day": "day of the month", "weekday": "weekday", "month": "month", "date": "date", "receipt": "receipt", "line": "a receipt line", "note": "your note"}
+          "bank_category": "the bank's own category", "day": "day of the month", "weekday": "weekday", "month": "month", "date": "date", "receipt": "receipt", "line": "a receipt line", "note": "your note",
+          "row": "the line", "heading": "the heading above", "kind": "kind of account", "page": "the document", "part": "the account’s part", "file": "the file name"}
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 
 # Checking what comes in
 
-def clean(node, depth=0, count=None):
+def clean(node, depth=0, count=None, allowed=CATEGORY):
     """A safe copy of a condition tree, or a Conflict that says what's wrong."""
     count = count if count is not None else [0]
     count[0] += 1
@@ -45,9 +50,9 @@ def clean(node, depth=0, count=None):
     if "op" in node:
         if node["op"] not in ("all", "any", "none") or not isinstance(node.get("of"), list):
             raise Conflict("A group needs to be all, any or none.")
-        return {"op": node["op"], "of": [clean(n, depth + 1, count) for n in node["of"]]}
+        return {"op": node["op"], "of": [clean(n, depth + 1, count, allowed) for n in node["of"]]}
     field, test, values = node.get("field"), node.get("test"), node.get("values")
-    if field not in TESTS or test not in TESTS[field]:
+    if field not in allowed or test not in TESTS[field]:
         raise Conflict("That rule uses something this app doesn't know.")
     if not isinstance(values, list) or not values or len(values) > 500:
         raise Conflict(f"Fill in a value for “{LABELS[field]}”, or remove it.")
@@ -69,8 +74,8 @@ def clean(node, depth=0, count=None):
             if field != "day" and low is not None and high is not None and low > high:
                 low, high = high, low
             out.append([low, high])
-        elif field in ("who", "bank_category", "line", "note"):
-            v = str(v).strip()[:200]
+        elif field in ("who", "bank_category", "line", "note", "row", "heading", "page", "part", "file"):
+            v = str(v).strip()[:500]
             if not v:
                 continue
             if test == "pattern":
@@ -79,8 +84,8 @@ def clean(node, depth=0, count=None):
                 except re.error as e:
                     raise Conflict(f"The pattern “{v}” isn't valid: {e}.")
             out.append(v)
-        elif field in ("way", "receipt"):
-            if v not in {"way": ("in", "out"), "receipt": ("yes", "no")}[field]:
+        elif field in ("way", "receipt", "kind"):
+            if v not in {"way": ("in", "out"), "receipt": ("yes", "no"), "kind": KINDS}[field]:
                 raise Conflict("That rule couldn't be understood.")
             out.append(v)
         elif type(v) is int:
@@ -160,8 +165,8 @@ def _within(x, pair, wraps=False):
 
 def _holds(leaf, c):
     field, test, values = leaf["field"], leaf["test"], leaf["values"]
-    if field == "who":
-        names = [n.lower() for n in c["names"]]
+    if field in ("who", "row", "heading", "page", "part", "file"):
+        names = [n.lower() for n in (c["names"] if field == "who" else [c[field] or ""])]
         if test == "word":
             return any(re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", n) for v in values for n in names)
         if test == "shop":
@@ -367,7 +372,7 @@ def words(node, known, top=True):
         return f"none of ({inner})" if node["op"] == "none" else inner if top or len(node["of"]) < 2 else f"({inner})"
     f, t, vs = node["field"], node["test"], node["values"]
     show = {"amount": lambda v: _range(v, lambda x: f"{x / 100:,.2f}") if t == "between" else f"{v / 100:,.2f}", "day": _range, "date": _range, "weekday": lambda v: WEEKDAYS[v % 7], "month": lambda v: MONTHS[(v - 1) % 12],
-            "way": lambda v: v, "receipt": lambda v: "attached" if v == "yes" else "missing"}.get(f) or (
+            "way": lambda v: v, "receipt": lambda v: "attached" if v == "yes" else "missing", "kind": KINDS.get}.get(f) or (
                 (lambda v: known[f].get(v, "something removed")) if f in known else lambda v: f"“{v}”")
     verb = TESTS[f][t]
     if node.get("not"):

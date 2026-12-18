@@ -2,12 +2,13 @@
 import { $, api, h, post, toast } from './lib.js'
 import { rulesView, ruleView } from './rules.js'
 import { addToQueue, addView, dropped, uploading } from './upload.js'
+import { readRuleView } from './reading.js'
 import { sortKey, sortView } from './sort.js'
 import { move, nextUp, openItem, reviewView } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', reviewView], sort: ['One by one', sortView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], things: ['Car and house', assetsView], places: ['Places', placesView],
-  forecast: ['Forecast', forecastView], documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
+  forecast: ['Forecast', forecastView], documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], readrule: [null, readRuleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 
 const app = {

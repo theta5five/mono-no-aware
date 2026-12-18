@@ -24,11 +24,28 @@ def recognise(conn, text, given=None):
     because a transaction further down can name another bank."""
     if given:
         return get_or_add(conn, given)
+    name = _named(conn, text)
+    return get_or_add(conn, name) if name else None
+
+
+def find(conn, text):
+    """Like recognise, but only among those already in use, and nothing is added."""
+    return (one(conn, "SELECT id FROM institution WHERE name=?", _named(conn, text)) or {}).get("id")
+
+
+def number_line(text):
+    """The words around the account number, as printed near the top."""
+    from .ingest.paper import NUMBER
+    m = next((m for l in [l for l in text.splitlines() if l.strip()][:14] if (m := NUMBER.search(l))), None)
+    return re.sub(r"\s+", " ", m[0]).strip() if m else None
+
+
+def _named(conn, text):
     top = re.sub(r"\s+", " ", "\n".join(text.splitlines()[:25])).lower()
     mine = [r["name"] for r in rows(conn, "SELECT name FROM institution ORDER BY LENGTH(name) DESC")]
     for name in [*mine, *sorted(KNOWN, key=len, reverse=True)]:
         if re.search(rf"(?<![a-z]){re.escape(name.lower())}(?![a-z])", top):
-            return get_or_add(conn, name)
+            return name
     return None
 
 

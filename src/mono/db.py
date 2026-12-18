@@ -8,7 +8,7 @@ from pathlib import Path
 # Add files here, never edit old ones: 001 is version 1, 002 is version 2, and so on.
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
-          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member"}
+          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule"}
 
 
 def now() -> str:
@@ -34,6 +34,10 @@ def migrate(conn, backups=None):
         copy.close()
     for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
         conn.executescript(f"BEGIN IMMEDIATE;\n{script.read_text()}\nPRAGMA user_version={number};\nCOMMIT;")
+    if version < 9:
+        from . import reading
+        with transaction(conn):
+            reading.seed(conn)
     if version < 7:
         from . import categories, rules, starters
         with transaction(conn):

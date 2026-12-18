@@ -458,6 +458,12 @@ def document(conn, settings, source_id):
     for i in found:
         i["accepted"], i["why"] = fine.get(i["id"]), why(i.pop("basis"))
         i["written"] = re.sub(r"\s+", " ", text[i["line"] - 1]).strip()[:240] if i["line"] and i["line"] <= len(text) else None
+    ruled = json.loads((one(conn, "SELECT applied FROM analysis WHERE source_id=? ORDER BY id DESC LIMIT 1", source_id) or {"applied": "[]"})["applied"])
+    titles = {r["id"]: r["name"] for r in rows(conn, "SELECT id, name FROM reading_rule")}
+    ruled = [{**a, "name": titles.get(a["rule"], "a rule since deleted"), "gone": a["rule"] not in titles} for a in ruled]
+    way = {a["line"]: a for a in ruled if a["does"] in ("in", "out")}
+    for i in found:
+        i["way_by"] = way.get(i["line"]) if not i["added"] and way.get(i["line"], {}).get("amount") == abs(i["doc_amount"]) else None
     every = rows(conn, "SELECT * FROM balance WHERE source_id=? AND status!='rejected' ORDER BY as_of", source_id)
     parts = rows(conn, "SELECT * FROM section WHERE source_id=? ORDER BY id", source_id)
     single = not parts
@@ -479,7 +485,7 @@ def document(conn, settings, source_id):
                 out["elsewhere"] = [i for i in rows(conn, f"SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.status, i.approx, {POSTED} posted FROM item i WHERE {LIVE} AND i.account_id=? "
                                                     "ORDER BY posted", p["account_id"]) if start["as_of"] < i["posted"] <= end["as_of"] and i["id"] not in here]
             if out["check"]["off"]:
-                out["clues"] = _clues(src["text"], out["check"]["off"], mine, out["elsewhere"], {i["line"] for i in found})
+                out["clues"] = _clues(src["text"], out["check"]["off"], mine, out["elsewhere"], {i["line"] for i in found}, [a for a in ruled if a["does"] == "skip" and (single or a["key"] == p["key"])])
         sections.append(out)
     pages = 0
     if src["mime"] == "application/pdf" and (path := original(conn, settings, src)):
@@ -489,21 +495,28 @@ def document(conn, settings, source_id):
         except Exception:
             pages = 0
     return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution")}, "official": official(src), "sections": sections, "pages": pages,
+            "left_out": [a for a in ruled if a["does"] == "skip"], "identified": [a for a in ruled if a["does"] == "belongs"],
             "page_map": json.loads(src["page_map"] or "{}"), "pictures": src["mime"] == "application/pdf" or src["mime"].startswith("image/"),
             "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
 
 
-def _clues(text, off, found, elsewhere, read_lines):
+def _clues(text, off, found, elsewhere, read_lines, left_out=()):
     """What could explain why a statement's rows miss its closing balance, best guess first."""
     from .ingest.base import cents
     from .ingest.paper import AMOUNT, CLOSING, DATE, DAY, OPENING
     out = []
     for i in found:
+        if -i["doc_amount"] == off and i["line"] is not None and not i["added"]:
+            out.append({"kind": "extra", "line": i["line"], "part": i["part"], "amount": i["doc_amount"], "date": i["doc_date"], "merchant": i["doc_merchant"]})
         if -2 * i["doc_amount"] == off:
             out.append({"kind": "turn", "line": i["line"], "part": i["part"], "amount": -i["doc_amount"], "date": i["doc_date"], "merchant": i["doc_merchant"]})
     for i in elsewhere:
         if i["amount"] == off:
             out.append({"kind": "add", "line": None, "amount": i["amount"], "date": i["posted"], "merchant": i["merchant"], "text": "It's in this account for these dates, but wasn't found on the statement"})
+    for a in left_out:
+        if a["amount"] == abs(off):
+            out.append({**a, "kind": "ruled", "amount": off, "merchant": a["text"]})
+    read_lines = read_lines | {a["line"] for a in left_out}
     dated = []
     for n, l in enumerate(text.splitlines(), start=1):
         figures = [abs(cents(x) or 0) for x in re.findall(AMOUNT, l)]

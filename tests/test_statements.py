@@ -237,12 +237,12 @@ def test_wrapped_rows_check_tables_and_numbers_in_names():
 
 
 def test_balances_turn_a_row_listed_under_the_wrong_heading():
-    p = read_statement(["Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $580.00\nWithdrawals\n01/02 SHOP 20.00\n01/03 REFUND 500.00\n"])
+    p = read_statement(["Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $580.00\nWithdrawals\n01/02 SHOP 20.00\n01/03 WINDFALL 500.00\n"])
     assert [c.amount for c in p.claims] == [-2000, 50000] and "other way" in p.note
 
 
 def test_credit_and_debit_marks():
-    p = read_statement(["Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $580.00\n01/02 SHOP 20.00 DR\n01/03 REFUND 500.00 CR\n"])
+    p = read_statement(["Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $580.00\n01/02 SHOP 20.00 DR\n01/03 WINDFALL 500.00 CR\n"])
     assert [c.amount for c in p.claims] == [-2000, 50000]
 
 
@@ -263,11 +263,11 @@ def test_gap_is_explained_and_a_correction_lasts(app, checking, pdf):
 
 
 def test_turning_a_row_joins_it_to_the_export(app, checking, pdf):
-    app.send_file("a.csv", "Date,Description,Amount\n01/03/2026,BIG REFUND,500.00\n01/04/2026,BIG SHOP,-500.00\n", account_id=checking)
-    r = app.send_file("Statement.pdf", pdf("Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $100.00\nWithdrawals\n01/03 BIG REFUND 500.00\n01/04 BIG SHOP 500.00\n"), account_id=checking)
+    app.send_file("a.csv", "Date,Description,Amount\n01/03/2026,BIG WINDFALL,500.00\n01/04/2026,BIG SHOP,-500.00\n", account_id=checking)
+    r = app.send_file("Statement.pdf", pdf("Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $100.00\nWithdrawals\n01/03 BIG WINDFALL 500.00\n01/04 BIG SHOP 500.00\n"), account_id=checking)
     turns = [c for c in doc(app, r)["clues"] if c["kind"] == "turn"]
     assert len(turns) == 2 and len(app.items()) == 3             # two rows fit equally, so it asks instead of guessing
-    t = next(c for c in turns if "REFUND" in c["merchant"])
+    t = next(c for c in turns if "WINDFALL" in c["merchant"])
     app.ok(f"/api/sources/{r['source_id']}/rows", {k: t[k] for k in ("line", "part", "date", "merchant", "amount")})
     assert doc(app, r)["check"]["off"] == 0 and len(app.items()) == 2 and all(i["true"] for i in app.items())
 

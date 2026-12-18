@@ -101,6 +101,7 @@ CLOSING = re.compile(r"\b(ending|closing|new|current) (statement )?balance|balan
 DAILY = re.compile(r"daily (ending |ledger |account )?balance", re.I)
 CHECKS = re.compile(rf"(?:^|\s)(?:(\d{{3,6}})\s?[*^]?\s+({DAY})|({DAY})\s+(\d{{3,6}})\s?[*^]?)\s+({AMOUNT})(?=\s|$)")
 STARTS = re.compile(rf"^\s*(?:{DAY})\s+\S")
+TITLE = re.compile(r"transaction|summary|history|information|activity|account|details|checks|reminder|notice", re.I)
 CARD = re.compile(r"minimum payment|credit limit|credit access line|payment due date", re.I)
 OUT = re.compile(r"withdrawal|purchases|debits|checks paid|fees|payments? (and other )?(debits|made)|money out|subtractions", re.I)
 IN = re.compile(r"deposits|credits|money in|payments? (received|and (other )?credits)|additions", re.I)
@@ -207,14 +208,22 @@ def _columns(line):
     return found if {1, -1} <= found.keys() else None
 
 
-def read_statement(pages, order="MDY", account_type=None, name="", period=None) -> Parsed | None:
+def read_statement(pages, order="MDY", account_type=None, name="", period=None, rules=None) -> Parsed | None:
     """Printed statements: lines that start with a date and end with an amount.
 
     Money in or out is decided by the best clue there is: a sign, the running balance, the
     column, the section heading. Whatever is left is guessed, and says so.
     """
+    if rules is None:
+        from ..reading import default
+        rules = default()
     text = "\n".join(pages)
-    card = account_type == "credit" or (account_type is None and bool(CARD.search(text)))
+    about = _describe(text, 1)["type"]
+    if account_type is None and CARD.search(text):              # a card, or an account whose statement mentions a limit
+        card, plain = (read_statement(pages, order, t, name, period, rules) for t in ("credit", "plain"))
+        likely, other = (plain, card) if about in ("checking", "savings") else (card, plain)
+        return other if _adds_up(other) and not _adds_up(likely) else likely or other
+    card = account_type == "credit"
     start, closing = _period(text, order, name, period and period[1])
     if period and not (start and closing):                      # one account's part: the dates may stand elsewhere
         start, closing = period
@@ -228,6 +237,8 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
             when = parse_date(written, order, year - 1)         # December rows on a January statement
         return when
 
+    kind = {about if account_type in (None, "plain") else account_type} - {None}
+    heading, disputed = "", []                                  # disputed: rows where a rule and the layout disagree
     direction, columns, running, used = None, None, None if card else opening_amount, False
     weak = []                                                   # rows whose direction came from a heading or a column
     found = list(_rows_of(pages))
@@ -246,14 +257,14 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
                 if columns and not used and MONEY.search(raw):
                     columns = None                              # that heading was for a summary, not for the rows
                 if raw.strip() and len(raw.strip()) < 110 and not MONEY.search(raw):
+                    if len(raw.strip()) < 60 and not re.search(r"\d", raw) and (OUT.search(raw) or IN.search(raw) or TITLE.search(raw)):
+                        heading = re.sub(r"\s+", " ", raw).strip()
                     if cols := _columns(raw):
                         columns, used = cols, False
                     elif len(raw.strip()) < 60 and (OUT.search(raw) or IN.search(raw)):
                         direction = -1 if OUT.search(raw) else 1
             continue
         label = m[2]
-        if OPENING.search(label) or CLOSING.search(label) or DAILY.search(label) or re.match(r"(sub)?total\b", label, re.I):
-            continue
         when, first, last = day(m[1]), m[3], m[4]
         if not when or cents(first) is None:
             continue
@@ -261,10 +272,20 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
         if last and running is not None and abs(cents(last) - running) != abs(cents(first)) and doubles <= singles / 2 and not (columns and 0 in columns):
             label, first, last, end = f"{label} {first}", last, None, m.end(4)       # a number in the name, not a balance
         amount, balance = cents(first), cents(last) if last else None
-        size, sign, sure, used = abs(amount), None, .85, True
+        size, sign, sure = abs(amount), None, .85
+        row = {"row": re.sub(r"\s+", " ", label).strip(), "heading": heading, "amount": size, "kind": kind, "line": line_no, "page": p, "date": when}
+        out.seen.append(row)
+        rule = rules.row(row)
+        did = rule and {"rule": rule["id"], "does": rule["does"], "line": line_no, "page": p, "date": when, "amount": size, "text": row["row"], "key": None}
+        if rule and rule["does"] == "skip":
+            out.applied.append(did)
+            continue
+        used, told = True, {"in": 1, "out": -1}.get(rule and rule["does"])
         mark = first.strip()[-2:].upper()
         if card:                                                # on a card, plain amounts are purchases
-            sign = 1 if amount < 0 or mark == "CR" or (direction == 1 and re.search(r"payment|credit|refund", label, re.I)) else -1
+            sign = 1 if amount < 0 or mark == "CR" or (direction == 1 and re.search(r"payment|credit|refund", label, re.I)) else told or -1
+            if told and sign != told:
+                told = None
         elif mark in ("CR", "DR"):
             sign = 1 if mark == "CR" else -1
         elif amount < 0:
@@ -278,6 +299,9 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
             sign = min((1, -1), key=lambda k: abs(end - columns[k]))
         if sign is None and direction is not None:
             sign = direction
+        printed = sign
+        if inferred and told:                                   # a rule says more than the layout, unless the balances object
+            sign = told
         guessed = sign is None
         amount = size * (sign or -1)
         if not card:
@@ -285,10 +309,20 @@ def read_statement(pages, order="MDY", account_type=None, name="", period=None) 
         claim = Claim("bank", when, amount, re.sub(r"\s+", " ", label).strip(), line_no=line_no, page=p, confidence=.5 if guessed else sure,
                       extra={"direction_guessed": True} if guessed else {})
         out.claims.append(claim)
+        if told and told == sign and (inferred or card):
+            out.applied.append(did)
+        if inferred and told and printed and printed != told:
+            disputed.append((claim, did))
         if inferred and not guessed:
             weak.append(claim)
-    if len(out.claims) < 2 and not (out.claims and closing_amount is not None) and not (period and (out.claims or None not in (opening_amount, closing_amount))):
+    if len(out.claims) < 2 and not ((out.claims or out.applied) and closing_amount is not None) and not (period and (out.claims or None not in (opening_amount, closing_amount))):
         return None
+    if disputed and None not in (opening_amount, closing_amount):
+        off = (closing_amount - opening_amount) * (-1 if card else 1) - sum(c.amount for c in out.claims)
+        if off and off == sum(-2 * c.amount for c, _ in disputed):
+            for c, did in disputed:
+                c.amount = -c.amount
+                out.applied.remove(did)
     strays = _outside(out.claims, start, closing, (closing_amount - opening_amount) * (-1 if card else 1)) if None not in (start, closing, opening_amount, closing_amount) else 0
     if closing and closing_amount is not None:
         owed = -1 if card else 1
@@ -417,7 +451,7 @@ def _parts(pages):
     return [(a, b) for a, b in zip(starts, [*starts[1:], len(lines)])]
 
 
-def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None, types=None) -> Parsed | None:
+def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None, types=None, rules=None) -> Parsed | None:
     """A printed statement, split by account when it covers several."""
     types, text = types or {}, "\n".join(pages)
     period = _period(text, order, name)
@@ -430,15 +464,15 @@ def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None,
         for account in dict.fromkeys(v for _, v in sorted(page_map.items(), key=lambda x: int(x[0])) if v):
             mine = {n for p, v in page_map.items() if v == account and int(p) <= len(starts) for n in starts[int(p) - 1]}
             only = _only(pages, mine.__contains__)
-            part = read_statement(only, order, types.get(account), name, period)
+            part = read_statement(only, order, types.get(account), name, period, rules)
             found.append((f"a{account}", _describe("\n".join(only), len(found) + 1) | {"account_id": account}, part or Parsed("statement")))
     else:
-        whole = read_statement(pages, order, account_type, name)
+        whole = read_statement(pages, order, account_type, name, rules=rules)
         ranges = [] if not whole or _adds_up(whole) else _parts(pages)
         found = []
         for k, (a, b) in enumerate(ranges, start=1):
             only = _only(pages, range(a, b).__contains__)
-            part = read_statement(only, order, types.get(f"s{k}"), name, period)
+            part = read_statement(only, order, types.get(f"s{k}"), name, period, rules)
             if part and (part.claims or not any(p.balances and [x["amount"] for x in p.balances] == [x["amount"] for x in part.balances] for _, _, p in found)):
                 found.append((f"s{k}", _describe("\n".join(only), k) | {"lines": (a + 1, b)}, part))
         if len(found) < 2 or not any(_adds_up(p) and p.claims for _, _, p in found):
@@ -452,6 +486,8 @@ def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None,
         for c in part.claims:
             c.account_key = key
         out.claims += part.claims
+        out.seen += part.seen
+        out.applied += [a | {"key": key} for a in part.applied]
         out.balances += [b | {"account_key": key} for b in part.balances]
     good = sum(_adds_up(p) for _, _, p in found)
     out.note = (f"It covers {len(found)} accounts. " if len(found) > 1 else "") + (
@@ -459,10 +495,12 @@ def read_accounts(pages, order="MDY", account_type=None, name="", page_map=None,
     return out
 
 
-def read_document(pages, order="MDY", fallback_date=None, account_type=None, name="", page_map=None, types=None) -> Parsed:
+def read_document(pages, order="MDY", fallback_date=None, account_type=None, name="", page_map=None, types=None, rules=None) -> Parsed:
     pages = [p.rstrip() for p in pages]
     text = "\n".join(pages)
-    found = read_accounts(pages, order, account_type, name, page_map, types) or read_receipt(text, order, fallback_date)
+    if rules:
+        rules.begin(text, name)
+    found = read_accounts(pages, order, account_type, name, page_map, types, rules) or read_receipt(text, order, fallback_date)
     if found:
         return found
     when = next((d for m in DATE.finditer(text) if (d := parse_date(m[0], order))), fallback_date)
