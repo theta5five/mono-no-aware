@@ -1,6 +1,8 @@
 """The review desk: what needs a decision, the documents for it, and the decisions."""
+import hashlib
 import json
 import re
+import secrets
 from datetime import date, timedelta
 
 from .assess import assess
@@ -21,6 +23,35 @@ def get_item(conn, item_id):
     return {**item, "basis": json.loads(item["basis"])}
 
 
+def hand_split(conn, item_id):
+    return one(conn, "SELECT l.id link_id, l.record_id FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=? AND l.status!='rejected' "
+               "AND json_extract(r.locator,'$.split')=1 ORDER BY l.id DESC LIMIT 1", item_id)
+
+
+def divide(conn, item_id, parts):
+    """The user says what one amount was made up of. An empty list takes the division away again."""
+    item = get_item(conn, item_id)
+    if item["status"] in ("merged", "rejected"):
+        raise Conflict("This item is no longer in use.")
+    if any(p["amount"] * item["amount"] <= 0 for p in parts) or abs(sum(p["amount"] for p in parts)) > abs(item["amount"]):
+        raise Conflict("The parts have to go the same way as the whole, and can't add up to more.")
+    said = f"You divided {item['merchant']} into {len(parts)} parts"
+    with decide(conn, "edit", said if parts else f"Took the division of {item['merchant']} away") as d:
+        if old := hand_split(conn, item_id):
+            d.update("link", old["link_id"], status="rejected", reason="You divided it again")
+        if not parts:
+            return
+        stamp = now()
+        source_id = d.insert("source", sha256=hashlib.sha256(f"{said}|{stamp}|{secrets.token_hex(8)}".encode()).hexdigest(), name="Typed by you", mime="text/plain", kind="typed", path="", kept=0,
+                             size=len(said), added_at=stamp, occurred_at=item["date"], text=said)
+        run = d.insert("analysis", source_id=source_id, reader="you", version=1, ran_at=stamp, status="read")
+        data = {k: item[k] for k in ("date", "amount", "merchant", "currency", "account_id", "asset_id")}
+        record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1, "split": 1}), data=json.dumps(data))
+        d.insert("link", item_id=item_id, record_id=record_id, status="confirmed", reason="You divided it")
+        for n, p in enumerate(parts, start=1):
+            d.insert("line", record_id=record_id, ordinal=n, description=p["description"] or p["category"], amount=p["amount"], category=p["category"], status="confirmed")
+
+
 def lines_for(conn, item_id):
     """Detail from one document only, so a photo and a PDF of one receipt don't double up."""
     found = rows(conn, "SELECT n.* FROM line n JOIN link l ON l.record_id=n.record_id WHERE l.item_id=? "
@@ -28,6 +59,8 @@ def lines_for(conn, item_id):
     groups = {}
     for n in found:
         groups.setdefault(n["record_id"], []).append(n)
+    if by_hand := hand_split(conn, item_id):             # what the user divided goes before what a receipt lists
+        return groups.get(by_hand["record_id"], [])
     total = (one(conn, "SELECT amount FROM item WHERE id=?", item_id) or {}).get("amount")
     return max(groups.values(), key=lambda g: (sum(n["amount"] for n in g) == total, len(g)), default=[])
 
@@ -96,7 +129,7 @@ def bundle(conn, item_id):
     item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
              "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
-        "item": item, "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "history": history,
+        "item": item, "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "divided": bool(hand_split(conn, item_id)), "history": history,
         "related": [s for s in rows(conn, "SELECT id,name,kind,mime,occurred_at,lat,lon FROM source WHERE occurred_at>=? AND occurred_at<? "
                                     "AND kind NOT IN ('statement','typed') ORDER BY occurred_at LIMIT 20", *near) if s["id"] not in mine],
         "trips": rows(conn, "SELECT t.id,t.started_at,t.distance_m,t.status,a.name asset FROM trip t LEFT JOIN asset a ON a.id=t.asset_id "

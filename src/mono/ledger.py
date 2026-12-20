@@ -60,9 +60,60 @@ def detail_rows(conn, item, table=None):
     return out
 
 
-def explore(conn, level, start, end, trust="all", currency="USD", **only):
-    everything, table = _items(conn, start, end, trust, **only), kinds(conn)
+LENSES = ("exact", "cash", "spread")
+
+
+def as_cash(conn, items):
+    """When money leaves or reaches the user's own cash. A card purchase doesn't; paying the card does."""
+    types = {a["id"]: a["type"] for a in rows(conn, "SELECT id, type FROM account")}
+    other = {i["id"]: i["account_id"] for i in rows(conn, "SELECT id, account_id FROM item")}
+    pairs = {q[a]: q[b] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for a, b in (("a_id", "b_id"), ("b_id", "a_id"))}      # also when not answered yet
+    out = []
+    for i in items:
+        if types.get(i["account_id"], "cash") not in ("checking", "savings", "cash"):
+            continue
+        if i["kind"] == "transfer":
+            paid_to = types.get(other.get(i["pair_id"] or pairs.get(i["id"])))
+            if i["amount"] > 0 or not (paid_to in ("credit", "loan") or i["category"] == "Credit card payment"):
+                continue
+            i = i | {"kind": "expense"}
+        out.append(i)
+    return out
+
+
+def as_spread(conn, items, start, end):
+    """Share an amount over the months it is for, from its own month on. The parts add up to the cent."""
+    from .expect import covers
+    by_rule, out = covers(conn), []
+    for i in items:
+        n = i["covers"] or by_rule.get(i["id"], 1)
+        for k in range(n):
+            y, m = divmod(int(i["date"][:4]) * 12 + int(i["date"][5:7]) - 1 + k, 12)
+            day = i["date"] if k == 0 else f"{y}-{m + 1:02}-01"
+            if start <= day <= end:
+                part = lambda cents: cents * (k + 1) // n - cents * k // n
+                out.append(i | {"date": day, "share": (k, n), "amount": part(i["amount"])})
+    return out
+
+
+def explore(conn, level, start, end, trust="all", currency="USD", lens="exact", **only):
+    if lens == "spread":                               # what was paid up to a year earlier can still count
+        back = f"{int(start[:4]) - 3:04}{start[4:]}" if start[:4] > "0003" else start
+        end = min(end, f"{date.today().isoformat()[:7]}-31")
+        everything = _items(conn, back, end, trust, **only)
+        whole = {i["id"]: i for i in everything}
+        everything = as_spread(conn, everything, start, end)
+    else:
+        everything = _items(conn, start, end, trust, **only)
+        everything = as_cash(conn, everything) if lens == "cash" else everything
+    table = kinds(conn)
     items = [i for i in everything if i["currency"] == currency]
+
+    def detail(i):
+        if "share" not in i or i["share"][1] == 1:
+            return detail_rows(conn, i, table) if i["kind"] != "expense" or table.get(i["category"]) != "transfer" else [i]
+        k, n = i["share"]
+        return [r | {"amount": r["amount"] * (k + 1) // n - r["amount"] * k // n} for r in detail_rows(conn, whole[i["id"]], table)]
     if level == "month":
         groups = {}
         for i in items:
@@ -72,7 +123,7 @@ def explore(conn, level, start, end, trust="all", currency="USD", **only):
     elif level == "category":                          # receipt lines can carry their own category
         groups = {}
         for i in items:
-            for r in detail_rows(conn, i, table):
+            for r in detail(i):
                 groups.setdefault(r["category"], []).append(r)
         parents = {r["name"]: r for r in rows(conn, "SELECT name, parent, need FROM category")}
         data = sorted(({"category": k, "group": (parents.get(k) or {}).get("parent") or k, "need": (parents.get(k) or {}).get("need", ""),
@@ -82,7 +133,7 @@ def explore(conn, level, start, end, trust="all", currency="USD", **only):
     else:
         data = items
     money_items = [i for i in items if i["kind"] != "transfer"]
-    return {"level": level, "rows": data, "summary": _sum(money_items), "currency": currency,
+    return {"level": level, "rows": data, "summary": _sum(money_items), "currency": currency, "lens": lens,
             "other_currencies": sorted({i["currency"] for i in everything} - {currency}),
             "held": one(conn, "SELECT COUNT(*) n FROM item i WHERE held_for IS NOT NULL AND status='unconfirmed' AND date BETWEEN ? AND ?", start, end)["n"]}
 
@@ -107,7 +158,7 @@ def accounts(conn, today=None):
         firm = bool(anchor and anchor["basis"] == "statement" and (anchor["status"] == "confirmed" or official(told_by) or told_by["trusted"])
                     and all(i["status"] == "confirmed" or i["id"] in fine for i in since))
         last = one(conn, "SELECT MAX(date) d FROM item WHERE account_id=?", a["id"])["d"]
-        out.append({**{k: a[k] for k in ("id", "name", "type", "currency", "last4", "institution")}, "anchor": anchor, "since_count": len(since),
+        out.append({**{k: a[k] for k in ("id", "name", "type", "currency", "last4", "institution", "access")}, "anchor": anchor, "since_count": len(since),
                     "since_amount": moved, "estimate": anchor["amount"] + moved if anchor else None,
                     "trust": "none" if not anchor else "confirmed" if firm else "estimate" if anchor["basis"] == "manual" or any(i["approx"] for i in since) else "unconfirmed",
                     "last_activity": last, "history": history[:12],
@@ -135,5 +186,6 @@ def assets(conn):
         trips = rows(conn, "SELECT id,started_at,ended_at,distance_m,data,status FROM trip WHERE asset_id=? AND status!='rejected' ORDER BY started_at DESC LIMIT 100", a["id"])
         out.append({**a, "summary": _sum(items), "categories": sorted(({"category": k, **_sum(g)} for k, g in cats.items()), key=lambda r: r["total"]),
                     "months": [{"month": k, **_sum(g)} for k, g in sorted(months.items())][-12:], "cost_per_distance": per, "odometer": odo[-10:],
-                    "trips": [{**t, "data": json.loads(t["data"])} for t in trips]})
+                    "trips": [{**t, "data": json.loads(t["data"])} for t in trips],
+                    "values": rows(conn, "SELECT id, as_of, amount, note FROM asset_value WHERE asset_id=? ORDER BY as_of DESC, id DESC", a["id"])})
     return out

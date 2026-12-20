@@ -19,6 +19,9 @@
 | `assess.py` | how sure, exact and complete; what is enough for a task; the provenance graph |
 | `prefs.py` | what you chose to leave out |
 | `ledger.py` | levels of detail, account balances, car and house |
+| `expect.py` | what should happen, matched with what did, day by day |
+| `plan.py` | monthly plans and goals |
+| `standing.py` | month-end balances, what living costs, spare money |
 | `forecast.py` | repeating charges and typical months |
 | `api.py` | HTTP routes, password, request guards |
 | `static/` | the web interface (`upload.js` is the list of files being added), plain JavaScript with no build step |
@@ -27,6 +30,8 @@ API reference while the app runs: <http://localhost:8420/api/docs> (this page lo
 
 ## Rules to keep
 
+- A new feature starts with the intake questions in [[Foundation]]. If it needs something the foundation lacks, change that first.
+- Plans and expectations never write to `item`, `balance` or `record`.
 - Money is whole cents, never a decimal number.
 - `record` rows never change after import.
 - Readers only report what a file says. They never confirm.

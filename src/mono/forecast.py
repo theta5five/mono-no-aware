@@ -3,12 +3,14 @@ from calendar import monthrange
 from datetime import date, timedelta
 from statistics import median
 
+from . import expect
+from .categories import kinds
 from .correlate import merchant_key
 from .ledger import _items, accounts
 
 # name, shortest gap, longest gap, days per step, calendar months per step
 CADENCES = [("weekly", 5, 9, 7, 0), ("every 2 weeks", 12, 16, 14, 0), ("monthly", 26, 35, 30.44, 1),
-            ("quarterly", 82, 100, 91.3, 3), ("yearly", 350, 380, 365.25, 12)]
+            ("quarterly", 82, 100, 91.3, 3), ("every 6 months", 172, 195, 182.6, 6), ("yearly", 350, 380, 365.25, 12)]
 
 
 def _add_months(d, n):
@@ -24,12 +26,23 @@ def _occurrence(last, cadence, n, day):
     return date(y, m, min(day, monthrange(y, m)[1]))
 
 
+def _twice_a_month(group):
+    """Pay on the 1st and the 15th is two monthly series. Anything else stays as it is."""
+    days = [int(i["date"][8:]) for i in group]
+    early, late = [i for i, d in zip(group, days) if d <= 10 or d >= 27], [i for i, d in zip(group, days) if 10 < d < 27]
+    months = len({i["date"][:7] for i in group})
+    if min(len(early), len(late)) >= 3 and abs(len(early) - len(late)) <= 1 and len(group) <= months * 2 + 1:
+        gaps = [(date.fromisoformat(b["date"]) - date.fromisoformat(a["date"])).days for s in (early, late) for a, b in zip(s, s[1:])]
+        if all(26 <= g <= 35 for g in gaps):
+            return [(f":{s[-1]['date'][8:]}", s) for s in (early, late)]
+    return [("", group)]
+
+
 def recurring(items, newest, patience=1.5):
     groups, found = {}, []
     for i in items:
         groups.setdefault((merchant_key(i["merchant"]), i["amount"] > 0), []).append(i)
-    for group in groups.values():
-        group.sort(key=lambda i: i["date"])
+    for part, group in [x for g in groups.values() for x in _twice_a_month(sorted(g, key=lambda i: i["date"]))]:
         if len(group) < 3:
             continue
         days = [date.fromisoformat(i["date"]) for i in group]
@@ -40,7 +53,7 @@ def recurring(items, newest, patience=1.5):
             continue
         if (newest - days[-1]).days > cadence[3] * patience:
             continue                                   # it stopped
-        found.append({"merchant": group[-1]["merchant"], "category": group[-1]["category"], "cadence": cadence[0],
+        found.append({"merchant": group[-1]["merchant"], "category": group[-1]["category"], "cadence": cadence[0], "part": part,
                       "steps": (days[-1], cadence, max(d.day for d in days) if cadence[4] else 0),
                       "amount": round(typical), "next": _occurrence(days[-1], cadence, 1, max(d.day for d in days)).isoformat(), "seen": len(group),
                       "confirmed": all(i.get("true") for i in group), "item_ids": [i["id"] for i in group]})
@@ -57,6 +70,14 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
     newest = max(date.fromisoformat(i["date"]) for i in items)
     repeats = recurring(items, newest)
     fixed = {i for r in repeats for i in r["item_ids"]}
+    # What the user expects replaces what would be guessed for the same thing.
+    expected = [] if asset_id else [e for e in expect.load(conn) if e["currency"] == currency]
+    fixed |= {i["id"] for i in items if any(expect.answers(e, i) for e in expected if e["every"] != "once")}
+    by_id = {i["id"]: i for i in items}
+    repeats = [r for r in repeats if not any(expect.answers(e, by_id[r["item_ids"][-1]]) for e in expected)]
+    last = date(*_add_months(today, months + 1), 1)
+    table = kinds(conn)
+    ahead = [(d, a) for e, d, a in expect.coming(conn, (today + timedelta(days=1)).isoformat(), last.isoformat(), currency, today.isoformat()) if table.get(e["category"]) != "transfer"] if expected else []
     first = min(i["date"] for i in items)[:7]
     # Only whole months teach anything: skip the first partial one and the current one.
     history, y_m = [], date.fromisoformat(min(i["date"] for i in items))
@@ -85,7 +106,7 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
         if n == 0:                                     # only what's left of this month
             begin = today + timedelta(days=1)
             share = (end - begin).days / (end - date(y, m, 1)).days
-        fixed_total = 0
+        fixed_total = sum(a for d, a in ahead if begin.isoformat() <= d < end.isoformat())
         for r in repeats:
             last, cadence, day = r["steps"]
             n_due = 1

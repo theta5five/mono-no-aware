@@ -16,4 +16,4 @@ finlynq (github.com/finlynq/finlynq) is TypeScript under AGPL-3.0. No code was c
 
 Ideas taken: treat exact and probable duplicates differently with a few days' tolerance, trust the bank's transaction ID first, and stop predicting charges that have lapsed.
 
-Worth studying later: statement reconciliation, loan schedules, multi-currency handling, and its MCP server for asking questions from an AI assistant.
+See [[Feature reference]] for a feature-by-feature comparison.

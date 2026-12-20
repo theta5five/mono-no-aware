@@ -1,5 +1,5 @@
 // The review desk. Documents come to the decision, not the other way round.
-import { amt, api, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toCents, trustOf, when } from './lib.js'
+import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when } from './lib.js'
 
 let current = null, order = [], chosen = new Set()
 export const openItem = () => current?.kind === 'item' ? current : null
@@ -120,10 +120,16 @@ async function itemDesk(app, q, _, id) {
   out.push(h('section', {}, h('h2', {}, docs.length ? `Documents for this (${docs.length})` : 'No documents yet'),
     !docs.length && h('p', {}, 'When a bank export or receipt with the same amount and name arrives, it will be attached here.'),
     h('div', { class: 'docs' }, held.map(e => docCard(e, [h('div', {}, e.reason), held.length > 1 && !ro && h('button', { class: 'link', onclick: () => app.act(() => post(`/links/${e.link_id}/split`), 'Separated into its own item', null, { kind: 'item', id }) }, "This isn't about this purchase")])))))
+  if (!ro && !b.lines.length) out.push(h('p', {}, h('button', { class: 'link', onclick: () => divideForm(app, i, []) }, 'Divide it over several categories')))
   if (b.lines.length) {
     const read = b.lines.reduce((s, n) => s + n.amount, 0)
-    out.push(h('section', {}, h('h2', {}, 'Receipt lines'), h('table', {}, b.lines.map(n => h('tr', {}, h('td', {}, (n.quantity ? `${n.quantity} × ` : '') + n.description), h('td', { class: 'r' }, amt(n.amount, i.currency, trustOf(n))))),
+    out.push(h('section', {}, h('h2', {}, b.divided ? 'Divided by you' : 'Receipt lines', !ro && b.divided && [' ', h('button', { class: 'link', onclick: () => divideForm(app, i, b.lines) }, 'Change'), ' ', h('button', { class: 'link', onclick: () => app.act(() => post(`/items/${id}/parts`, { parts: [] }), 'Division taken away', null, { kind: 'item', id }) }, 'Take away')]), h('table', {}, b.lines.map(n => h('tr', {}, h('td', {}, (n.quantity ? `${n.quantity} × ` : '') + n.description), h('td', { class: 'r' }, amt(n.amount, i.currency, trustOf(n))))),
       read !== i.amount && h('tr', {}, h('td', { class: 'sub' }, 'Not itemised'), h('td', { class: 'r' }, amt(i.amount - read, i.currency))))))
+  }
+  if (!ro) {
+    const months = pick([[1, 'Only its own month'], [2, '2 months'], [3, '3 months'], [6, '6 months'], [12, 'A year'], [24, '2 years'], [36, '3 years']].map(([id_, name]) => ({ id: id_, name })), i.covers, 'Not said'); months.setAttribute('aria-label', 'How long this is for')
+    months.onchange = () => app.act(() => post(`/items/${id}/covers`, { months: +months.value || null }), 'Saved', null, { kind: 'item', id })
+    out.push(h('p', {}, h('label', {}, 'This pays for ', months), h('span', { class: 'sub' }, ' Used only in the ledger’s “Spread out” view.')))
   }
   if (!ro) out.push(assessed(b.assessment))
   if (held.length) out.push(worked(id))
@@ -140,6 +146,19 @@ async function itemDesk(app, q, _, id) {
     h('button', { 'data-key': 'x', onclick: () => app.act(() => post(`/items/${id}/reject`), `Rejected ${i.merchant}`) }, "Reject, this didn't happen"),
     h('span', { class: 'sub' }, h('kbd', {}, 'c'), ' confirm ', h('kbd', {}, 's'), ' not now ', h('kbd', {}, 'j'), h('kbd', {}, 'k'), ' move')]))
   return out
+}
+
+/** The user says what one amount was made of. */
+function divideForm(app, i, lines) {
+  const sign = i.amount < 0 ? -1 : 1, parts = (lines.length ? lines : [{}, {}]).map(n => ({ category: n.category || '', amount: n.amount ? fromCents(Math.abs(n.amount)) : '' })), box = h('div'), rest = h('p', { class: 'sub' })
+  const left = () => Math.abs(i.amount) - parts.reduce((s, p) => s + Math.abs(toCents(p.amount) || 0), 0), say = () => { const n = left(); rest.textContent = n === 0 ? 'That’s all of it.' : n > 0 ? `${plain(n, i.currency)} stays under ${i.category}.` : `${plain(-n, i.currency)} too much.` }
+  const draw = () => { box.replaceChildren(...parts.map((p, k) => { const c = categorySelect(app, p.category, 'Choose a category'), a = h('input', { inputmode: 'decimal', value: p.amount, placeholder: '0.00', 'aria-label': `Amount ${k + 1}` }); c.setAttribute('aria-label', `Category ${k + 1}`); c.onchange = () => { p.category = c.value }; a.oninput = () => { p.amount = a.value; say() }; return h('div', { class: 'pair splitrow' }, c, a, h('button', { type: 'button', 'aria-label': `Remove part ${k + 1}`, onclick: () => { parts.splice(k, 1); draw() } }, '✕')) }), h('button', { type: 'button', onclick: () => { const n = left(); parts.push({ category: '', amount: n > 0 ? fromCents(n) : '' }); draw() } }, 'Add a part')); say() }
+  draw()
+  ask(`Divide ${i.merchant}, ${plain(Math.abs(i.amount), i.currency)}`, [h('p', {}, 'The purchase itself stays one item, with its amount and documents.'), box, rest], 'Save', async () => {
+    const body = parts.filter(p => p.category || p.amount).map(p => ({ category: p.category, amount: sign * Math.abs(toCents(p.amount) || 0) }))
+    if (!body.length || body.some(p => !p.category || !p.amount)) throw new Error('Each part needs a category and an amount.')
+    await post(`/items/${i.id}/parts`, { parts: body }); await app.go('review', { kind: 'item', id: i.id }); toast('Divided')
+  })
 }
 
 async function questionDesk(app, q, _, id) {

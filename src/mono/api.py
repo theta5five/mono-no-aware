@@ -3,6 +3,7 @@ import base64
 import calendar
 import hashlib
 import json
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, coins, correlate, forecast, institutions, ledger, locate, reading, review, rules
+from . import assess, categories, coins, correlate, expect, forecast, institutions, ledger, locate, plan, reading, review, rules, standing
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest import ingest, look, needs, original as find_original, outdated, reread
@@ -213,6 +214,69 @@ class Account(BaseModel):
     currency: str = Field("USD", pattern="^[A-Z]{3}$")
     institution: str | None = Field(None, max_length=80)
     last4: str | None = Field(None, pattern=r"^(\d{4})?$")
+    access: Literal["now", "days", "term", "invested", "locked", "owed"] | None = None
+
+
+MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+class Expect(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    amount: int = CENTS
+    low: int | None = None
+    high: int | None = None
+    every: Literal["once", "weekly", "2weeks", "monthly", "quarterly", "halfyear", "yearly"]
+    first: str = Field(pattern=DAY)
+    until: str | None = Field(None, pattern=DAY)
+    category: str | None = Field(None, max_length=60)
+    account_id: int | None = None
+    spread: bool = True
+    origin: Literal["user", "pattern"] = "user"
+
+
+class Skip(BaseModel):
+    due: str = Field(pattern=DAY)
+    skip: bool
+
+
+class Budget(BaseModel):
+    category: str = Field(min_length=1, max_length=60)
+    month: str = Field(pattern=MONTH)
+    amount: int | None = Field(None, ge=0, le=10**12)
+    rolls: bool = False
+
+
+class Goal(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    target: int = Field(gt=0, le=10**12)
+    by: str | None = Field(None, pattern=DAY)
+    account_id: int | None = None
+    set_aside: int = Field(0, ge=0, le=10**12)
+    done: bool = False
+
+
+class Worth(BaseModel):
+    amount: int = Field(ge=0, le=10**13)
+    as_of: str = Field(pattern=DAY)
+    note: str | None = Field(None, max_length=300)
+
+
+class Part(BaseModel):
+    description: str = Field("", max_length=200)
+    category: str = Field(min_length=1, max_length=60)
+    amount: int = CENTS
+
+
+class Parts(BaseModel):
+    parts: list[Part] = Field(max_length=50)
+
+
+class Covers(BaseModel):
+    months: int | None = Field(None, ge=1, le=36)
+
+
+class Buffer(BaseModel):
+    months: float = Field(ge=0, le=60)
 
 
 class Asset(BaseModel):
@@ -1007,7 +1071,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/decisions/{decision_id}/undo")
     def undo_decision(decision_id: int, conn=Db):
         undo(conn, decision_id)
-        told = [c for c in json.loads(one(conn, "SELECT changes FROM decision WHERE id=?", decision_id)["changes"]) if c["table"] == "reading_rule"]
+        changes = json.loads(one(conn, "SELECT changes FROM decision WHERE id=?", decision_id)["changes"])
+        with transaction(conn):
+            for c in changes:
+                if c["table"] == "expectation" and c["before"]:
+                    expect.changed(conn, c["id"])
+        told = [c for c in changes if c["table"] == "reading_rule"]
         if told:
             with transaction(conn):
                 reading.mark(conn, settings, *[{**r, "conditions": json.loads(r["conditions"])} for c in told for r in (c["before"], c["after"]) if r])
@@ -1017,12 +1086,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/ledger")
     def books(level: str = "item", start: str | None = None, end: str | None = None, trust: str = "all", asset_id: int | None = None,
               account_id: int | None = None, source_id: int | None = None, category: str | None = None, find: str | None = None,
-              currency: str | None = None, conn=Db):
+              currency: str | None = None, lens: str = "exact", conn=Db):
+        if lens not in ledger.LENSES or (lens != "exact" and level not in ("month", "category")):
+            raise HTTPException(422, "That view is for months and categories.")
         if level not in ("month", "category", "item", "line") or trust not in ("all", "confirmed"):
             raise HTTPException(422, "Unknown level or trust.")
         start = real_day(start) if start else "0001-01-01" if source_id else (date.today() - timedelta(days=365)).isoformat()
         end = real_day(end) if end else "9999-12-31"
-        return ledger.explore(conn, level, start, end, trust, currency or settings.currency, asset_id=asset_id, account_id=account_id,
+        return ledger.explore(conn, level, start, end, trust, currency or settings.currency, lens, asset_id=asset_id, account_id=account_id,
                               source_id=source_id, category=category, find=find)
 
     @app.get("/api/accounts")
@@ -1042,7 +1113,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if one(conn, "SELECT id FROM account WHERE name=? AND id!=?", body.name, account_id):
             raise Conflict("There's already an account with that name.")
         with decide(conn, "edit", f"Edited account {body.name}") as d:
-            d.update("account", account_id, **account_values(conn, body))
+            values = account_values(conn, body)
+            d.update("account", account_id, **{k: v for k, v in values.items() if k != "access" or "access" in body.model_fields_set})
         return {"ok": True}
 
     @app.post("/api/accounts/{account_id}/estimate")
@@ -1088,6 +1160,154 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/forecast")
     def predict(months: int = 6, trust: str = "all", asset_id: int | None = None, conn=Db):
         return forecast.project(conn, max(1, min(months, 24)), trust, settings.currency, asset_id=asset_id)
+
+    # What is expected, and what is meant
+    @app.get("/api/expectations")
+    def expectations(conn=Db):
+        return expect.overview(conn)
+
+    def expected_values(conn, body):
+        known(conn, "account", body.account_id)
+        if not body.amount:
+            raise Conflict("Write an amount. A guess is fine.")
+        if (body.low is None) != (body.high is None) or (body.low is not None and not body.low <= body.amount <= body.high):
+            raise Conflict("The lowest and highest amount have to lie around the expected one.")
+        first, until = real_day(body.first), real_day(body.until) if body.until else None
+        if until and until < first:
+            raise Conflict("It can't end before it starts.")
+        currency = one(conn, "SELECT currency FROM account WHERE id=?", body.account_id)["currency"] if body.account_id else settings.currency
+        return body.model_dump(exclude={"origin"}) | {"first": first, "until": until, "currency": currency, "spread": int(body.spread), "name": body.name.strip()}
+
+    @app.post("/api/expectations")
+    def add_expectation(body: Expect, conn=Db):
+        with decide(conn, "plan", f"Expecting {body.name}") as d:
+            new = d.insert("expectation", **expected_values(conn, body), origin=body.origin, created_at=now())
+            expect.record(conn)
+        return {"id": new}
+
+    @app.put("/api/expectations/{expectation_id}")
+    def edit_expectation(expectation_id: int, body: Expect, conn=Db):
+        known(conn, "expectation", expectation_id)
+        with decide(conn, "plan", f"Changed what to expect from {body.name}") as d:
+            d.update("expectation", expectation_id, **expected_values(conn, body))
+            expect.changed(conn, expectation_id)
+        return {"ok": True}
+
+    @app.delete("/api/expectations/{expectation_id}")
+    def drop_expectation(expectation_id: int, conn=Db):
+        known(conn, "expectation", expectation_id)
+        with decide(conn, "plan", f"No longer expecting {expect.load(conn, expectation_id)[0]['name']}") as d:
+            d.touch("expectation", expectation_id)
+            for p in rows(conn, "SELECT id FROM prediction WHERE expectation_id=?", expectation_id):
+                d.touch("prediction", p["id"])
+            conn.execute("DELETE FROM expectation WHERE id=?", (expectation_id,))
+        return {"ok": True}
+
+    @app.post("/api/expectations/{expectation_id}/skip")
+    def skip_expected(expectation_id: int, body: Skip, conn=Db):
+        """Not this time. The rest of the series stays."""
+        known(conn, "expectation", expectation_id)
+        e, due = expect.load(conn, expectation_id)[0], real_day(body.due)
+        if due not in expect.due_dates(e, due, due):
+            raise Conflict("It isn't expected on that day.")
+        with decide(conn, "plan", f"{e['name']} {'skipped' if body.skip else 'expected again'} for {due}") as d:
+            p = one(conn, "SELECT id FROM prediction WHERE expectation_id=? AND due=?", expectation_id, due)
+            if p:
+                d.update("prediction", p["id"], skipped=int(body.skip))
+            else:
+                d.insert("prediction", expectation_id=expectation_id, due=due, amount=e["amount"], made_at=now(), skipped=int(body.skip))
+        return {"ok": True}
+
+    @app.post("/api/expectations/record")
+    def write_down(conn=Db):
+        """Keeps what is expected for the coming weeks as it is today, to compare with later."""
+        with transaction(conn):
+            return {"written": expect.record(conn)}
+
+    @app.get("/api/ahead")
+    def ahead(days: int = 60, conn=Db):
+        return expect.day_by_day(conn, max(7, min(days, 400)), settings.currency)
+
+    @app.get("/api/plan")
+    def see_plan(month: str | None = None, conn=Db):
+        if month and not re.match(MONTH, month):
+            raise HTTPException(422, "Write the month like 2026-12.")
+        return plan.overview(conn, month, settings.currency)
+
+    @app.post("/api/plan")
+    def set_budget(body: Budget, conn=Db):
+        """From this month on. Earlier months keep the plan they had."""
+        if not one(conn, "SELECT id FROM category WHERE name=?", body.category):
+            raise Conflict("There's no category with that name.")
+        with decide(conn, "plan", f"Planned {money(body.amount, settings.currency)} a month for {body.category}" if body.amount is not None else f"No plan for {body.category} from {body.month}") as d:
+            old = one(conn, "SELECT id FROM budget WHERE category=? AND month=?", body.category, body.month)
+            values = {"amount": body.amount, "rolls": int(body.rolls)}
+            d.update("budget", old["id"], **values) if old else d.insert("budget", category=body.category, month=body.month, created_at=now(), **values)
+        return {"ok": True}
+
+    @app.post("/api/goals")
+    def add_goal(body: Goal, conn=Db):
+        known(conn, "account", body.account_id)
+        with decide(conn, "plan", f"Added goal {body.name}") as d:
+            return {"id": d.insert("goal", **body.model_dump(exclude={"done", "by"}), by=real_day(body.by) if body.by else None, created_at=now())}
+
+    @app.put("/api/goals/{goal_id}")
+    def edit_goal(goal_id: int, body: Goal, conn=Db):
+        known(conn, "goal", goal_id)
+        known(conn, "account", body.account_id)
+        with decide(conn, "plan", f"Changed goal {body.name}") as d:
+            d.update("goal", goal_id, **body.model_dump(exclude={"done", "by"}), by=real_day(body.by) if body.by else None, done=int(body.done))
+        return {"ok": True}
+
+    @app.delete("/api/goals/{goal_id}")
+    def drop_goal(goal_id: int, conn=Db):
+        known(conn, "goal", goal_id)
+        with decide(conn, "plan", f"Removed goal {one(conn, 'SELECT name FROM goal WHERE id=?', goal_id)['name']}") as d:
+            d.touch("goal", goal_id)
+            conn.execute("DELETE FROM goal WHERE id=?", (goal_id,))
+        return {"ok": True}
+
+    @app.get("/api/standing")
+    def where_it_stands(months: int = 12, conn=Db):
+        return standing.overview(conn, max(1, min(months, 60)), settings.currency)
+
+    @app.post("/api/standing/buffer")
+    def set_buffer(body: Buffer, conn=Db):
+        with decide(conn, "plan", f"Keep {body.months:g} months of necessary spending at hand") as d:
+            old = one(conn, "SELECT id FROM preference WHERE key='buffer_months'")
+            d.update("preference", old["id"], value=str(body.months)) if old else d.insert("preference", key="buffer_months", value=str(body.months))
+        return {"ok": True}
+
+    @app.post("/api/assets/{asset_id}/value")
+    def say_worth(asset_id: int, body: Worth, conn=Db):
+        known(conn, "asset", asset_id)
+        with decide(conn, "estimate", "Entered what something is worth") as d:
+            d.insert("asset_value", asset_id=asset_id, as_of=real_day(body.as_of), amount=body.amount, note=body.note, created_at=now())
+        return {"ok": True}
+
+    @app.delete("/api/values/{value_id}")
+    def drop_worth(value_id: int, conn=Db):
+        known(conn, "asset_value", value_id)
+        with decide(conn, "estimate", "Removed a worth you entered") as d:
+            d.touch("asset_value", value_id)
+            conn.execute("DELETE FROM asset_value WHERE id=?", (value_id,))
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/parts")
+    def divide(item_id: int, body: Parts, conn=Db):
+        known(conn, "item", item_id)
+        for p in body.parts:
+            if not one(conn, "SELECT id FROM category WHERE name=?", p.category):
+                raise Conflict(f"There's no category called {p.category}.")
+        review.divide(conn, item_id, [p.model_dump() for p in body.parts])
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/covers")
+    def say_covers(item_id: int, body: Covers, conn=Db):
+        known(conn, "item", item_id)
+        with decide(conn, "edit", f"Said how many months {one(conn, 'SELECT merchant m FROM item WHERE id=?', item_id)['m']} is for") as d:
+            d.update("item", item_id, covers=body.months)
+        return {"ok": True}
 
     # Notes, search, sharing
     @app.get("/api/observations")

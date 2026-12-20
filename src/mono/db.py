@@ -8,7 +8,8 @@ from pathlib import Path
 # Add files here, never edit old ones: 001 is version 1, 002 is version 2, and so on.
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
-          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count"}
+          "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count",
+          "expectation", "prediction", "budget", "goal", "asset_value"}
 
 
 def now() -> str:
@@ -120,7 +121,9 @@ def undo(conn, decision_id):
             raise Conflict("That decision is already undone or doesn't exist.")
         changes = json.loads(dec["changes"])
         for c in changes:
-            if one(conn, f"SELECT * FROM {c['table']} WHERE id=?", c["id"]) != c["after"]:
+            row = one(conn, f"SELECT * FROM {c['table']} WHERE id=?", c["id"])
+            # A newer version of the app may have added columns since. Only what the decision saw is compared.
+            if (row and {k: v for k, v in row.items() if k in (c["after"] or {})}) != c["after"]:
                 raise Conflict("Something here changed after that decision. Undo the later decision first.")
         conn.execute("PRAGMA defer_foreign_keys=ON")
         for c in reversed(changes):

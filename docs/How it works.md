@@ -162,3 +162,29 @@ The file has no running balance, so its rows stay unconfirmed until two counts o
 Prices come from your files, from a lookup about once a day when you open the app, or from you. A price you type is shown beside the others and never replaced. The lookup fetches Coinbase's public list for all coins, so it doesn't reveal which ones you hold. Switch it off in Settings.
 
 Cost and gain go first in, first out, with fees, and say when part of the history is missing. They are a guide, not a tax report.
+
+### Expecting
+
+**Coming up** holds what should happen: bills, pay, subscriptions and one-off plans. Charges that have repeated three times on a steady schedule are suggested, and nothing is expected until you say so. When the real one arrives, the two are put side by side by name, direction, account, date and amount.
+
+- **Not seen** means your files cover those days and it isn't there. **Can't tell yet** means no file covers them.
+- What is expected for the next 45 days is written down, so changing a bill later doesn't change how close earlier predictions were.
+- **Day by day** shows each account going only by what is expected, with its lowest day. The dashed line adds your usual other spending and income.
+
+### Planning
+
+**Plan** compares what you mean to spend with your records, down to receipt lines. A plan holds from its month on, and earlier months keep theirs. A category inside a planned group counts as part of that group. "Still expected" comes from Coming up. Money set aside for a goal is a label: nothing moves.
+
+### Where it stands
+
+Month-end balances are worked out from each account's nearest known balance and the items in between, forwards or backwards, never past the first item. "Could go elsewhere" is cash you can reach within days, minus cards, a buffer of necessary spending and what you set aside. Crypto other than stablecoins is shown apart.
+
+### Three ways to count time
+
+In the ledger by month or category:
+
+- **As it happened**: on the day of each purchase
+- **When cash moved**: card purchases don't count, paying the card does
+- **Spread out**: an amount is shared over the months it is for, going by what you say on the item or by a quarterly, half-yearly or yearly expectation
+
+None of these change an item.
