@@ -34,6 +34,8 @@ class Parsed:
     seen: list = field(default_factory=list)      # every dated row with an amount, before rules
     applied: list = field(default_factory=list)   # what reading rules did: [{rule, does, line, ...}]
     sections: list = field(default_factory=list)  # [{key, label, type, last4, account_id}] when a document covers several accounts
+    tables: list = field(default_factory=list)    # tables found in the print, see structure.py
+    details: list = field(default_factory=list)   # rates, totals for the year and other figures it states, see details.py
     institution: str | None = None
     trips: list = field(default_factory=list)
     points: list = field(default_factory=list)    # [(at, lat, lon)]

@@ -31,6 +31,18 @@ def merchant_key(merchant):
     return " ".join(tokens(merchant)[:2]) or merchant.lower().strip()
 
 
+# Words that say how money moved, not who it came from or went to. A name made only of these
+# ("Mobile deposit", "Zelle payment") is shared by unrelated items, so a choice for one isn't used for the rest.
+GENERAL = set("""mobile remote deposit deposits dep edeposit transfer transfers xfer trnsfr payment payments pmt ach pos debit credit check checks chk
+withdrawal withdrawals wdl online atm purchase purchases card recurring zelle venmo cashapp from to ext int internal external web electronic eft
+preauthorized preauth direct cash branch counter bill pay share draft misc miscellaneous adjustment visa mastercard dbt crd ref id""".split())
+
+
+def general(key):
+    words = key.split()
+    return bool(words) and all(w in GENERAL for w in words)
+
+
 def similar(a, b):
     """0 to 1. Bank names are truncated and padded, so prefixes count as hits."""
     ta, tb = tokens(a), tokens(b)
@@ -238,7 +250,14 @@ def _chosen(conn):
     picked = {}
     for r in conn.execute("SELECT merchant, category, amount FROM item WHERE json_extract(basis,'$.category')='user' AND category!=? "
                           "AND status IN ('confirmed','unconfirmed') ORDER BY decided_at, id", (UNKNOWN,)):
-        picked[merchant_key(r["merchant"]), r["amount"] > 0] = r["category"]
+        key = merchant_key(r["merchant"])
+        if not general(key):
+            picked[key, r["amount"] > 0] = r["category"]
+    for s in conn.execute("SELECT key, incoming, category FROM shop_choice"):      # what the user said, in Rules
+        if s["category"] is None:
+            picked.pop((s["key"], bool(s["incoming"])), None)
+        else:
+            picked[s["key"], bool(s["incoming"])] = s["category"]
     return picked
 
 

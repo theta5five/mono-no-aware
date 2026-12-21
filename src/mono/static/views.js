@@ -1,6 +1,9 @@
 // Every screen except the review desk.
 import { badge } from './rules.js'
 import { again } from './reading.js'
+import { selectionBar } from './select.js'
+import { coverageOf } from './coverage.js'
+import { readingPart } from './pageview.js'
 import { $, amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
 
 export const showItemsOf = source_id => Object.assign(state, { level: 'item', source_id, account_id: null, find: null, start: null, end: null, category: null, trust: 'all', sel: new Set() })
@@ -24,7 +27,7 @@ export async function ledgerView(app) {
     month: () => table(['Month', '>Income', '>Spent', '>Saved', '>Left over', 'Taken as true'], rows.map(r => h('tr', { class: 'go', onclick: () => set({ level: 'category', start: r.month + '-01', end: lastDay(r.month) }) },
       h('td', {}, h('button', { class: 'link' }, r.month)), h('td', { class: 'r' }, amt(r.in, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.out, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.saved, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', {}, meter(r))))),
     category: () => table(['Category', 'Group', 'Kind', '>Total', '>Lines', 'Taken as true'], rows.map(r => h('tr', { class: 'go', onclick: () => set({ level: 'line', category: r.category }) },
-      h('td', {}, h('button', { class: 'link' }, r.category)), h('td', { class: 'sub' }, r.group === r.category ? '' : r.group), h('td', {}, kindTag(r.kind), r.need && h('span', { class: 'sub' }, ' ' + NEEDS[r.need])), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', { class: 'r' }, r.count), h('td', {}, meter(r))))),
+      h('td', {}, h('button', { class: 'link' }, r.category), r.guessed_count > 0 && h('div', { class: 'sub', title: 'The amounts may be proven, but these categories are suggestions until you or a rule of yours choose them' }, `${r.guessed_count} of ${r.count} suggested`)), h('td', { class: 'sub' }, r.group === r.category ? '' : r.group), h('td', {}, kindTag(r.kind), r.need && h('span', { class: 'sub' }, ' ' + NEEDS[r.need])), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', { class: 'r' }, r.count), h('td', {}, meter(r))))),
     item: () => table([h('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: rows.length > 0 && rows.every(r => state.sel.has(r.id)), onchange: e => { rows.forEach(r => e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id)); app.redraw() } }), 'Date', 'Who', 'Category', 'Kind', 'Account', '>Documents', '>Amount'], rows.map(r => h('tr', { class: 'go', onclick: () => open(r) },
       h('td', { onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', class: 'tick', 'aria-label': `Select ${r.merchant}`, checked: state.sel.has(r.id), onchange: e => { e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id); drawBar() } })),
       h('td', {}, r.date), h('td', {}, h('button', { class: 'link' }, r.merchant)), h('td', { class: r.sorted ? '' : 'sub', title: r.sorted ? '' : 'Suggested, not checked by you' }, r.category, !r.sorted && h('div', {}, whyLine(app, r.why))), h('td', {}, kindTag(r.kind)), h('td', {}, r.account || ''), h('td', { class: 'r' }, r.documents), h('td', { class: 'r' }, amt(r.amount, cur, trustOf(r)))))),
@@ -32,16 +35,13 @@ export async function ledgerView(app) {
       h('td', {}, r.date), h('td', { class: r.id ? '' : 'sub' }, (r.quantity ? `${r.quantity} × ` : '') + r.description), h('td', {}, h('button', { class: 'link' }, r.merchant)), h('td', {}, r.category), h('td', { class: 'r' }, amt(r.amount, cur, trustOf(r)))))),
   }
   state.sel = new Set(state.level === 'item' ? rows.filter(r => state.sel.has(r.id)).map(r => r.id) : [])
-  const bar = h('div', { class: 'selbar', hidden: true }), drawBar = () => {
-    const ids = [...state.sel], n = ids.length, send = (body, said) => app.act(() => post('/bulk', { ids, ...body }), said, () => state.sel.clear())
-    bar.hidden = !n
-    const cat = categorySelect(app, '', 'Set category…'), acc = pick(app.status.accounts, '', 'Set account…'), what = pick(app.status.assets, '', 'Set what it’s for…')
-    cat.setAttribute('aria-label', 'Set category'); acc.setAttribute('aria-label', 'Set account'); what.setAttribute('aria-label', 'Set what it’s for')
-    cat.onchange = () => cat.value && send({ set: { category: cat.value } }, `${n} set to ${cat.value}`)
-    acc.onchange = () => acc.value && send({ set: { account_id: +acc.value } }, `Account set on ${n}`)
-    what.onchange = () => what.value && send({ set: { asset_id: +what.value } }, `Set on ${n}`)
-    bar.replaceChildren(h('b', {}, `${n} selected`), cat, acc, app.status.assets.length ? what : '', h('button', { onclick: async () => { try { const draft = await post('/rules/draft', { ids }); app.go('rule', { draft }) } catch (e) { app.fail(e) } } }, 'Make a rule'), h('button', { onclick: () => send({ confirm: true }, `Confirmed ${n}`) }, 'Confirm'),
-      rows.filter(r => state.sel.has(r.id)).every(r => r.status === 'confirmed') ? h('button', { onclick: () => shareItems(app) }, 'Share') : '', h('button', { class: 'link', onclick: () => { state.sel.clear(); app.redraw() } }, 'Clear'))
+  const bar = h('div'), drawBar = () => {
+    const ids = [...state.sel], n = ids.length
+    if (!n) return bar.replaceChildren()
+    const what = pick(app.status.assets, '', 'Set what it’s for…'); what.setAttribute('aria-label', 'Set what it’s for')
+    what.onchange = () => what.value && app.act(() => post('/bulk', { ids, set: { asset_id: +what.value } }), `Set on ${n}`, () => state.sel.clear())
+    bar.replaceChildren(selectionBar(app, ids, () => state.sel.clear(), [app.status.assets.length ? what : '',
+      rows.filter(r => state.sel.has(r.id)).every(r => r.status === 'confirmed') ? h('button', { onclick: () => shareItems(app) }, 'Share') : '']))
   }
   drawBar()
   const from = pick(sources.map(x => ({ id: x.id, name: x.name })), state.source_id, 'Any document'), acct = pick([{ id: 0, name: 'No account' }, ...app.status.accounts], state.account_id, 'Any account'), find = h('input', { type: 'search', placeholder: 'Find by name', value: state.find || '', 'aria-label': 'Find by name' })
@@ -90,7 +90,7 @@ export function accountForm(app, a, done) {
   })
 }
 export async function accountsView(app) {
-  const list = await api('/accounts'), by = {}
+  const [list, covered] = await Promise.all([api('/accounts'), coverageOf(app)]), by = {}
   list.filter(a => a.estimate != null).forEach(a => (by[a.currency] ??= []).push(a))
   const why = a => !a.anchor ? 'No balance yet. Add a statement or type the current amount.' :
     (a.anchor.basis === 'manual' ? `You typed ${plain(a.anchor.amount, a.currency)} for ${a.anchor.as_of}` : `${a.anchor.source_name} says ${plain(a.anchor.amount, a.currency)} on ${a.anchor.as_of}${a.anchor.status === 'confirmed' ? ', confirmed' : a.trust === 'confirmed' ? '' : ', not confirmed'}`) +
@@ -106,7 +106,7 @@ export async function accountsView(app) {
   return [h('div', { class: 'head' }, h('h1', {}, 'Accounts'), h('span', { class: 'grow' }), h('button', { onclick: () => accountForm(app) }, 'Add an account')),
     h('div', { class: 'sum' }, Object.entries(by).map(([c, l]) => h('span', {}, 'All together ', amt(l.reduce((s, a) => s + a.estimate, 0), c, l.some(a => a.trust === 'estimate') ? 'guess' : l.some(a => a.trust !== 'confirmed') ? 'pencil' : 'ink')))),
     list.length ? table(['Institution', 'Account', '>Now', 'Based on', 'Last activity', ''], list.map(a => h('tr', {}, h('td', {}, a.institution || ''), h('td', {}, h('button', { class: 'link', onclick: () => accountForm(app, a) }, a.name), a.last4 && h('span', { class: 'sub' }, ` …${a.last4}`)), h('td', { class: 'r' }, amt(a.estimate, a.currency, cls[a.trust])), h('td', {}, why(a), chainOf(a)), h('td', {}, a.last_activity || ''), h('td', {}, h('button', { onclick: () => typeIn(a) }, 'Type current amount')))))
-      : empty('No accounts yet', 'OFX and QFX files create their account for you. For other files, add the account here, then choose it on the document’s page.')]
+      : empty('No accounts yet', 'OFX and QFX files create their account for you. For other files, add the account here, then choose it on the document’s page.'), covered]
 }
 
 function chainOf(a) {
@@ -183,6 +183,32 @@ function chart(f, cur) {
 }
 
 let docFilter = ''
+const docSel = new Set()
+
+/** Say the same about many documents. Reading again goes one by one, so progress shows. */
+function documentsBar(app, every) {
+  const ids = [...docSel].filter(i => every.some(s => s.id === i)), n = ids.length
+  if (!n) return ''
+  const run = async (body, said, each) => {
+    let done = 0, failed = []
+    try {
+      if (each) for (const i of ids) { toast(`Reading ${++done} of ${n}…`); const r = await post('/sources/many', { ids: [i], ...body }); failed.push(...r.failed) }
+      else failed = (await post('/sources/many', { ids, ...body })).failed
+      docSel.clear(); await app.refresh()
+      toast(failed.length ? `${said}, except ${failed.length}: ${failed[0].why}` : said)
+    } catch (e) { app.fail(e) }
+  }
+  const as = pick(app.status.read_as.map(([k, t]) => ({ id: k, name: t })), '', 'It is…'), acc = pick(app.status.accounts, '', 'Account…')
+  const [inst, names] = institutionInput(app, '', 'Institution…')
+  as.setAttribute('aria-label', 'What these documents are'); acc.setAttribute('aria-label', 'Account for these'); inst.setAttribute('aria-label', 'Institution for these')
+  as.onchange = () => as.value && run({ read_as: as.value }, `${n} read again as ${as.selectedOptions[0].text.toLowerCase()}`, true)
+  acc.onchange = () => acc.value && run({ account_id: +acc.value }, `Account set on ${n}`)
+  inst.onchange = () => inst.value.trim() && run({ institution: inst.value.trim() }, `Institution set on ${n}`)
+  return h('div', { class: 'selbar' }, h('b', {}, `${n} selected`), as, acc, names, inst,
+    h('button', { onclick: () => run({ trusted: true }, `${n} marked as accurate`) }, 'Mark accurate'),
+    h('button', { onclick: () => run({ read_as: 'auto' }, `${n} read again`, true) }, 'Let the app decide again'),
+    h('button', { class: 'link', onclick: () => { docSel.clear(); app.redraw() } }, 'Clear'))
+}
 export async function documentsView(app) {
   const every = await api('/sources'), old = every.filter(s => s.outdated), count = k => every.filter(s => s.badge === k).length
   if (docFilter && !count(docFilter)) docFilter = ''
@@ -193,7 +219,8 @@ export async function documentsView(app) {
   }
   return [h('div', { class: 'head' }, h('h1', {}, 'Documents'), every.length > 0 && seg([['', `All ${every.length}`], ['fail', `Failed ${count('fail')}`], ['review', `To review ${count('review')}`], ['pass', `Passed ${count('pass')}`]], docFilter, k => { docFilter = k; app.redraw() }, 'Which documents'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: app.addFiles }, 'Add files')),
     old.length > 0 && h('p', {}, `${old.length} of these can be read better now, because the app or a reading rule changed. `, h('button', { onclick: () => again(app, old) }, 'Read them again')),
-    list.length ? table(['Status', 'Name', 'Kind', 'About', 'Institution', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', { class: 'nowrap' }, h('button', { class: 'plainbtn', title: 'Open its page', onclick: () => app.go('document', s.id) }, badge(s.badge, s.badge_says))), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind), h('td', {}, when(s.occurred_at)), h('td', {}, s.institution || ''), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again(app, [s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
+    documentsBar(app, every),
+    list.length ? table([h('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: list.every(s => docSel.has(s.id)), onchange: e => { list.forEach(s => e.target.checked ? docSel.add(s.id) : docSel.delete(s.id)); app.redraw() } }), 'Status', 'Name', 'Kind', 'About', 'Institution', 'Account or thing', '>Entries', ''], list.map(s => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', 'aria-label': `Select ${s.name}`, checked: docSel.has(s.id), onchange: e => { e.target.checked ? docSel.add(s.id) : docSel.delete(s.id); app.redraw() } })), h('td', { class: 'nowrap' }, h('button', { class: 'plainbtn', title: 'Open its page', onclick: () => app.go('document', s.id) }, badge(s.badge, s.badge_says))), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.id) }, s.name), !s.kept && h('div', { class: 'sub' }, `Left in place: ${s.at_path || 'not found any more'}`), s.note && h('div', { class: s.status === 'unread' ? 'warn' : 'sub' }, s.note)), h('td', {}, s.kind, s.read_as && h('div', { class: 'sub' }, 'as you said')), h('td', {}, when(s.occurred_at)), h('td', {}, s.institution || ''), h('td', {}, [s.account, s.asset].filter(Boolean).join(', ') || (s.kind === 'statement' && h('button', { class: 'link warn', onclick: () => app.go('document', s.id) }, 'Choose account'))), h('td', { class: 'r' }, s.records), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => again(app, [s]) }, 'Read again'), h('button', { onclick: () => remove(s) }, 'Remove'))))))
       : empty('No documents yet', 'Drop files anywhere on this page. Files you add are copied. To leave files where they are, add their folder in Settings.')]
 }
 
@@ -257,6 +284,7 @@ export async function documentView(app, id) {
     all.length > 0 && h('div', { class: 'fields' }, statement && [names, field('Institution', 'd-i', inst)], h('label', { for: 'd-t' }, 'Accurate'), h('div', {}, sure, h('small', { class: 'sub' }, ' Take everything in it as true, unless something conflicts'))),
     all.length > 0 && h('div', { class: 'head' }, h('button', { onclick: () => app.go('sort', { source_id: id }) }, 'Go through them one by one'), h('button', { onclick: () => { showItemsOf(id); app.go('ledger') } }, 'Edit them together'),
       d.corrections > 0 && h('button', { class: 'link', onclick: () => send('/rows', 'DELETE', null, 'Your corrections were removed') }, `Drop my ${d.corrections} correction(s)`)),
+    readingPart(app, d),
     d.pages > 1 && pagesPart(app, d, accounts, send),
     d.sections.map(x => accountPart(app, d, x, accounts, books.find(b => b.id === x.account_id), send, many)),
     d.left_out.length > 0 && leftOut(app, d, id)]

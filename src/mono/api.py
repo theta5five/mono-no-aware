@@ -15,9 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assess, categories, coins, correlate, expect, forecast, institutions, ledger, locate, plan, reading, review, rules, standing
+from . import coverage, assess, categories, coins, correlate, expect, forecast, institutions, ledger, locate, plan, reading, review, rules, standing
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
+from .ingest.paper import READ_AS
 from .ingest import ingest, look, needs, original as find_original, outdated, reread
 from .ingest.photo import preview
 from .ingest.shared import FORMAT
@@ -75,6 +76,21 @@ class Bulk(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=20000)
     set: Values = Values()
     confirm: bool = False
+
+
+class SourcesEdit(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=2000)
+    read_as: str | None = Field(None, max_length=20)          # statement receipt document, or "auto"
+    account_id: int | None = None
+    institution: str | None = Field(None, max_length=80)
+    trusted: bool | None = None
+
+
+class ShopSaid(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+    incoming: bool
+    category: str | None = Field(None, max_length=120)
+    back: bool = False
 
 
 class SourceEdit(BaseModel):
@@ -398,7 +414,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
                                      "FROM institution n ORDER BY used DESC, n.name"), "known_institutions": institutions.KNOWN,
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
-                "prices_due": coins.due(conn, prefs(conn)["prices"]), "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn))}
+                "prices_due": coins.due(conn, prefs(conn)["prices"]), "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn)),
+                "table_kinds": list(rules.table_kinds().items()), "read_as": list(READ_AS.items())}
 
     # Rules
     def rule_values(conn, body):
@@ -720,7 +737,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sources")
     def sources(conn=Db):
-        found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,COALESCE(a.name,(SELECT GROUP_CONCAT(COALESCE(x.name,c.label||' (no account yet)'),', ') FROM section c LEFT JOIN account x ON x.id=c.account_id WHERE c.source_id=s.id)) account,"
+        found = rows(conn, "SELECT s.id,s.name,s.kept,s.kind,s.read_as,s.mime,s.size,s.added_at,s.occurred_at,s.status,s.note,s.lat,s.lon,COALESCE(a.name,(SELECT GROUP_CONCAT(COALESCE(x.name,c.label||' (no account yet)'),', ') FROM section c LEFT JOIN account x ON x.id=c.account_id WHERE c.source_id=s.id)) account,"
                     "t.name asset,n.name institution,"
                     "(SELECT COUNT(DISTINCT r.id) FROM record r JOIN link l ON l.record_id=r.id WHERE r.source_id=s.id AND l.status!='rejected') records,"
                     "(SELECT MAX(version) FROM analysis n WHERE n.source_id=s.id) version,(SELECT stale FROM analysis n WHERE n.source_id=s.id ORDER BY id DESC LIMIT 1) stale,"
@@ -773,6 +790,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for n, p in enumerate(body.documents, start=1):
             review.set_account(conn, settings, p.source_id, body.account_id, p.section, follow=n == len(body.documents))
         return {"needs": {s["id"]: needs(conn, s["id"]) for s in rows(conn, "SELECT id FROM source WHERE kind='statement'")}}
+
+    @app.post("/api/sources/many")
+    def edit_sources(body: SourcesEdit, conn=Db):
+        """Say the same about many documents. Saying what kind they are reads them again, one by one."""
+        if body.read_as is not None and body.read_as not in (*READ_AS, "auto"):
+            raise HTTPException(422, "Choose statement, receipt or other document.")
+        known(conn, "account", body.account_id)
+        for i in body.ids:
+            known(conn, "source", i)
+        out = {"changed": 0, "failed": []}
+        if body.institution is not None:
+            with decide(conn, "edit", f"Changed the institution of {len(body.ids)} document(s)") as d:
+                place = institutions.get_or_add(conn, body.institution)
+                for i in body.ids:
+                    d.update("source", i, institution_id=place, institution_by="user" if body.institution.strip() else None)
+        for i in body.ids:
+            try:
+                if body.trusted is not None:
+                    review.set_trusted(conn, i, body.trusted)
+                if body.read_as is not None:
+                    review.read_as(conn, settings, i, None if body.read_as == "auto" else body.read_as)
+                if body.account_id:
+                    s = one(conn, "SELECT kind FROM source WHERE id=?", i)
+                    parts = rows(conn, "SELECT key FROM section WHERE source_id=?", i)
+                    if s["kind"] == "statement" and len(parts) <= 1:
+                        review.set_account(conn, settings, i, body.account_id, parts[0]["key"] if parts else None)
+                    else:
+                        raise Conflict("It covers several accounts; choose them on its page." if parts else "Only statements and exports belong to an account.")
+                out["changed"] += 1
+            except (Conflict, HTTPException) as e:
+                out["failed"].append({"id": i, "why": getattr(e, "detail", None) or str(e)})
+        return out
 
     @app.patch("/api/sources/{source_id}")
     def edit_source(source_id: int, body: SourceEdit, conn=Db):
@@ -843,14 +892,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(locate.png(image), media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/sources/{source_id}/pages/{page}")
-    def page_picture(source_id: int, page: int, conn=Db):
+    def page_picture(source_id: int, page: int, large: bool = False, conn=Db):
         s, path = picture(conn, source_id)
         try:
-            image = locate.page_image(path, s["sha256"], page).copy()
+            image = locate.page_image(path, s["sha256"], page if s["mime"] == "application/pdf" else None).copy()
         except Exception:
             raise HTTPException(404, "That page can't be shown.")
-        image.thumbnail((420, 560))
+        image.thumbnail((1700, 2200) if large else (420, 560))
         return image_reply(image)
+
+    @app.get("/api/sources/{source_id}/pages/{page}/layout")
+    def page_layout(source_id: int, page: int, conn=Db):
+        """Tables and columns found on the page, and which lines were read as what. In pixels of the page picture."""
+        s, path = picture(conn, source_id)
+        try:
+            return locate.layout(conn, s, path, page if s["mime"] == "application/pdf" else None)
+        except Exception:
+            raise HTTPException(404, "That page can't be looked at.")
 
     @app.get("/api/sources/{source_id}/crop")
     def crop(source_id: int, line: int, page: int | None = None, conn=Db):
@@ -1086,7 +1144,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/ledger")
     def books(level: str = "item", start: str | None = None, end: str | None = None, trust: str = "all", asset_id: int | None = None,
               account_id: int | None = None, source_id: int | None = None, category: str | None = None, find: str | None = None,
-              currency: str | None = None, lens: str = "exact", conn=Db):
+              currency: str | None = None, lens: str = "exact", way: str | None = None, low: int | None = None, high: int | None = None,
+              chosen: str | None = None, conn=Db):
         if lens not in ledger.LENSES or (lens != "exact" and level not in ("month", "category")):
             raise HTTPException(422, "That view is for months and categories.")
         if level not in ("month", "category", "item", "line") or trust not in ("all", "confirmed"):
@@ -1094,7 +1153,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start = real_day(start) if start else "0001-01-01" if source_id else (date.today() - timedelta(days=365)).isoformat()
         end = real_day(end) if end else "9999-12-31"
         return ledger.explore(conn, level, start, end, trust, currency or settings.currency, lens, asset_id=asset_id, account_id=account_id,
-                              source_id=source_id, category=category, find=find)
+                              source_id=source_id, category=category, find=find, way=way, low=low, high=high, chosen=chosen)
+
+    @app.get("/api/coverage")
+    def documents_by_time(conn=Db):
+        return coverage.coverage(conn, review.badges(conn))
+
+    @app.get("/api/accounts/{account_id}/details")
+    def account_details(account_id: int, conn=Db):
+        known(conn, "account", account_id)
+        return review.account_details(conn, account_id)
+
+    @app.get("/api/shops")
+    def remembered(conn=Db):
+        return rules.shops(conn)
+
+    @app.put("/api/shops")
+    def remember(body: ShopSaid, conn=Db):
+        if body.category is not None and not one(conn, "SELECT id FROM category WHERE name=?", body.category):
+            raise HTTPException(422, "Choose a category from the list.")
+        rules.say_shop(conn, body.key, body.incoming, body.category, body.back)
+        return {"ok": True}
 
     @app.get("/api/accounts")
     def accounts(conn=Db):

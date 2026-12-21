@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .base import Parsed
-from .paper import ocr, read_receipt
+from .paper import ocr, ocr_layout, read_document, read_receipt
 
 try:
     from pillow_heif import register_heif_opener
@@ -21,7 +21,7 @@ def _degrees(values, ref):
     return round((d + m / 60 + s / 3600) * (-1 if ref in ("S", "W") else 1), 6)
 
 
-def read_photo(data: bytes, order="MDY", text_too=True) -> Parsed:
+def read_photo(data: bytes, order="MDY", text_too=True, read_as=None) -> Parsed:
     image = Image.open(io.BytesIO(data))
     exif = image.getexif()
     detail, gps = exif.get_ifd(0x8769), exif.get_ifd(0x8825)
@@ -46,9 +46,14 @@ def read_photo(data: bytes, order="MDY", text_too=True) -> Parsed:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "page.png"
         upright.save(path)
-        text = ocr(path)
-    out = read_receipt(text, order, taken[:10] if taken else None) or Parsed("photo", text=text)
-    out.occurred_at = taken or out.occurred_at
+        text = ocr(path) if read_as != "statement" else (ocr_layout(path) or ocr(path))
+    if read_as == "statement":
+        out = read_document([text], order, taken[:10] if taken else None, read_as="statement")
+    elif read_as == "document":
+        out = Parsed("photo", text=text)
+    else:
+        out = read_receipt(text, order, taken[:10] if taken else None) or Parsed("photo", text=text)
+    out.occurred_at = (out.occurred_at or taken) if read_as == "statement" else (taken or out.occurred_at)
     out.lat, out.lon = lat, lon
     if lat is not None:
         out.points.append((taken, lat, lon))

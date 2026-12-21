@@ -56,8 +56,8 @@ Each has a number so it can be referred to. The last column names tests that fai
 
 | | Principle | From | Checked by |
 |---|---|---|---|
-| F1 | **Nothing is true by itself.** It takes your confirmation, balances that prove it, or a document you vouched for. A conflict takes it back. | You, 30 July and 16 December | `test_nothing_is_confirmed_by_importing`, `test_a_conflict_takes_acceptance_back` |
-| F2 | **Everything leads back to its source**, including what you typed. | Chat, 7 August | `test_graph_runs_one_way_from_file_to_item` |
+| F1 | **Nothing is true by itself.** It takes your confirmation, balances that prove it, or a document you vouched for. A conflict takes it back. Confirming mainly means nothing was assumed: a guessed category or a prediction is never treated as fact. Where statements in a row agree, the amounts and dates are taken as true and checking turns to catching errors. | You, 30 July, 16 and 20 December | `test_nothing_is_confirmed_by_importing`, `test_a_conflict_takes_acceptance_back` |
+| F2 | **Everything leads back to its source**, including what you typed, down to the box on the page it was read from. | Chat, 7 August; You, 20 December | `test_graph_runs_one_way_from_file_to_item`, `test_the_page_shows_its_tables_and_what_was_read` |
 | F3 | **What a source said is never rewritten.** Corrections are added beside it. | You, 5 August | `test_gap_is_explained_and_a_correction_lasts` |
 | F4 | **Copies of one original aren't extra proof**, though they can help read it. | You, 1 August | `test_copies_of_a_receipt_are_one_source` |
 | F5 | **Alike isn't the same.** A match is a proposal with a reason, and can be undone. | You, 1 August | `test_unclear_duplicate_is_held_then_merged_and_undone`, `test_wrong_match_can_be_split` |
@@ -69,7 +69,7 @@ Each has a number so it can be referred to. The last column names tests that fai
 
 | | Principle | From | Checked by |
 |---|---|---|---|
-| F9 | **Continuity proves and exposes.** Known states, plus what happened between them, must agree. A gap is reported with its size, not explained away. | You, 7 August | `test_balances_prove_the_items_between_them`, `test_a_gap_is_found_explained_and_closes_when_fixed` |
+| F9 | **Continuity proves and exposes.** Known states, plus what happened between them, must agree. A gap is reported with its size, not explained away. A statement that should exist and isn't there is a gap too. | You, 7 August and 20 December | `test_balances_prove_the_items_between_them`, `test_a_gap_is_found_explained_and_closes_when_fixed`, `test_months_with_a_statement_missing_ones_and_days_an_export_covers` |
 | F10 | **Derived is never stored as observed.** It is worked out again each time and says what it rests on. | Chat, 7 August | `test_manual_balance_is_an_estimate_and_steps_aside` |
 
 ### You
@@ -77,7 +77,7 @@ Each has a number so it can be referred to. The last column names tests that fai
 | | Principle | From | Checked by |
 |---|---|---|---|
 | F11 | **You decide, and can take it back.** Nothing you confirmed changes silently. | You, 30 July | `test_confirmed_values_survive_new_documents`, `test_undo_refuses_when_later_decisions_depend_on_it` |
-| F12 | **Every rule can be seen and changed.** | You, 17 December | `test_every_suggestion_says_where_it_came_from`, `test_starters_can_be_changed_switched_off_and_undone` |
+| F12 | **Every rule can be seen and changed.** That includes the category remembered for a name, and how a document's tables are read. | You, 17 and 20 December | `test_every_suggestion_says_where_it_came_from`, `test_starters_can_be_changed_switched_off_and_undone`, `test_a_general_name_is_not_remembered_and_what_is_remembered_can_be_changed` |
 | F13 | **One decision can cover many things**, after showing what it would touch. | You, 1 August | `test_one_choice_places_the_group`, `test_a_rule_that_breaks_statements_says_so_first_and_undo_marks_them_again` |
 | F14 | **Detail is layered, never required.** A total, its categories and its lines always add up to the same amount. | You, 30 July | `test_every_detail_level_adds_up`, `test_dividing_by_hand_adds_detail_and_can_be_taken_back` |
 

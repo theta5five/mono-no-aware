@@ -1,0 +1,117 @@
+"""Which stretches of time each account's documents cover, and which statements are missing.
+
+Printed statements are counted by the period they close in: a month, a quarter or a year, whichever
+fits how often they come. Exports cover the days between their first and last row. A statement is
+missing when the ones before and after it, or the usual rhythm up to today, say there should be one.
+"""
+import calendar
+from datetime import date, timedelta
+from statistics import median
+
+from .db import rows
+from .ingest import reader_for
+
+PRINTED = ("pdf", "text", "photo")
+
+
+def _span(kind, d):
+    """(start, end, label) of the month, quarter or year a day falls in."""
+    if kind == "month":
+        return date(d.year, d.month, 1), date(d.year, d.month, calendar.monthrange(d.year, d.month)[1]), d.strftime("%b")
+    if kind == "quarter":
+        q = (d.month - 1) // 3
+        return date(d.year, q * 3 + 1, 1), date(d.year, q * 3 + 3, calendar.monthrange(d.year, q * 3 + 3)[1]), f"Q{q + 1}"
+    return date(d.year, 1, 1), date(d.year, 12, 31), str(d.year)
+
+
+def _cells(kind, year):
+    first = date(year, 1, 1)
+    count = {"month": 12, "quarter": 4, "year": 1}[kind]
+    out, d = [], first
+    for _ in range(count):
+        start, end, label = _span(kind, d)
+        out.append((start, end, label))
+        d = end + timedelta(days=1)
+    return out
+
+
+def _days(ranges, start, end):
+    """Days from start to end that fall in any of the ranges."""
+    covered = set()
+    for a, b in ranges:
+        a, b = max(a, start), min(b, end)
+        covered |= {a + timedelta(days=k) for k in range((b - a).days + 1)} if a <= b else set()
+    return len(covered)
+
+
+def coverage(conn, badges, today=None):
+    today = today or date.today()
+    sources = {s["id"]: s for s in rows(conn, "SELECT id, name, kind, account_id, occurred_at FROM source WHERE kind!='typed'")}
+    balances = rows(conn, "SELECT source_id, section, account_id, as_of FROM balance WHERE source_id IS NOT NULL AND status!='rejected'")
+    dated = rows(conn, "SELECT r.source_id, json_extract(r.locator,'$.section') section, i.account_id, MIN(i.date) first, MAX(i.date) last FROM record r "
+                 "JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status IN ('confirmed','unconfirmed') AND i.account_id IS NOT NULL "
+                 "GROUP BY r.source_id, section, i.account_id")
+    parts = rows(conn, "SELECT source_id, key, account_id FROM section")
+    whose = {(p["source_id"], p["key"]): p["account_id"] for p in parts}
+    unplaced = sum(1 for p in parts if not p["account_id"]) + sum(1 for s in sources.values() if s["kind"] == "statement" and not s["account_id"]
+                                                                  and not any(p["source_id"] == s["id"] for p in parts))
+    out = []
+    for a in rows(conn, "SELECT a.id, a.name, a.type, a.last4, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0 ORDER BY n.name, a.name"):
+        printed, exports = [], []
+        for d in dated:
+            s = sources[d["source_id"]]
+            if d["account_id"] != a["id"]:
+                continue
+            first, last = date.fromisoformat(d["first"]), date.fromisoformat(d["last"])
+            if s["kind"] == "statement" and reader_for(s["name"]) in PRINTED:
+                ends = sorted(date.fromisoformat(b["as_of"]) for b in balances if b["source_id"] == s["id"] and (b["section"] == d["section"] or b["section"] is None))
+                start = ends[0] + timedelta(days=1) if len(ends) > 1 else first
+                closing = ends[-1] if ends else date.fromisoformat(s["occurred_at"][:10]) if s["occurred_at"] else last
+                printed.append({"source_id": s["id"], "name": s["name"], "from": min(start, first).isoformat(), "to": closing.isoformat(), "closing": closing,
+                                "badge": badges.get(s["id"], ("none", ""))[0], "says": badges.get(s["id"], ("none", ""))[1]})
+            else:
+                exports.append({"source_id": s["id"], "name": s["name"], "from": d["first"], "to": d["last"]})
+        # statements that hold no transactions still close a period
+        for b in balances:
+            s = sources.get(b["source_id"])
+            if not s or s["kind"] != "statement" or reader_for(s["name"]) not in PRINTED or any(p["source_id"] == s["id"] for p in printed):
+                continue
+            mine = whose.get((s["id"], b["section"]), s["account_id"]) if b["section"] else (b["account_id"] or s["account_id"])
+            if mine == a["id"]:
+                ends = sorted(date.fromisoformat(x["as_of"]) for x in balances if x["source_id"] == s["id"] and x["section"] == b["section"])
+                printed.append({"source_id": s["id"], "name": s["name"], "from": (ends[0] + timedelta(days=1) if len(ends) > 1 else ends[0]).isoformat(), "to": ends[-1].isoformat(),
+                                "closing": ends[-1], "badge": badges.get(s["id"], ("none", ""))[0], "says": badges.get(s["id"], ("none", ""))[1]})
+        if not printed and not exports:
+            out.append({**a, "kind": None, "years": [], "exports": [], "statements": 0, "missing": []})
+            continue
+        lengths = [(date.fromisoformat(p["to"]) - date.fromisoformat(p["from"])).days for p in printed if p["from"] != p["to"]]
+        cycle = median(lengths) if lengths else 30
+        kind = "month" if cycle <= 45 else "quarter" if cycle <= 120 else "year"
+        step = {"month": 30.4, "quarter": 91.3, "year": 365.25}[kind]
+        closings = sorted(p["closing"] for p in printed)
+        expected = set()
+        if closings:                                           # from the first statement to the last one the rhythm says is out by now
+            last = closings[-1]
+            while last + timedelta(days=step + 3) <= today:
+                last += timedelta(days=step)
+            d = closings[0]
+            while d <= last:
+                expected.add(_span(kind, d)[0])
+                d = _span(kind, d)[1] + timedelta(days=1)
+        ranges = [(date.fromisoformat(e["from"]), date.fromisoformat(e["to"])) for e in exports]
+        years = range(min([c.year for c in closings] + [r[0].year for r in ranges]), max([today.year] + [c.year for c in closings] + [r[1].year for r in ranges]) + 1)
+        grid, missing = [], []
+        for y in years:
+            cells = []
+            for start, end, label in _cells(kind, y):
+                here = [{k: v for k, v in p.items() if k != "closing"} for p in printed if start <= p["closing"] <= end]
+                upto = min(end, today)
+                share = _days(ranges, start, upto) / ((upto - start).days + 1) if start <= today else 0
+                state = "future" if start > today else "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "none"
+                if state == "missing":
+                    missing.append(f"{label} {y}" if kind != "year" else label)
+                cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": here, "share": round(share, 3),
+                              "badge": "fail" if any(p["badge"] == "fail" for p in here) else "review" if any(p["badge"] == "review" for p in here) else "pass" if here else None})
+            grid.append({"year": y, "cells": cells})
+        out.append({**a, "kind": kind, "years": grid[::-1], "exports": sorted(exports, key=lambda e: e["from"]), "statements": len(printed), "missing": missing})
+    return {"accounts": out, "unplaced": unplaced}

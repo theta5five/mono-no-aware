@@ -12,7 +12,7 @@ from .trust import accepted, official
 KM = {"mi": 1.609344, "km": 1.0}
 
 
-def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source_id=None, category=None, find=None):
+def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source_id=None, category=None, find=None, way=None, low=None, high=None, chosen=None):
     """Live items with what they count as (kind) and whether they can be relied on (true)."""
     where, args = [LIVE, "i.date BETWEEN ? AND ?"], [start, end]
     for column, value in (("asset_id", asset_id), ("account_id", account_id), ("category", category)):
@@ -24,6 +24,16 @@ def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source
     if source_id:
         where.append("EXISTS (SELECT 1 FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.source_id=?)")
         args.append(source_id)
+    if way in ("in", "out"):
+        where.append("i.amount > 0" if way == "in" else "i.amount < 0")
+    if low is not None:
+        where.append("ABS(i.amount) >= ?")
+        args.append(low)
+    if high is not None:
+        where.append("ABS(i.amount) <= ?")
+        args.append(high)
+    if chosen in ("yes", "no"):
+        where.append(("" if chosen == "yes" else "NOT ") + "COALESCE(json_extract(i.basis,'$.category'),'') IN ('user','rule')")
     if find:
         where.append("i.merchant LIKE ? ESCAPE '\\'")
         args.append("%" + find.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
@@ -45,7 +55,8 @@ def _sum(group):
     of = lambda *k: sum(i["amount"] for i in group if i["kind"] in k)
     return {"total": sum(i["amount"] for i in group), "confirmed": sum(i["amount"] for i in group if i["true"]),
             "out": -of("expense", "debt"), "in": of("income"), "saved": -of("saving"), "count": len(group),
-            "rough": any(i.get("approx") for i in group), "unconfirmed_count": sum(not i["true"] for i in group)}
+            "rough": any(i.get("approx") for i in group), "unconfirmed_count": sum(not i["true"] for i in group),
+            "guessed_count": sum(not i.get("sorted", True) for i in group)}
 
 
 def detail_rows(conn, item, table=None):

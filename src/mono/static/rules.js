@@ -15,9 +15,11 @@ export const badge = (state, text) => h('span', { class: `badge ${state}` }, { p
 
 let tab = 'category'
 export const openTab = t => { tab = t }
-const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
-export async function rulesView(app) {
+const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
+export async function rulesView(app, arg) {
+  if (arg?.tab) { tab = arg.tab; shopWord = arg.find || ''; delete arg.tab }
   if (tab === 'reading') return readingView(app, tabs(app))
+  if (tab === 'shops') return shopsView(app, tabs(app))
   const every = await api('/rules'), list = every.filter(r => !r.starter), starters = every.filter(r => r.starter)
   const act = (path, body, said) => app.act(() => post(`/rules/${path}`, body), said)
   return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabs(app), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),
@@ -69,7 +71,7 @@ export async function refine(app, r, done) {
 let draft = null               // kept while the editor is open, so answering a match doesn't lose edits
 export async function ruleView(app, arg) {
   const [all, sources] = await Promise.all([api('/rules'), api('/sources')])
-  if (arg) {
+  if (arg && (arg.id || arg.draft || arg.fresh)) {          // a redraw keeps the editor as it is
     const old = arg.id && all.find(r => r.id === arg.id)
     draft = old ? structuredClone(old) : { name: '', conditions: { op: 'all', of: [newLeaf('who')] }, expected: { mode: 'any' }, category: '', asset_id: null, decides: 0, enabled: 1, belong: [], exclude: [], ...structuredClone(arg.draft || {}) }
     delete arg.id; delete arg.draft; delete arg.fresh
@@ -135,4 +137,36 @@ export async function ruleView(app, arg) {
     draft.exclude?.length > 0 && !draft.id && h('p', { class: 'sub' }, `${draft.exclude.length} look exactly like ones you picked, so they were left out one by one.`),
     h('div', { class: 'ruleedit' }, h('div', {}, h('div', { class: 'fields' }, field('Name', 'r-n', name)), h('section', {}, h('h2', {}, 'If'), tree), h('section', {}, h('h2', {}, 'And the amount is'), exp),
       h('section', {}, h('h2', {}, 'Then'), h('div', { class: 'fields' }, field('Category', 'r-c', cat), app.status.assets.length ? field('For', 'r-f', what) : ''), h('p', {}, h('label', {}, sure, ' Count this as my choice, so these don’t show up in One by one')))), side)]
+}
+
+let shopWord = ''
+const SAID = { choices: e => `Your last choice${e.choices > 1 ? ` (you chose ${e.choices} times)` : ''}${e.last ? `, on ${e.last}` : ''}`, yours: () => 'You set it here',
+  off: () => 'Not used: you said so', general: () => 'Not used: the name says how money moved, not who it was' }
+
+/** Every name the app uses your earlier choice for. Each can be changed, switched off or turned into a rule. */
+async function shopsView(app, tabsEl) {
+  const list = await api('/shops'), body = h('tbody'), find = h('input', { type: 'search', placeholder: 'Find, such as deposit', 'aria-label': 'Find a name', value: shopWord })
+  const say = (e, change, said) => app.act(() => api('/shops', { method: 'PUT', body: { key: e.key, incoming: e.incoming, ...change } }), said)
+  const draw = () => {
+    const w = shopWord.trim().toLowerCase()
+    body.replaceChildren(...list.filter(e => !w || `${e.key} ${e.example} ${e.category || ''}`.toLowerCase().includes(w)).map(e => {
+      const cat = categorySelect(app, e.category || '', e.category ? null : 'Not used')
+      cat.setAttribute('aria-label', `Category for ${e.key}`)
+      cat.onchange = () => cat.value ? say(e, { category: cat.value }, `${e.example}: ${cat.value} from now on`) : say(e, { category: null }, `Stopped using a category for ${e.example}`)
+      const rule = { name: e.example, category: e.category || e.chosen || '', conditions: { op: 'all', of: [{ field: 'who', test: 'shop', values: [e.key], not: false }, { field: 'way', test: 'is', values: [e.incoming ? 'in' : 'out'], not: false }] } }
+      return h('tr', { class: e.category ? '' : 'idle' }, h('td', {}, h('b', {}, e.key), e.example.toLowerCase() !== e.key && h('div', { class: 'sub' }, `such as ${e.example}`)), h('td', {}, e.incoming ? 'in' : 'out'),
+        h('td', {}, cat), h('td', { class: 'sub' }, SAID[e.state](e)), h('td', { class: 'r' }, e.used || ''),
+        h('td', { class: 'nowrap' }, e.state === 'yours' || e.state === 'off' ? h('button', { onclick: () => say(e, { back: true }, `Back to your choices for ${e.example}`) }, e.chosen && !e.general ? 'Use my last choice' : 'Undo this') : '',
+          e.category && h('button', { onclick: () => say(e, { category: null }, `Stopped using a category for ${e.example}`) }, 'Don’t use'), ' ',
+          h('button', { onclick: () => app.go('rule', { draft: rule }) }, 'Make a rule')))
+    }))
+  }
+  find.oninput = () => { shopWord = find.value; draw() }; draw()
+  return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabsEl),
+    h('p', { class: 'sub' }, 'When you choose a category for one item, the app uses it for others with the same name and direction, unless a rule of yours fits first. ',
+      'Here you can see each name it does that for, change the category, stop it, or turn it into a rule with more conditions. ',
+      'Names that only say how money moved, such as “Mobile deposit” or “Zelle payment”, aren’t used unless you set a category here, because they cover unrelated items.'),
+    h('div', { class: 'head' }, find),
+    list.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Money', 'Category', 'Based on', 'Used for', ''].map((t, n) => h('th', { class: n === 4 && 'r' }, t)))), body))
+      : h('div', { class: 'empty' }, h('h1', {}, 'Nothing remembered yet'), h('p', {}, 'Choose a category for an item and its name shows up here.'))]
 }

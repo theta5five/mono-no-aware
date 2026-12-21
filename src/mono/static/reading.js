@@ -3,7 +3,7 @@ import { conditionEditor, gaps, IS, leafOf, pickOf, RANGE, strip, TEXTS } from '
 import { openTab } from './rules.js'
 import { api, field, h, institutionInput, pick, plain, post, toast } from './lib.js'
 
-const ROW = { row: ['The line', TEXTS, 'text'], heading: ['The heading above it', TEXTS, 'text'], amount: ['Amount', [...RANGE, ['exact', 'is exactly', 'isn’t exactly']], 'money'], institution: ['Institution', IS, 'choice'], kind: ['Kind of account', IS, 'choice'] }
+const ROW = { row: ['The line', TEXTS, 'text'], heading: ['The heading above it', TEXTS, 'text'], table: ['The table’s title', TEXTS, 'text'], table_kind: ['Kind of table', IS, 'choice'], amount: ['Amount', [...RANGE, ['exact', 'is exactly', 'isn’t exactly']], 'money'], institution: ['Institution', IS, 'choice'], kind: ['Kind of account', IS, 'choice'] }
 const DOCUMENT = { page: ['The document', TEXTS, 'text'], part: ['The account’s part', TEXTS, 'text'], file: ['The file name', TEXTS, 'text'] }
 const DOES = [['skip', 'it isn’t a transaction'], ['in', 'money comes in'], ['out', 'money goes out'], ['keep', 'read it as usual, whatever later rules say'], ['belongs', 'the document is from this institution or account']]
 const list = names => names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')
@@ -44,7 +44,7 @@ export async function readRuleView(app, arg) {
     for (const k of Object.keys(arg)) delete arg[k]
   }
   if (!draft) return [h('p', {}, 'That rule is gone.')]
-  const CHOICES = { institution: app.status.institutions.map(i => [i.id, i.name]), kind: [['checking', 'checking'], ['savings', 'savings'], ['credit', 'credit card'], ['loan', 'loan']] }
+  const CHOICES = { institution: app.status.institutions.map(i => [i.id, i.name]), kind: [['checking', 'checking'], ['savings', 'savings'], ['credit', 'credit card'], ['loan', 'loan']], table_kind: app.status.table_kinds }
   const side = h('div', { class: 'preview' }), problem = h('p', { class: 'warn', role: 'alert' }), tree = h('div'), whose = h('div')
   let timer, turn = 0
   const changed = () => { clearTimeout(timer); timer = setTimeout(show, 300) }

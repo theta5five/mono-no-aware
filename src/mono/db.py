@@ -9,7 +9,7 @@ from pathlib import Path
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
           "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count",
-          "expectation", "prediction", "budget", "goal", "asset_value"}
+          "expectation", "prediction", "budget", "goal", "asset_value", "detail", "shop_choice"}
 
 
 def now() -> str:
@@ -39,6 +39,10 @@ def migrate(conn, backups=None):
         from . import reading
         with transaction(conn):
             reading.seed(conn)
+    elif version < 12:
+        from . import reading
+        with transaction(conn):
+            reading.seed(conn, only=reading.NEW_IN[12])
     if version < 7:
         from . import categories, rules, starters
         with transaction(conn):

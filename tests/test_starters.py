@@ -40,7 +40,7 @@ def test_every_suggestion_says_where_it_came_from(app, checking):
     app.ok("/api/bulk", {"ids": [get(app)["ZORP 1"]["id"]], "set": {"category": "Gifts"}})
     app.ok("/api/rules", rule("Q", "Games", leaf("who", "contains", "quux")))
     assert {m: (i["category"], i["why"]["says"]) for m, i in get(app).items()} == {
-        "CHEVRON 12": ("Fuel", "Starter rule “Fuel”"), "ZORP 1": ("Gifts", "You chose it"), "ZORP 2": ("Gifts", "What you chose for this shop before"),
+        "CHEVRON 12": ("Fuel", "Starter rule “Fuel”"), "ZORP 1": ("Gifts", "You chose it"), "ZORP 2": ("Gifts", "What you chose for this name before"),
         "BLORP": ("Shopping", "What your bank called it"), "WIBBLE": ("Uncategorised", "Nothing fits it yet"), "QUUX": ("Games", "Your rule “Q”")}
     assert starter(app, "Fuel")["used"] == 1 and "chevron" in starter(app, "Fuel")["words"]
 
@@ -74,7 +74,7 @@ def test_choosing_otherwise_is_remembered_for_that_shop(app, checking):
     first = app.items()[0]
     app.ok("/api/bulk", {"ids": [first["id"]], "set": {"category": "Coffee and snacks"}})
     other = app.items()[1]
-    assert (other["category"], other["why"]["says"]) == ("Coffee and snacks", "What you chose for this shop before")
+    assert (other["category"], other["why"]["says"]) == ("Coffee and snacks", "What you chose for this name before")
 
 
 def test_upgrade_seeds_once_and_follows_renamed_categories(tmp_path):

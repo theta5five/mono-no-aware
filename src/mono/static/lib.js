@@ -143,4 +143,4 @@ export function institutionInput(app, value, placeholder) {
 }
 
 /** Where a category nobody chose came from, with a way to the rule when there is one. */
-export const whyLine = (app, why) => !why ? null : why.rule ? h('button', { class: 'link why', onclick: e => { e.stopPropagation(); app.go('rule', { id: why.rule }) } }, why.says) : h('small', { class: 'why' }, why.says)
+export const whyLine = (app, why, name) => !why ? null : why.shop ? h('button', { class: 'link why', title: 'See or change what is remembered for each name', onclick: e => { e.stopPropagation(); app.go('rules', { tab: 'shops', find: name || '' }) } }, why.says) : why.rule ? h('button', { class: 'link why', onclick: e => { e.stopPropagation(); app.go('rule', { id: why.rule }) } }, why.says) : h('small', { class: 'why' }, why.says)

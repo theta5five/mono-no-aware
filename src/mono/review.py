@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from .assess import assess
 from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import OTHER_ACCOUNT, evidence, find_match, is_rough, load, merchant_key, move, new_item, place, refresh, release
+from .correlate import OTHER_ACCOUNT, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release
 from .db import Conflict, decide, insert, now, one, rows, transaction, update
 from .rules import learn, reasons, recategorise
 from .trust import accepted, official
@@ -289,7 +289,7 @@ def remove_source(conn, settings, source_id, never_again=False):
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
             conn.execute("DELETE FROM rule_member WHERE item_id=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
-        for t in ("record", "section", "correction", "analysis", "balance", "trip", "reading", "point", "location", "coin_move"):
+        for t in ("record", "section", "correction", "analysis", "detail", "balance", "trip", "reading", "point", "location", "coin_move"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM source WHERE id=?", (source_id,))
         for i in items:
@@ -337,7 +337,7 @@ def to_sort(conn, show="category", source_id=None, account_id=None):
     why = reasons(conn)
     for i in found:
         i["why"] = why(i["basis"])
-        i |= {"accepted": fine.get(i["id"]), "key": merchant_key(i["merchant"]) + ("+" if i["amount"] > 0 else "-"), "basis": json.loads(i["basis"])}
+        i |= {"accepted": fine.get(i["id"]), "key": merchant_key(i["merchant"]) + ("+" if i["amount"] > 0 else "-"), "basis": json.loads(i["basis"]), "general": general(merchant_key(i["merchant"]))}
     return found
 
 
@@ -527,7 +527,14 @@ def document(conn, settings, source_id):
             pages = page_count(str(path), src["sha256"])
         except Exception:
             pages = 0
-    return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution")}, "official": official(src), "sections": sections, "pages": pages,
+    from .ingest.structure import in_text
+    figures = rows(conn, "SELECT * FROM detail WHERE source_id=? ORDER BY line, id", source_id)
+    for out in sections:
+        out["details"] = [f for f in figures if single or f["section"] == out["key"]]
+    tables = [{k: t[k] for k in ("title", "kind", "kind_name", "why", "first", "last")} | {"columns": [c["name"] or "(no name)" for c in t["columns"]], "rows": len(t["lines"])}
+              for t in in_text([src["text"]])[0]]
+    return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution", "read_as")}, "official": official(src), "sections": sections, "pages": pages,
+            "details": [f for f in figures if not single and f["section"] not in {p["key"] for p in parts}], "tables": tables,
             "left_out": [a for a in ruled if a["does"] == "skip"], "identified": [a for a in ruled if a["does"] == "belongs"],
             "page_map": json.loads(src["page_map"] or "{}"), "pictures": src["mime"] == "application/pdf" or src["mime"].startswith("image/"),
             "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
@@ -573,3 +580,35 @@ def correct(conn, settings, source_id, line, part, data):
         conn.execute("DELETE FROM correction WHERE source_id=? AND line=? AND part=?", (source_id, line, part))
     insert(conn, "correction", source_id=source_id, line=line, part=part, data=json.dumps(data), at=now())
     return reread(conn, settings, source_id)
+
+
+def read_as(conn, settings, source_id, kind):
+    """The user says what a document is: statement, receipt or other. None lets the print decide again."""
+    from .ingest import reread
+    src = one(conn, "SELECT name, read_as FROM source WHERE id=?", source_id)
+    if src["read_as"] != kind:
+        with decide(conn, "edit", f"Said {src['name']} is {'read by the app' if kind is None else 'a ' + kind if kind != 'document' else 'nothing to count'}") as d:
+            d.update("source", source_id, read_as=kind)
+    return reread(conn, settings, source_id)
+
+
+def account_details(conn, account_id):
+    """Figures its statements state, apart from transactions, each with how it changed from one statement to the next."""
+    found = rows(conn, "SELECT d.*, s.name source_name, s.occurred_at, (SELECT MAX(b.as_of) FROM balance b WHERE b.source_id=d.source_id AND b.status!='rejected' "
+                 "AND (d.section IS NULL OR b.section=d.section)) closing FROM detail d JOIN source s ON s.id=d.source_id LEFT JOIN section c ON c.source_id=d.source_id AND c.key=d.section "
+                 "WHERE COALESCE(c.account_id, CASE WHEN d.section IS NULL THEN s.account_id END)=?", account_id)
+    named = {}
+    for f in found:
+        f["as_of"] = f["closing"] or (f["occurred_at"] or "")[:10]
+        named.setdefault((f["name"].lower(), f["subject"].lower()), []).append(f)
+    out = []
+    for (_, _), seen in named.items():
+        seen.sort(key=lambda f: (f["as_of"], f["id"]), reverse=True)
+        history, last = [], None
+        for f in seen:                                     # one figure per statement date
+            if last != f["as_of"]:
+                history.append({k: f[k] for k in ("value", "amount", "kind", "as_of", "source_id", "source_name", "line", "page", "table_title")})
+                last = f["as_of"]
+        out.append({"name": seen[0]["name"], "subject": seen[0]["subject"], "kind": seen[0]["kind"], "latest": history[0], "history": history,
+                    "changed": len({h["value"] for h in history}) > 1})
+    return sorted(out, key=lambda e: (e["kind"] != "percent", e["name"].lower()))

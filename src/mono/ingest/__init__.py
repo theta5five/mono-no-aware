@@ -24,7 +24,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 6, "bank": 1, "gpx": 1, "table": 4, "shared": 1, "text": 3}
+VERSIONS = {"photo": 1, "pdf": 7, "bank": 1, "gpx": 1, "table": 4, "shared": 1, "text": 4}
 ACTIVE = "l.status!='rejected'"
 
 
@@ -43,13 +43,13 @@ def _decode(data):
     return data.decode("latin-1")
 
 
-def read(name, data, settings, account_type=None, photo_text=True, page_map=None, types=None, rules=None) -> Parsed:
+def read(name, data, settings, account_type=None, photo_text=True, page_map=None, types=None, rules=None, read_as=None) -> Parsed:
     reader, order = reader_for(name), settings.date_order
     try:
         if reader == "photo":
-            return read_photo(data, order, photo_text)
+            return read_photo(data, order, photo_text or bool(read_as), read_as)
         if reader == "pdf" or data[:5] == b"%PDF-":
-            return read_document(pdf_text(data), order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules)
+            return read_document(pdf_text(data), order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, read_as=read_as)
         if b"\0" in data[:2000]:
             return Parsed("document", status="unread", note="This file type can't be read yet. The original is kept.")
         text = _decode(data)
@@ -61,7 +61,7 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             return shared
         if reader == "table":
             return read_csv(text, account_type, order)
-        return read_document(text.split("\f"), order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules)
+        return read_document(text.split("\f"), order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, read_as=read_as)
     except Exception as e:                       # never lose a file because a reader failed
         return Parsed("document", status="unread", note=f"Couldn't be read ({type(e).__name__}). The original is kept.")
 
@@ -301,6 +301,10 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
         if not one(conn, "SELECT id FROM balance WHERE source_id=? AND status='confirmed' AND (account_id IS ? OR section IS ?)", source_id, acct, b["account_key"] if parsed.sections else "-"):
             insert(conn, "balance", account_id=acct, as_of=b["as_of"], amount=b["amount"], basis="statement",
                    source_id=source_id, created_at=now(), section=b["account_key"] if parsed.sections else None)
+    conn.execute("DELETE FROM detail WHERE source_id=?", (source_id,))
+    for f in parsed.details:
+        insert(conn, "detail", source_id=source_id, section=_part_of(f, parsed), name=f["name"][:120], subject=f["subject"][:120], kind=f["kind"],
+               value=f["value"], amount=f["amount"], line=f["line"], page=f["page"], table_title=f["table"][:200])
     for t in parsed.trips:
         if not settled("trip", started_at=t["started_at"]):
             insert(conn, "trip", source_id=source_id, asset_id=asset_id, started_at=t["started_at"], ended_at=t["ended_at"],
@@ -314,6 +318,23 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
         from ..rules import recategorise
         recategorise(conn)
     return {"new": new, "matched": matched, "replaced": replaced, "same": same, "gone": len(before), "trips": len(parsed.trips)}
+
+
+def _part_of(figure, parsed):
+    """Which account's part of the document a figure belongs to: named in its row or table, or where it stands."""
+    if len(parsed.sections) < 2:
+        return parsed.sections[0]["key"] if parsed.sections else None
+    words = f"{figure['subject']} {figure['table']}".lower()
+    named = [s["key"] for s in parsed.sections if s.get("last4") and s["last4"] in words]
+    if not named and figure["subject"]:
+        named = [s["key"] for s in parsed.sections if s.get("type") and s["type"] in words]
+    if len(named) == 1:
+        return named[0]
+    for s in parsed.sections:
+        lines = [c.line_no for c in parsed.claims if c.account_key == s["key"] and c.line_no] + list(s.get("lines") or ())
+        if lines and min(lines) <= figure["line"] <= max(lines) + 12:
+            return s["key"]
+    return None
 
 
 def _apply_corrections(conn, source_id, parsed):
@@ -368,7 +389,7 @@ def reread(conn, settings, source_id, photo_text=True):
     kinds = {a["id"]: a["type"] for a in rows(conn, "SELECT id, type FROM account")}
     types = kinds | {s["key"]: kinds[s["account_id"]] for s in rows(conn, "SELECT * FROM section WHERE source_id=? AND account_id IS NOT NULL", source_id)}
     book = reading.book(conn, source["institution_id"] if source["institution_by"] == "user" else None)
-    parsed = read(source["name"], path.read_bytes(), settings, account and account["type"], photo_text, pages or None, types, book)
+    parsed = read(source["name"], path.read_bytes(), settings, account and account["type"], photo_text, pages or None, types, book, source["read_as"])
     if parsed.status == "unread" and source["status"] == "read":
         raise Conflict(f"This time it couldn't be read, so nothing was changed. {parsed.note or ''}")
     with transaction(conn):

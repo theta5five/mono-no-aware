@@ -14,7 +14,7 @@ from functools import lru_cache
 from . import institutions, rules
 from .db import insert, now, one, rows
 
-ROW = {"row", "heading", "amount", "institution", "kind"}
+ROW = {"row", "heading", "amount", "institution", "kind", "table", "table_kind"}
 DOCUMENT = {"page", "part", "file"}
 DOES = {"skip": "it isn’t a transaction", "in": "money comes in", "out": "money goes out", "keep": "read it as usual", "belongs": "it belongs to"}
 squeeze = lambda text: re.sub(r"\s+", " ", text or "").strip()
@@ -25,6 +25,7 @@ def starters():
     from .ingest.paper import CLOSING, DAILY, OPENING
     undone = ["return", "revers", "reject", "correct", "adjust", "fee"]
     return [
+        ("Rows in summaries, fee lists and year-to-date tables", "skip", None, [], []),
         ("Opening balance lines", "skip", OPENING.pattern, [], []),
         ("Closing balance lines", "skip", CLOSING.pattern, [], []),
         ("Daily balance lines", "skip", DAILY.pattern, [], []),
@@ -43,13 +44,24 @@ def starters():
 
 def _starter(name, does, pattern, without, kinds):
     leaf = lambda field, test, values, no=False: {"field": field, "test": test, "values": values, "not": no}
+    if pattern is None:                              # by the kind of table the row stands in
+        from .ingest.structure import SKIPPED
+        return {"name": name, "does": does, "conditions": {"op": "all", "of": [leaf("table_kind", "is", list(SKIPPED))]}}
     return {"name": name, "does": does, "conditions": {"op": "all", "of": [leaf("row", "pattern", [pattern]), *([leaf("row", "contains", without, True)] if without else []),
                                                                          *([leaf("kind", "is", kinds, True)] if kinds else [])]}}
 
 
-def seed(conn):
+NEW_IN = {12: {"Rows in summaries, fee lists and year-to-date tables"}}
+
+
+def seed(conn, only=None):
+    """Starter rules. After an upgrade, `only` names the ones that are new, put at the place they have in the list."""
     for n, s in enumerate(starters(), start=1):
         s = _starter(*s)
+        if only is not None and s["name"] not in only:
+            continue
+        if only is not None:
+            conn.execute("UPDATE reading_rule SET position=position+1 WHERE starter=1 AND position>=?", (n,))
         insert(conn, "reading_rule", name=s["name"], does=s["does"], conditions=json.dumps(s["conditions"]), starter=1, position=n, created_at=now())
 
 

@@ -23,8 +23,11 @@
 | `plan.py` | monthly plans and goals |
 | `standing.py` | month-end balances, what living costs, spare money |
 | `forecast.py` | repeating charges and typical months |
+| `coverage.py` | which periods each account's documents cover, and missing statements |
+| `ingest/structure.py` | tables on a page: titles, kinds, columns. Works on text and on word boxes alike |
+| `ingest/details.py` | figures a statement states besides transactions |
 | `api.py` | HTTP routes, password, request guards |
-| `static/` | the web interface (`upload.js` is the list of files being added), plain JavaScript with no build step |
+| `static/` | the web interface (`pageview.js` draws how a page was read, `coverage.js` the boxes on Accounts, `select.js` what can be done to ticked items) (`upload.js` is the list of files being added), plain JavaScript with no build step |
 
 API reference while the app runs: <http://localhost:8420/api/docs> (this page loads its viewer from a CDN).
 

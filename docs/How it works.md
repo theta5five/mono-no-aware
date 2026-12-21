@@ -17,7 +17,9 @@ A bank row and a receipt for the same purchase are two **records** linked to one
 2. **The bank's own balances prove it.** It lies between two balances stated on bank statements (PDF or OFX), and everything in between adds up to the cent.
 3. **You marked its document as accurate**, on the document's page.
 
-An export on its own stays unconfirmed, even if its own running balance adds up. If a conflict turns up later, 2 and 3 are withdrawn by themselves and Review says what doesn't fit. Categories are separate: something can be true and still need a category.
+An export on its own stays unconfirmed, even if its own running balance adds up. If a conflict turns up later, 2 and 3 are withdrawn by themselves and Review says what doesn't fit.
+
+Categories are separate: proven balances make the date and amount true, never the category. A category counts as chosen only when you or a rule of yours chose it. Everywhere else it says "suggested", and the ledger's categories say how many of their items are suggested. Predictions never count as having happened.
 
 ## Three kinds of figure
 
@@ -188,3 +190,25 @@ In the ledger by month or category:
 - **Spread out**: an amount is shared over the months it is for, going by what you say on the item or by a quarterly, half-yearly or yearly expectation
 
 None of these change an item.
+
+### Documents over time
+
+Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day.
+
+Below each account, "Rates, totals for the year and fees its statements state" lists figures such as the APY, interest or dividends this year and overdraft fees, with how each changed from one statement to the next. They are exactly as printed and are never used to work anything out.
+
+### How a document was read
+
+On a document's page, "How it was read" draws on the page what the reader found: each table with its title and kind (transactions, summary, fees, year to date, interest and dividends, rates, daily balances), its columns, and every line that became a transaction or was left out. Point at a table to see what each column was read as. Click a line to open its item, or the rule that left it out.
+
+The kind of table comes from its title first, then its column names. Rows in summaries, fee lists, year-to-date tables, rates and daily balances aren't transactions: the starter reading rule "Rows in summaries, fee lists and year-to-date tables" leaves them out, unless the statement only adds up with them. Reading rules can use the table's title and kind too.
+
+Some documents are read as the wrong thing. Under Documents, tick them and choose what they are: a statement, a receipt or something with nothing to count. They are read again that way, and the app keeps to it. "Let the app decide again" undoes that. Print that looks like a statement (a period, balances, an account number) is no longer read as a receipt.
+
+### Remembered names
+
+When you choose a category for one item, others with the same name and direction get it as a suggestion. Rules > Remembered names lists every such name: change its category, stop it, or turn it into a rule. Names that only say how money moved, such as "Mobile deposit" or "Zelle payment", aren't used unless you set a category there, and One by one doesn't tick "do the same for the rest" for them.
+
+### Finding and changing many items
+
+Review has a search box and more filters: category, account, document, dates, money in or out, amount, and only categories you didn't choose. Tick what you want, then set a category, an account, confirm them, or make a rule. Tick "and for new ones" before choosing a category to open a rule drafted from the ticked items, so later ones get it too.

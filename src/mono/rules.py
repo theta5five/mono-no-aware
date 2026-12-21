@@ -28,11 +28,16 @@ TESTS = {
 }
 CATEGORY = set(TESTS)                                           # what category rules can look at
 TEXT = {k: v for k, v in TESTS["who"].items() if k != "shop"}
-TESTS |= {"row": TEXT, "heading": TEXT, "kind": {"is": "is"}, "page": TEXT, "part": TEXT, "file": TEXT}      # and reading rules, see reading.py
+TESTS |= {"row": TEXT, "heading": TEXT, "kind": {"is": "is"}, "page": TEXT, "part": TEXT, "file": TEXT, "table": TEXT, "table_kind": {"is": "is"}}      # and reading rules, see reading.py
 KINDS = {"checking": "checking", "savings": "savings", "credit": "credit card", "loan": "loan"}
+
+
+def table_kinds():
+    from .ingest.structure import KIND_NAMES
+    return KIND_NAMES | {"none": "No table"}
 LABELS = {"who": "who", "amount": "amount", "way": "money goes", "institution": "institution", "account": "account", "document": "document", "asset": "what it's for",
           "bank_category": "the bank's own category", "day": "day of the month", "weekday": "weekday", "month": "month", "date": "date", "receipt": "receipt", "line": "a receipt line", "note": "your note",
-          "row": "the line", "heading": "the heading above", "kind": "kind of account", "page": "the document", "part": "the account’s part", "file": "the file name"}
+          "row": "the line", "heading": "the heading above", "table": "the table’s title", "table_kind": "kind of table", "kind": "kind of account", "page": "the document", "part": "the account’s part", "file": "the file name"}
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
@@ -74,7 +79,7 @@ def clean(node, depth=0, count=None, allowed=CATEGORY):
             if field != "day" and low is not None and high is not None and low > high:
                 low, high = high, low
             out.append([low, high])
-        elif field in ("who", "bank_category", "line", "note", "row", "heading", "page", "part", "file"):
+        elif field in ("who", "bank_category", "line", "note", "row", "heading", "page", "part", "file", "table"):
             v = str(v).strip()[:500]
             if not v:
                 continue
@@ -84,8 +89,8 @@ def clean(node, depth=0, count=None, allowed=CATEGORY):
                 except re.error as e:
                     raise Conflict(f"The pattern “{v}” isn't valid: {e}.")
             out.append(v)
-        elif field in ("way", "receipt", "kind"):
-            if v not in {"way": ("in", "out"), "receipt": ("yes", "no"), "kind": KINDS}[field]:
+        elif field in ("way", "receipt", "kind", "table_kind"):
+            if v not in {"way": ("in", "out"), "receipt": ("yes", "no"), "kind": KINDS, "table_kind": table_kinds()}[field]:
                 raise Conflict("That rule couldn't be understood.")
             out.append(v)
         elif type(v) is int:
@@ -165,7 +170,7 @@ def _within(x, pair, wraps=False):
 
 def _holds(leaf, c):
     field, test, values = leaf["field"], leaf["test"], leaf["values"]
-    if field in ("who", "row", "heading", "page", "part", "file"):
+    if field in ("who", "row", "heading", "page", "part", "file", "table"):
         names = [n.lower() for n in (c["names"] if field == "who" else [c[field] or ""])]
         if test == "word":
             return any(re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", n) for v in values for n in names)
@@ -332,7 +337,9 @@ def reasons(conn):
             return {"says": "You chose it", "rule": None}
         if r := known.get(basis.get("rule")):
             return {"says": f"{'Starter' if r['starter'] else 'Your'} rule “{r['name']}”", "rule": r["id"]}
-        return {"says": {"shop": "What you chose for this shop before", "bank": "What your bank called it", "receipt": "The receipt lists gallons",
+        if basis.get("why") == "shop":
+            return {"says": "What you chose for this name before", "rule": None, "shop": True}
+        return {"says": { "bank": "What your bank called it", "receipt": "The receipt lists gallons",
                          "transfer": "Looks like a transfer between your accounts", "coins": "It paid for crypto in your Coinbase history"}.get(basis.get("why"), "Nothing fits it yet"), "rule": None}
     return why
 
@@ -377,7 +384,7 @@ def words(node, known, top=True):
         return f"none of ({inner})" if node["op"] == "none" else inner if top or len(node["of"]) < 2 else f"({inner})"
     f, t, vs = node["field"], node["test"], node["values"]
     show = {"amount": lambda v: _range(v, lambda x: f"{x / 100:,.2f}") if t == "between" else f"{v / 100:,.2f}", "day": _range, "date": _range, "weekday": lambda v: WEEKDAYS[v % 7], "month": lambda v: MONTHS[(v - 1) % 12],
-            "way": lambda v: v, "receipt": lambda v: "attached" if v == "yes" else "missing", "kind": KINDS.get}.get(f) or (
+            "way": lambda v: v, "receipt": lambda v: "attached" if v == "yes" else "missing", "kind": KINDS.get, "table_kind": lambda v: table_kinds().get(v, v).lower()}.get(f) or (
                 (lambda v: known[f].get(v, "something removed")) if f in known else lambda v: f"“{v}”")
     verb = TESTS[f][t]
     if node.get("not"):
@@ -587,3 +594,50 @@ def save(conn, d, values, rule_id=None):
         return rule_id
     last = one(conn, "SELECT COALESCE(MAX(position),0) p FROM rule WHERE starter=0")["p"]
     return d.insert("rule", **values, position=last + 1, created_at=now())
+
+
+# Remembered for each name
+
+def shops(conn):
+    """Every name a category is remembered for, or was until the user said otherwise."""
+    from .correlate import general
+    found = {}
+    for r in rows(conn, "SELECT merchant, category, amount, decided_at, date FROM item WHERE json_extract(basis,'$.category')='user' AND category!=? "
+                  "AND status IN ('confirmed','unconfirmed') ORDER BY decided_at, id", UNKNOWN):
+        k = merchant_key(r["merchant"]), r["amount"] > 0
+        e = found.setdefault(k, {"key": k[0], "incoming": k[1], "example": r["merchant"], "choices": 0, "chosen": None, "said": None})
+        e["choices"] += 1
+        e["chosen"], e["last"] = r["category"], (r["decided_at"] or r["date"])[:10]
+    for s in rows(conn, "SELECT * FROM shop_choice"):
+        k = s["key"], bool(s["incoming"])
+        found.setdefault(k, {"key": k[0], "incoming": k[1], "example": k[0], "choices": 0, "chosen": None})["said"] = s["category"] or ""
+    used = {}
+    for i in rows(conn, "SELECT merchant, amount FROM item WHERE status IN ('confirmed','unconfirmed') AND json_extract(basis,'$.why')='shop' AND json_extract(basis,'$.category')='suggested'"):
+        k = merchant_key(i["merchant"]), i["amount"] > 0
+        used[k] = used.get(k, 0) + 1
+    out = []
+    for k, e in found.items():
+        e["general"] = general(k[0])
+        said = e.get("said")
+        e["category"] = said if said else None if said == "" else None if e["general"] else e["chosen"]
+        e["state"] = "yours" if said else "off" if said == "" else "general" if e["general"] else "choices"
+        e["used"] = used.get(k, 0)
+        out.append(e)
+    return sorted(out, key=lambda e: (e["state"] == "off", e["key"]))
+
+
+def say_shop(conn, key, incoming, category, back=False):
+    """Use this category for the name from now on (category), stop using one (None), or go back to the last choice (back)."""
+    from .db import decide
+    old = one(conn, "SELECT * FROM shop_choice WHERE key=? AND incoming=?", key, int(incoming))
+    label = f"{'Went back to your choices' if back else 'Stopped using a category' if category is None else f'Set {category}'} for “{key}”"
+    with decide(conn, "edit", label) as d:
+        if back:
+            if old:
+                d.touch("shop_choice", old["id"])
+                conn.execute("DELETE FROM shop_choice WHERE id=?", (old["id"],))
+        elif old:
+            d.update("shop_choice", old["id"], category=category)
+        else:
+            d.insert("shop_choice", key=key, incoming=int(incoming), category=category, created_at=now())
+        recategorise(conn, d)

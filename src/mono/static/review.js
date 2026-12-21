@@ -1,7 +1,38 @@
 // The review desk. Documents come to the decision, not the other way round.
-import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when } from './lib.js'
+import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
+import { selectionBar } from './select.js'
 
 let current = null, order = [], chosen = new Set()
+const finding = { word: '', category: '', account: '', source: '', start: '', end: '', way: '', low: '', high: '', unchosen: false, open: false }
+const looking = () => ['word', 'category', 'account', 'source', 'start', 'end', 'way', 'low', 'high'].some(k => finding[k] !== '') || finding.unchosen
+
+/** Search everything by name, category, account, document, dates, direction and size. */
+async function findBar(app) {
+  const set = patch => { Object.assign(finding, patch); chosen.clear(); app.redraw() }
+  const word = h('input', { type: 'search', placeholder: 'Find items by name', 'aria-label': 'Find items by name', value: finding.word, onchange: e => set({ word: e.target.value.trim() }) })
+  const more = h('button', { 'aria-expanded': String(finding.open), onclick: () => { finding.open = !finding.open; app.redraw() } }, finding.open ? 'Fewer filters' : 'More filters')
+  const out = [h('div', { class: 'find' }, word, more, looking() && h('button', { class: 'link', onclick: () => set({ word: '', category: '', account: '', source: '', start: '', end: '', way: '', low: '', high: '', unchosen: false }) }, 'Clear'))]
+  if (finding.open) {
+    const sources = await api('/sources')
+    const cat = categorySelect(app, finding.category, 'Any category'), acct = pick([{ id: 0, name: 'No account' }, ...app.status.accounts], finding.account, 'Any account')
+    const doc = pick(sources.filter(x => x.records).map(x => ({ id: x.id, name: x.name })), finding.source, 'Any document'), way = pick([{ id: 'out', name: 'Money out' }, { id: 'in', name: 'Money in' }], finding.way, 'In or out')
+    cat.onchange = () => set({ category: cat.value }); acct.onchange = () => set({ account: acct.value }); doc.onchange = () => set({ source: doc.value }); way.onchange = () => set({ way: way.value })
+    ;[[cat, 'Category'], [acct, 'Account'], [doc, 'Document'], [way, 'Money in or out']].forEach(([el, t]) => el.setAttribute('aria-label', t))
+    const money = k => h('input', { inputmode: 'decimal', placeholder: k === 'low' ? 'from' : 'to', 'aria-label': k === 'low' ? 'Amount from' : 'Amount to', class: 'short', value: finding[k] ? fromCents(+finding[k]) : '',
+      onchange: e => { const c = e.target.value.trim() ? toCents(e.target.value) : ''; if (c === null) return toast('Write an amount like 25.00.'); set({ [k]: c === '' ? '' : String(Math.abs(c)) }) } })
+    out.push(h('div', { class: 'find more' }, cat, acct, doc, way,
+      h('label', {}, 'From ', h('input', { type: 'date', value: finding.start, onchange: e => set({ start: e.target.value }) })), h('label', {}, 'to ', h('input', { type: 'date', value: finding.end, onchange: e => set({ end: e.target.value }) })),
+      h('span', {}, 'Amount ', money('low'), ' ', money('high')),
+      h('label', {}, h('input', { type: 'checkbox', checked: finding.unchosen, onchange: e => set({ unchosen: e.target.checked }) }), ' Only categories you didn’t choose')))
+  }
+  return out
+}
+
+async function found() {
+  const f = finding, q = new URLSearchParams({ level: 'item', start: f.start || '2000-01-01', ...(f.end && { end: f.end }), ...(f.word && { find: f.word }), ...(f.category && { category: f.category }),
+    ...(f.account !== '' && { account_id: f.account }), ...(f.source && { source_id: f.source }), ...(f.way && { way: f.way }), ...(f.low && { low: f.low }), ...(f.high && { high: f.high }), ...(f.unchosen && { chosen: 'no' }) })
+  return (await api('/ledger?' + q)).rows
+}
 export const openItem = () => current?.kind === 'item' ? current : null
 
 export function docCard(e, footer) {
@@ -15,10 +46,10 @@ export function docCard(e, footer) {
 }
 
 export async function reviewView(app, wanted) {
-  const q = await api('/review')
+  const [q, searched, bar] = await Promise.all([api('/review'), looking() ? found() : null, findBar(app)])
   const list = h('div', { class: 'queue' }), desk = h('div', { class: 'open' })
   order = []
-  chosen = new Set([...chosen].filter(id => q.items.some(i => i.id === id)))
+  chosen = new Set([...chosen].filter(id => (searched || q.items).some(i => i.id === id)))
   const entry = (kind, id, title, figure, small, box) => {
     const go = () => show(kind, id)
     const el = h('div', { class: 'q', onclick: go }, box || h('span'), h('button', { class: 'what', title }, title), figure || h('span'), small && h('small', {}, small))
@@ -26,26 +57,30 @@ export async function reviewView(app, wanted) {
     return el
   }
   const group = (title, rows, make) => rows.length ? [h('h2', {}, `${title} (${rows.length})`), rows.map(make)] : []
-  const bulk = h('div', { class: 'bulk', hidden: true }), drawBulk = () => {
-    bulk.hidden = !chosen.size
-    bulk.replaceChildren(h('button', { class: 'primary', onclick: () => app.act(() => post('/confirm', { ids: [...chosen] }), `Confirmed ${chosen.size}`, () => chosen.clear()) }, `Confirm ${chosen.size} as shown`))
-  }
-  list.append(...[
+  const bulk = h('div'), drawBulk = () => bulk.replaceChildren(chosen.size ? selectionBar(app, [...chosen], () => chosen.clear()) : '')
+  const tick = i => h('input', { type: 'checkbox', 'aria-label': `Select ${i.merchant}`, checked: chosen.has(i.id), onclick: e => e.stopPropagation(), onchange: e => { e.target.checked ? chosen.add(i.id) : chosen.delete(i.id); drawBulk() } })
+  list.append(...bar, bulk)
+  if (searched) {
+    const all = h('label', { class: 'sub' }, h('input', { type: 'checkbox', checked: searched.length > 0 && searched.every(i => chosen.has(i.id)), onchange: e => { searched.forEach(i => e.target.checked ? chosen.add(i.id) : chosen.delete(i.id)); app.redraw() } }), ` Tick all ${searched.length}`)
+    list.append(h('h2', {}, `Found (${searched.length})`), searched.length ? all : h('p', { class: 'sub' }, 'Nothing fits. Loosen a filter.'),
+      ...searched.slice(0, 500).map(i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)), [i.date, i.category + (i.sorted ? '' : ' (suggested)'), i.account].filter(Boolean).join(', '), tick(i))),
+      searched.length > 500 ? h('p', { class: 'sub' }, `Showing 500 of ${searched.length}. Tick all still takes every one.`) : '')
+  } else list.append(...[
     group("Doesn't add up", q.findings, f => entry('finding', f.key, f.title, null, { balance: 'Balance', odometer: 'Odometer', place: 'Places', time: 'Dates', expected: 'Expected, not seen' }[f.kind])),
     group('Same or separate?', q.questions, x => entry('question', x.id, x.kind === 'transfer' ? `Transfer? ${x.a.merchant}` : `Duplicate? ${x.b.merchant}`, amt(x.b.amount, x.b.currency), x.reason)),
     group('New documents for confirmed items', q.new_evidence, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, 'ink'), i.date)),
     group('Purchases and income', q.items, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)),
       [i.date, i.category, i.documents > 1 && `${i.documents} documents`, i.documents === 0 && 'typed by you', i.approx && 'rough', i.confidence < .7 && 'hard to read'].filter(Boolean).join(', '),
-      h('input', { type: 'checkbox', 'aria-label': `Select ${i.merchant}`, checked: chosen.has(i.id), onclick: e => e.stopPropagation(), onchange: e => { e.target.checked ? chosen.add(i.id) : chosen.delete(i.id); drawBulk() } }))),
+      tick(i))),
     group('Trips', q.trips, t => entry('trip', t.id, t.asset || t.source_name, null, `${when(t.started_at)}, ${distance(t.distance_m)}`)),
     group('Odometer', q.readings, r => entry('reading', r.id, r.asset || r.source_name || 'Reading', null, when(r.at))),
   ].flat(Infinity))
   if (app.status.to_sort) list.prepend(h('p', {}, h('button', { onclick: () => app.go('sort') }, `${app.status.to_sort} need a category`)))
   if (q.snoozed) list.append(h('p', { class: 'sub' }, `${q.snoozed} put off until later`))
-  list.append(bulk); drawBulk()
-  if (!order.length) {
+  drawBulk()
+  if (!order.length && !looking()) {
     current = null
-    return [h('div', { class: 'empty' }, h('h1', {}, app.status.sources ? 'Nothing is waiting for you' : 'Start with any file'),
+    return [app.status.sources ? h('div', { class: 'findtop' }, ...bar) : '', h('div', { class: 'empty' }, h('h1', {}, app.status.sources ? 'Nothing is waiting for you' : 'Start with any file'),
       h('p', {}, app.status.sources ? 'New documents will show up here. Until you confirm something, it stays in pencil everywhere in the app.'
         : 'Bank exports (CSV, OFX), statements and receipts as PDF or photo, GPX tracks and OBD2 logs all work. The app reads them, matches what belongs together and asks you to confirm.'),
       h('button', { class: 'primary', onclick: app.addFiles }, 'Add files'))]
@@ -64,8 +99,9 @@ export async function reviewView(app, wanted) {
     } catch (e) { app.fail(e) }
   }
   const start = order.find(o => wanted && o.kind === wanted.kind && o.id === wanted.id)
-  if (start || !wanted) await (start || order[0]).go()
-  else await show(wanted.kind, wanted.id)
+  if (start || (!wanted && order.length)) await (start || order[0]).go()
+  else if (wanted) await show(wanted.kind, wanted.id)
+  else desk.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Nothing fits these filters.')))
   return [h('div', { class: 'desk' }, list, desk)]
 }
 
@@ -111,10 +147,10 @@ async function itemDesk(app, q, _, id) {
   const typed = ['date', 'amount', 'merchant'].filter(f => i.basis[f] === 'user')
   const held = b.evidence.filter(e => e.link_status !== 'rejected'), docs = held.filter(e => e.role !== 'typed'), out = []
   out.push(h('div', { class: 'head' }, h('h1', {}, i.merchant), amt(i.amount, i.currency, trustOf(i)), kindTag(i.kind),
-    h('span', { class: 'sub' }, i.accepted && i.status === 'unconfirmed' ? `Taken as true. ${i.accepted}.` : { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
+    h('span', { class: 'sub' }, i.accepted && i.status === 'unconfirmed' ? `Date and amount taken as true. ${i.accepted}.${['user', 'rule'].includes(i.basis.category) ? '' : ' The category is still a suggestion.'}` : { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
   if (b.questions.length) out.push(h('p', { class: 'warn' }, 'This may be a duplicate or a transfer. Answer that question first.'))
   out.push(h('div', { class: 'fields' },
-    row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category !== 'user' && i.why.says),
+    row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category !== 'user' && (i.why.shop ? whyLine(app, i.why) : i.why.says)),
     row('Account', 'account_id'), row('For', 'asset_id')))
   if (typed.length) out.push(h('p', { class: 'sub' }, `No document shows this ${typed.join(', ')}. It rests on what you typed.`))
   out.push(h('section', {}, h('h2', {}, docs.length ? `Documents for this (${docs.length})` : 'No documents yet'),
