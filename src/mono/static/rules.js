@@ -45,9 +45,9 @@ async function transfersView(app) {
   const save = (r, patch, said) => app.act(() => api(`/transfer-rules/${r.id}`, { method: 'PUT', body: Object.fromEntries(['name', 'from_type', 'to_type', 'days', 'words', 'category', 'decides', 'enabled'].map(k => [k, k in patch ? patch[k] : ['decides', 'enabled'].includes(k) ? !!r[k] : r[k]])) }), said)
   const form = r => {
     const f = { name: h('input', { required: true, maxlength: 80, value: r?.name || '' }), from: pick(ACCOUNTS, r?.from_type || '', 'Any of my accounts'), to: pick(ACCOUNTS, r?.to_type || '', 'Any other of my accounts'), days: h('input', { type: 'number', min: 0, max: 14, required: true, value: r?.days ?? 5 }), words: h('input', { value: r?.words || '', placeholder: 'transfer, xfer' }),
-      cat: pick(app.status.categories.filter(c => c.kind === 'transfer').map(c => c.name), r?.category || 'Between my accounts') }
+      cat: pick(app.status.categories.filter(c => ['transfer', 'debt'].includes(c.kind)).map(c => c.name), r?.category || 'Between my accounts') }
     ask(r ? `Change ${r.name}` : 'New transfer rule', [h('p', {}, 'It looks for the same amount leaving one of your accounts and arriving in another.'), h('div', { class: 'fields' }, field('Name', 't-n', f.name), field('Leaves', 't-f', f.from), field('Arrives in', 't-t', f.to), field('Days apart', 't-d', f.days), field('Needs a word', 't-w', f.words), field('Category', 't-c', f.cat)),
-      h('p', { class: 'sub' }, 'Words are separated by commas, and one of them has to be in either name. Without words, the amount and days are enough.')], 'Save', async () => {
+      h('p', { class: 'sub' }, 'Words are separated by commas, and one of them has to be in either name. Without words, the amount and days are enough. For a loan, the category can be a debt payment; “Debt payments” goes by the loan’s name, such as Car loan or Mortgage.')], 'Save', async () => {
       const body = { name: f.name.value.trim(), from_type: f.from.value || null, to_type: f.to.value || null, days: +f.days.value, words: f.words.value, category: f.cat.value, decides: !!r?.decides, enabled: r ? !!r.enabled : true }
       await api(r ? `/transfer-rules/${r.id}` : '/transfer-rules', { method: r ? 'PUT' : 'POST', body }); await app.refresh(); toast('Saved. Transfers were looked for again')
     })

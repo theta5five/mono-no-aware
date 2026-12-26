@@ -176,3 +176,76 @@ def test_regular_bills_work_the_same_way(app, checking):
     send(app, checking, (m[0], "ZORP WATER 88", "-61.00"))
     app.ok("/api/regular", {"name": "Water", "words": "zorp water", "low": -7000, "high": -5000, "every": "monthly", "first": m[0].isoformat(), "category": "Water and sewer" if any(c["name"] == "Water and sewer" for c in app.get("/api/status").json()["categories"]) else "Hobbies"})
     assert opened(app)["count"]["came"] == 1 and "usually $50 to $70" in opened(app)["rule"]["says"]
+
+
+def month_total(app, day, **more):
+    end = f"{day.year}-{day.month:02}-{monthrange(day.year, day.month)[1]}"
+    return app.get("/api/ledger", params={"level": "category", "start": f"{day.year}-{day.month:02}-01", "end": end, **more}).json()["summary"]["in"]
+
+
+def month_end(n=2):
+    """The last payday of a month at least n months back, and the paydays around it."""
+    days = paydays(12)
+    at = [k for k, d in enumerate(days) if k and k < len(days) - 1 and d.day > 20 and days[k + 1].month != d.month][-n]
+    return days[at - 1], days[at], days[at + 1]
+
+
+def test_a_check_cashed_in_another_month_counts_for_its_own_payday(app, checking):
+    before, due, after = month_end()
+    late = after + timedelta(days=5)                                         # much later than the rule looks, and the next one has come
+    send(app, checking, *pay([before, after]), (late, "MOBILE DEPOSIT : REF NUMBER :9", "1980.40"))
+    assert late.month != due.month
+    app.ok("/api/regular", rule(before))
+    item = items(app)[late.isoformat()]
+    page = app.get(f"/api/items/{item['id']}").json()["regular"]
+    assert page["how"] == "extra" and {"due": due.isoformat(), "taken": None} in page["paydays"]
+    assert month_total(app, due) == (200000 if before.month == due.month else 0)
+    app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": "yes", "due": due.isoformat()})
+    page = app.get(f"/api/items/{item['id']}").json()
+    assert (page["regular"]["due"], page["regular"]["month"], page["item"]["date"]) == (due.isoformat(), due.isoformat()[:7], late.isoformat())
+    assert month_total(app, due) == 398040 and month_total(app, late) == 200000             # moved, not doubled
+    assert month_total(app, due, lens="cash") == 200000 and month_total(app, late, lens="cash") == 398040
+    spread = {m["month"]: m["in"] for m in app.get("/api/ledger", params={"level": "month", "lens": "spread"}).json()["rows"]}
+    exact = {m["month"]: m["in"] for m in app.get("/api/ledger", params={"level": "month"}).json()["rows"]}
+    assert exact == spread and exact[due.isoformat()[:7]] == 398040
+    assert app.get("/api/accounts").status_code == 200 and opened(app)["count"]["missing"] == 0
+    app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": None})
+    assert month_total(app, late) == 398040
+
+
+def test_a_payday_can_be_chosen_only_once_and_only_when_one_was_due(app, checking):
+    a, b, c = paydays(3)
+    send(app, checking, *pay([a, b, c]), (b + timedelta(days=1), "MOBILE DEPOSIT : REF NUMBER :9", "1900.00"))
+    app.ok("/api/regular", rule(a))
+    by, say = items(app), lambda i, **k: app.post("/api/regular/1/answer", json={"ids": [i["id"]], "said": "yes", **k}).status_code
+    second, first = by[(b + timedelta(days=1)).isoformat()], by[b.isoformat()]
+    assert say(second, due=(b + timedelta(days=1)).isoformat()) == 409
+    assert say(second, due=b.isoformat(), said="bonus") == 409
+    assert say(second, due=b.isoformat()) == 200                             # the user's word goes before what was worked out
+    r = opened(app)
+    assert next(x for x in r["dues"] if x["due"] == b.isoformat())["item"]["id"] == second["id"] and [i["id"] for i in r["extras"]] == [first["id"]]
+    assert say(first, due=b.isoformat()) == 409
+
+
+def test_a_paycheck_counts_for_the_month_with_most_of_its_workdays():
+    from mono.regular import _most
+    assert _most("2024-12-26", "2025-01-10") == "2025-01" and _most("2024-12-11", "2024-12-25") == "2024-12" and _most("2025-01-20", "2025-02-02") == "2025-01"
+
+
+def test_a_deposit_far_from_the_usual_can_be_a_bonus(app, checking):
+    a, b, c = paydays(3)
+    on = b + timedelta(days=2)
+    send(app, checking, *pay([a, b, c]), (on, "MOBILE DEPOSIT : REF NUMBER :9", "1000.00"), (on, "SHOP", "-4.00"))
+    app.ok("/api/regular", rule(a))
+    item = next(i for i in app.items() if i["amount"] == 100000)
+    r = opened(app)
+    assert [i["id"] for i in r["others"]] == [item["id"]] and r["count"]["ask"] == 0
+    assert app.get(f"/api/items/{item['id']}").json()["regular"]["how"] == "none"
+    assert app.get(f"/api/items/{next(i['id'] for i in app.items() if i['amount'] < 0)}").json()["regular"] is None
+    app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": "bonus"})
+    r = opened(app)
+    assert r["others"] == [] and r["more"][0]["said"] == "bonus" and next(i for i in app.items() if i["id"] == item["id"])["category"] == "Bonus or commission"
+    app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": "no"})
+    assert app.get(f"/api/items/{item['id']}").json()["regular"]["how"] == "no"
+    app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": "correction", "due": a.isoformat()})
+    assert opened(app)["more"][0]["due"] == a.isoformat() and opened(app)["dues"][-1]["item"]["id"] != item["id"]

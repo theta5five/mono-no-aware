@@ -502,7 +502,7 @@ def test_savings_and_a_loan_on_one_statement(app, checking):
     assert app.ok(f"/api/sources/{i}/reread")["same"] == 5 and judged(app, i)["proven"], "reading it again with the account known changes nothing"
 
 
-def test_a_loan_payment_is_a_transfer_and_only_its_interest_a_cost(app, checking):
+def test_a_loan_payment_counts_once_with_the_interest_in_it(app, checking):
     app.ok("/api/accounts", {"name": "Car loan 4448", "type": "loan"})
     app.ok("/api/accounts", {"name": "Share savings", "type": "savings"})
     saved = last([("Nov 21", "475.00", "", "87.77", "Withdrawal Transfer to loan"), ("Nov 30", "", "0.01", "87.78", "Credit Interest")], "562.77", "87.78")
@@ -512,8 +512,8 @@ def test_a_loan_payment_is_a_transfer_and_only_its_interest_a_cost(app, checking
     assert items["Interest charge on Regular Payment"]["category"] == "Interest paid"
     both = [x for x in app.items() if abs(x["amount"]) == 47500]
     assert len(both) == 2 and {x["amount"] for x in both} == {47500, -47500}, "two sides, not one merged item"
-    kinds = {c["name"]: c["kind"] for c in app.get("/api/status").json()["categories"]}
-    assert all(kinds.get(x["category"]) == "transfer" for x in both), [(x["merchant"], x["category"]) for x in both]
+    assert {x["amount"]: x["category"] for x in both} == {-47500: "Car loan", 47500: "Between my accounts"}
+    assert app.get("/api/ledger", params={"level": "item", "start": "2000-01-01"}).json()["summary"]["out"] == 47500 + 872, "the interest is in the payment; the charge after it is in the next one"
 
 
 def test_a_loan_payment_with_a_fee_and_no_running_balance():

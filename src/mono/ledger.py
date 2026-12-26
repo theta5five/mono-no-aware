@@ -12,9 +12,14 @@ from .trust import accepted, official
 KM = {"mi": 1.609344, "km": 1.0}
 
 
-def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source_id=None, category=None, find=None, way=None, low=None, high=None, chosen=None):
-    """Live items with what they count as (kind) and whether they can be relied on (true)."""
-    where, args = [LIVE, "i.date BETWEEN ? AND ?"], [start, end]
+def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source_id=None, category=None, find=None, way=None, low=None, high=None, chosen=None, by_month=False):
+    """Live items with what they count as (kind) and whether they can be relied on (true).
+
+    counts is the day an item counts for: its date, or with by_month a day in the month a paycheck was earned in.
+    """
+    from . import regular, transfers
+    moved = regular.months(conn) if by_month else {}
+    where, args = [LIVE, f"(i.date BETWEEN ? AND ? OR i.id IN ({','.join('?' * len(moved))}))"], [start, end, *moved]
     for column, value in (("asset_id", asset_id), ("account_id", account_id), ("category", category)):
         if value:
             where.append(f"i.{column}=?")
@@ -40,9 +45,17 @@ def _items(conn, start, end, trust="all", asset_id=None, account_id=None, source
     found = rows(conn, "SELECT i.*, a.name account, s.name asset, (SELECT COUNT(*) FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id "
                  "AND l.status!='rejected' AND r.role!='typed') documents FROM item i LEFT JOIN account a ON a.id=i.account_id LEFT JOIN asset s ON s.id=i.asset_id "
                  f"WHERE {' AND '.join(where)} ORDER BY i.date DESC, i.id DESC", *args)
-    table, fine, why = kinds(conn), accepted(conn), reasons(conn)
+    for i in found:
+        to = moved.get(i["id"])
+        i["counts"] = i["date"] if not to else to["due"] if to["due"][:7] == to["month"] else to["month"] + "-01"
+        i["counts_for"] = to and to["month"]
+    found = [i for i in found if start <= i["counts"] <= end]
+    table, fine, why, loans = kinds(conn), accepted(conn), reasons(conn), transfers.covered(conn)
     for i in found:
         i["kind"] = kind_of(table, i["category"], i["amount"])
+        i["covered"] = i["kind"] == "expense" and i["amount"] < 0 and any(0 <= (date.fromisoformat(d) - date.fromisoformat(i["date"])).days <= 45 for d in loans.get(i["account_id"], ()))
+        if i["covered"]:                               # the loan payment it is part of counts already
+            i["kind"] = "transfer"
         i["accepted"] = fine.get(i["id"])
         i["true"] = i["status"] == "confirmed" or bool(i["accepted"])
         i["why"] = why(i["basis"])
@@ -99,11 +112,11 @@ def as_spread(conn, items, start, end):
     for i in items:
         n = i["covers"] or by_rule.get(i["id"], 1)
         for k in range(n):
-            y, m = divmod(int(i["date"][:4]) * 12 + int(i["date"][5:7]) - 1 + k, 12)
-            day = i["date"] if k == 0 else f"{y}-{m + 1:02}-01"
+            y, m = divmod(int(i["counts"][:4]) * 12 + int(i["counts"][5:7]) - 1 + k, 12)
+            day = i["counts"] if k == 0 else f"{y}-{m + 1:02}-01"
             if start <= day <= end:
                 part = lambda cents: cents * (k + 1) // n - cents * k // n
-                out.append(i | {"date": day, "share": (k, n), "amount": part(i["amount"])})
+                out.append(i | {"date": i["date"] if k == 0 else day, "counts": day, "share": (k, n), "amount": part(i["amount"])})
     return out
 
 
@@ -111,11 +124,11 @@ def explore(conn, level, start, end, trust="all", currency="USD", lens="exact", 
     if lens == "spread":                               # what was paid up to a year earlier can still count
         back = f"{int(start[:4]) - 3:04}{start[4:]}" if start[:4] > "0003" else start
         end = min(end, f"{date.today().isoformat()[:7]}-31")
-        everything = _items(conn, back, end, trust, **only)
+        everything = _items(conn, back, end, trust, by_month=True, **only)
         whole = {i["id"]: i for i in everything}
         everything = as_spread(conn, everything, start, end)
     else:
-        everything = _items(conn, start, end, trust, **only)
+        everything = _items(conn, start, end, trust, by_month=lens != "cash", **only)      # cash: the day it really came
         everything = as_cash(conn, everything) if lens == "cash" else everything
     table = kinds(conn)
     items = [i for i in everything if i["currency"] == currency]
@@ -129,11 +142,11 @@ def explore(conn, level, start, end, trust="all", currency="USD", lens="exact", 
         groups = {}
         for i in items:
             if i["kind"] != "transfer":
-                groups.setdefault(i["date"][:7], []).append(i)
+                groups.setdefault(i["counts"][:7], []).append(i)
         data = [{"month": k, **_sum(g)} for k, g in sorted(groups.items(), reverse=True)]
     elif level == "category":                          # receipt lines can carry their own category
         groups = {}
-        for i in items:
+        for i in (i for i in items if not i["covered"]):
             for r in detail(i):
                 groups.setdefault(r["category"], []).append(r)
         parents = {r["name"]: r for r in rows(conn, "SELECT name, parent, need FROM category")}

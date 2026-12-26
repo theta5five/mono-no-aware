@@ -1,5 +1,5 @@
 // Review: is the category right? New ones in a list, older ones in groups that share an answer, and whatever really needs a look.
-import { amt, api, categoryBox, h, kindTag, plain, post, trustOf, whyLine } from './lib.js'
+import { amt, api, categoryBox, h, kindTag, pick, plain, post, trustOf, whyLine } from './lib.js'
 import { clearDesk, deskView, itemAlone } from './review.js'
 
 const state = { tab: 'new', checked: false, source_id: null, source: '', word: '', bare: false, open: new Set(), shown: {} }
@@ -28,7 +28,7 @@ const proof = i => i.approx ? h('div', { class: 'sub' }, 'rough amount') : i.pro
   : h('div', { class: 'sub small', title: 'A bank statement that covers this day will prove it' }, 'not on a statement yet')
 
 function rowOf(app, i) {
-  if (i.pair) return pairRow(app, i.pair, `${i.account} → ${i.to}`, i.rule)
+  if (i.pair) return pairRow(app, i.pair, `${i.account} → ${i.to}`, i.rule, i.to_type === 'loan')
   const none = i.category === UNKNOWN, say = category => app.act(() => post('/check', { ids: [i.id], category }), category ? `${i.merchant}: ${category}` : `${i.merchant}: ${i.category} is right`)
   return h('tr', {}, h('td', {}, i.done ? h('button', { class: 'right yes', title: 'Click to check it again', onclick: () => app.act(() => post(`/items/${i.id}/recheck`), 'To be checked again') }, '✓') : h('button', { class: 'right', disabled: none, title: none ? 'Choose a category first' : `Yes, it’s ${i.category}`, 'aria-label': `${i.category} is right for ${i.merchant}`, onclick: () => say(null) }, '✓')),
     h('td', { class: 'nowrap' }, i.date), h('td', {}, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.merchant), h('div', { class: 'sub small' }, i.account || h('span', { class: 'warn' }, 'no account'), i.held_for && h('span', { class: 'warn' }, ', maybe a duplicate'))),
@@ -37,11 +37,18 @@ function rowOf(app, i) {
 }
 const why = (app, w) => w.transfer ? h('button', { class: 'link why', onclick: () => app.go('rules', { tab: 'transfers' }) }, w.says) : whyLine(app, w)
 
-function pairRow(app, p, way, rule) {
+/** What the money that left counts as. Choosing one settles these. A payment to a loan can be a debt payment. */
+function pairKind(app, ids, category, toLoan, label) {
+  const s = pick(app.status.categories.filter(c => c.kind === 'transfer' || (toLoan && c.kind === 'debt')).map(c => c.name), category); s.setAttribute('aria-label', label)
+  s.onchange = () => app.act(() => post('/transfers', { ids, yes: true, category: s.value }), `${count(ids.length, 'payment')}: ${s.value}`)
+  return s
+}
+
+function pairRow(app, p, way, rule, toLoan) {
   const reply = yes => app.act(() => post('/transfers', { ids: [p.id], yes }), yes ? 'It’s a transfer' : 'Not a transfer')
   return h('tr', {}, h('td', {}, h('button', { class: 'right', title: 'Yes, a transfer between my accounts', 'aria-label': `Yes, ${way} is a transfer`, onclick: () => reply(true) }, '✓')), h('td', { class: 'nowrap' }, p.a.date),
     h('td', {}, h('b', { class: 'ink' }, way), h('div', { class: 'sub small' }, h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: p.a.id }) }, p.a.merchant), ' and ', h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: p.b.id }) }, p.b.merchant), p.b.date !== p.a.date && `, arrived ${p.b.date}`)),
-    h('td', {}, p.a.category, ' ', kindTag('transfer'), rule && h('div', { class: 'small' }, why(app, { transfer: true, says: `Transfer rule “${rule}”` })), h('button', { class: 'link small', onclick: () => reply(false) }, 'Not a transfer')),
+    h('td', {}, pairKind(app, [p.id], p.a.category, toLoan, `What ${way} on ${p.a.date} counts as`), ' ', kindTag(p.a.kind), rule && h('div', { class: 'small' }, why(app, { transfer: true, says: `Transfer rule “${rule}”` })), h('button', { class: 'link small', onclick: () => reply(false) }, 'Not a transfer')),
     h('td', { class: 'r' }, amt(p.b.amount, p.b.currency, trustOf(p.a)), proof(p.a)))
 }
 
@@ -88,14 +95,14 @@ function olderTab(app, d) {
 
 function transferTab(app, d) {
   marks = []
-  return [h('p', { class: 'sub' }, 'The same amount left one of your accounts and arrived in another. None of these count as spending or income while they wait. ', h('button', { class: 'link', onclick: () => app.go('rules', { tab: 'transfers' }) }, 'See or change the rules that find them')),
-    d.transfers.length ? table(['', 'From and to', 'Found by', '>Total'], d.transfers.flatMap(w => {
-      const key = `${w.from}|${w.to}|${w.rule}`, ids = w.pairs.map(p => p.id), n = ids.length, reply = yes => app.act(() => post('/transfers', { ids, yes }), yes ? `${count(n, 'transfer')} settled` : `${count(n, 'pair')} kept apart`)
+  return [h('p', { class: 'sub' }, 'The same amount left one of your accounts and arrived in another. Money moved between your own accounts is neither spending nor income; a loan payment counts as a debt payment. Choose another category to change what they count as. ', h('button', { class: 'link', onclick: () => app.go('rules', { tab: 'transfers' }) }, 'See or change the rules that find them')),
+    d.transfers.length ? table(['', 'From and to', 'Counts as', '>Total'], d.transfers.flatMap(w => {
+      const key = `${w.from}|${w.to}|${w.rule}|${w.category}`, ids = w.pairs.map(p => p.id), n = ids.length, reply = yes => app.act(() => post('/transfers', { ids, yes }), yes ? `${count(n, 'transfer')} settled` : `${count(n, 'pair')} kept apart`)
       const row = h('tr', { class: 'grouped' }, h('td', {}, h('button', { class: 'right', title: `Yes, all ${n} are transfers`, 'aria-label': `All ${n} from ${w.from} to ${w.to} are transfers`, onclick: () => reply(true) }, '✓')),
         h('td', {}, h('b', { class: 'ink' }, `${w.from} → ${w.to}`), ` × ${n}`, h('div', { class: 'sub small' }, span(w)), w.from_level !== w.to_level && h('div', { class: 'small' }, `${w.from_level} → ${w.to_level}`), unfold(app, key)),
-        h('td', {}, why(app, { transfer: true, says: `“${w.rule}”` })), h('td', { class: 'r' }, amt(w.total, w.currency, 'ink')))
+        h('td', {}, pairKind(app, ids, w.category, w.to_type === 'loan', `What ${w.from} to ${w.to} counts as`), ' ', kindTag(w.kind), h('div', { class: 'small' }, why(app, { transfer: true, says: `“${w.rule}”` }))), h('td', { class: 'r' }, amt(w.total, w.currency, 'ink')))
       marks.push(row)
-      return [row, state.open.has(key) && h('tr', { class: 'inside' }, h('td', { colspan: 4 }, table(['', 'Date', 'Between', 'Category', '>Amount'], w.pairs.map(p => pairRow(app, p, `${w.from} → ${w.to}`)))))].filter(Boolean)
+      return [row, state.open.has(key) && h('tr', { class: 'inside' }, h('td', { colspan: 4 }, table(['', 'Date', 'Between', 'Category', '>Amount'], w.pairs.map(p => pairRow(app, p, `${w.from} → ${w.to}`, null, w.to_type === 'loan')))))].filter(Boolean)
     })) : h('p', {}, 'No older transfers wait for an answer.')]
 }
 

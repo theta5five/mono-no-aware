@@ -14,7 +14,7 @@ import re
 from datetime import date
 from statistics import median
 
-from .categories import UNKNOWN
+from .categories import UNKNOWN, kinds
 from .correlate import merchant_key, suggest_category, _chosen
 from .db import Conflict, now, one, rows
 from .db import update as plain_update
@@ -286,7 +286,9 @@ def recategorise(conn, writer=None):
         if key not in seen:
             seen[key] = state_of(r, history, c) == "matches"
         return seen[key]
-    paired = {q[k]: q for q in rows(conn, "SELECT q.a_id, q.b_id, q.rule_id, t.decides, t.category FROM question q LEFT JOIN transfer_rule t ON t.id=q.rule_id WHERE q.kind='transfer' AND q.status IN ('open','yes')") for k in ("a_id", "b_id")}
+    from .transfers import side
+    table = kinds(conn)
+    paired = {q[k]: q | {"category": side(table, q["category"], q["loan"], k == "b_id")} for q in rows(conn, "SELECT q.a_id, q.b_id, q.rule_id, t.decides, t.category, n.name loan FROM question q LEFT JOIN transfer_rule t ON t.id=q.rule_id LEFT JOIN item b ON b.id=q.b_id LEFT JOIN account n ON n.id=b.account_id WHERE q.kind='transfer' AND q.status IN ('open','yes')") for k in ("a_id", "b_id")}
     from .coins import CATEGORY as COINS, paid
     bought = paid(conn)
     from .regular import found

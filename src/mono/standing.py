@@ -98,8 +98,8 @@ def measures(conn, table, currency, today):
     if not full:
         return out | {"ready": False}
     kind, parts, rough, n = kinds(conn), {"fixed": 0, "variable": 0, "choice": 0, "unsorted": 0, "debt": 0, "income": 0, "saved": 0}, 0, 0
-    for i in _items(conn, full[-1] + "-01", full[0] + "-31"):
-        if i["currency"] != currency or i["date"][:7] not in full:
+    for i in _items(conn, full[-1] + "-01", full[0] + "-31", by_month=True):
+        if i["currency"] != currency or i["counts"][:7] not in full:
             continue
         n, rough = n + 1, rough + (not i["true"])
         for r in detail_rows(conn, i, kind):

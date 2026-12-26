@@ -74,10 +74,11 @@ def _proofs(e, items, papers, others=()):
     return out, left
 
 
-def match(e, items, answers=None, papers=(), today=None, others=()):
+def match(e, items, answers=None, papers=(), today=None, others=(), placed=None):
     """({due: {item, how, stub, days}}, [extras], [stubs without a deposit]).
 
     how: usual, stub (proven by one), yes (the user said so), unusual (another amount than usual).
+    placed: {item id: the payday the user chose for it}, however far off.
     """
     from .expect import due_dates
     today, answers = today or date.today().isoformat(), answers or {}
@@ -95,7 +96,12 @@ def match(e, items, answers=None, papers=(), today=None, others=()):
         for n in range(-e["early"], e["late"] + 1):
             for i in by_day.get((date.fromisoformat(due) + timedelta(days=n)).isoformat(), []):
                 pairs.append((not (sure(i) or _usual(e, i["amount"])), abs(n), abs(i["amount"] - e["amount"]), due, i["id"], n, i))
-    slots, used = {}, set()
+    slots, used, days = {}, set(), set(dues)
+    for i in can:
+        due = (placed or {}).get(i["id"])
+        if answers.get(i["id"]) == "yes" and due in days and due not in slots:
+            used.add(i["id"])
+            slots[due] = {"item": i, "days": _off(i["date"], due), "stub": proof.get(i["id"]), "how": "yes"}
     for unusual, _, _, due, item_id, n, i in sorted(pairs, key=lambda p: p[:5]):
         if due in slots or item_id in used:
             continue
@@ -120,6 +126,10 @@ def _answers(conn, rule_id):
     return {a["item_id"]: a["said"] for a in rows(conn, "SELECT item_id, said FROM regular_answer WHERE regular_id=?", rule_id)}
 
 
+def _placed(conn, rule_id):
+    return {a["item_id"]: a["due"] for a in rows(conn, "SELECT item_id, due FROM regular_answer WHERE regular_id=? AND due IS NOT NULL", rule_id)}
+
+
 def _others(conn, employer_id):
     return [p["name"] for p in rows(conn, "SELECT name FROM employer WHERE id IS NOT ?", employer_id)]
 
@@ -127,7 +137,7 @@ def _others(conn, employer_id):
 def run(conn, e, items=None, today=None, papers=None):
     from .expect import _items
     items = _items(conn) if items is None else items
-    return match(e, items, _answers(conn, e["rule_id"]) if e.get("rule_id") else {}, stubs(conn) if papers is None else papers, today, _others(conn, e["employer_id"]))
+    return match(e, items, _answers(conn, e["rule_id"]) if e.get("rule_id") else {}, stubs(conn) if papers is None else papers, today, _others(conn, e["employer_id"]), _placed(conn, e["rule_id"]) if e.get("rule_id") else None)
 
 
 def found(conn):
@@ -149,6 +159,44 @@ def found(conn):
     return out
 
 
+def months(conn):
+    """{item id: {month, due, rule}} for pay that counts for another month than the one it arrived in.
+
+    A paycheck counts for the month most workdays of its pay period are in, or, when nothing is known about
+    the period, for the month of its payday. The item's own date, and with it every balance, stays as it is.
+    """
+    every = [e for e in load(conn) if e["enabled"] and e["amount"] > 0]
+    if not every:
+        return {}
+    from .expect import _items
+    from .hours import periods
+    items, papers, out = _items(conn), stubs(conn), {}
+    plan = {p["regular_id"]: p for p in rows(conn, "SELECT * FROM pay_plan WHERE regular_id IS NOT NULL")}
+    for e in every:
+        slots = {due: x["item"] for due, x in run(conn, e, items, papers=papers)[0].items() if x["how"] != "unusual"}
+        placed, by_id = _placed(conn, e["rule_id"]), {i["id"]: i for i in items}
+        paid = [(i, due) for due, i in slots.items()] + [(by_id[i], placed[i]) for i, said in _answers(conn, e["rule_id"]).items() if said == "correction" and i in placed and i in by_id]
+        if not paid:
+            continue
+        p, for_ = plan.get(e["rule_id"]), {}
+        if p:
+            dues = [due for _, due in paid]
+            for_ = {x["payday"]: _most(x["first"], x["last"]) for x in periods(e, p["cutoffs"], p["lag"], min(dues), max(dues))}
+        for i, due in paid:
+            if (month := for_.get(due, due[:7])) != i["date"][:7]:
+                out[i["id"]] = {"month": month, "due": due, "rule": e["name"]}
+    return out
+
+
+def _most(first, last):
+    """The month with most of the workdays. The later one when it is a tie."""
+    day, count = date.fromisoformat(first), {}
+    while day.isoformat() <= last:
+        count[day.isoformat()[:7]] = count.get(day.isoformat()[:7], 0) + (day.weekday() < 5)
+        day += timedelta(days=1)
+    return max(count, key=lambda m: (count[m], m))
+
+
 def detail(conn, e, today=None, items=None, papers=None, fine=None):
     """What a rule, saved or not, finds: each day it was due, what came, and what is over."""
     from .expect import _items, due_dates
@@ -166,8 +214,12 @@ def detail(conn, e, today=None, items=None, papers=None, fine=None):
         dues.append({"due": due, "how": x["how"] if x else "waiting" if waiting else "missing", "days": x["days"] if x else None, "item": _slim(x["item"]) if x else None, "stub": x["stub"] if x else None})
     said = _answers(conn, e["rule_id"]) if e.get("rule_id") else {}
     placed = {x["item"]["id"] for x in slots.values()}
-    more = [_slim(i) | {"said": said[i["id"]]} for i in items if said.get(i["id"]) in ("yes", "bonus", "correction") and i["id"] not in placed]
-    return {"dues": dues[::-1], "extras": [_slim(i) for i in extras][::-1], "more": more[::-1], "stubs": left,
+    where = _placed(conn, e["rule_id"]) if e.get("rule_id") else {}
+    asked = {i["id"] for i in extras}
+    start = (date.fromisoformat(e["first"]) - timedelta(days=e["early"])).isoformat()
+    others = [_slim(i) for i in items if e["amount"] > 0 and i["id"] not in said and i["id"] not in placed and i["id"] not in asked and named(e, i) and start <= i["date"] <= min(today, e["until"] or today)]
+    more = [_slim(i) | {"said": said[i["id"]], "due": where.get(i["id"])} for i in items if said.get(i["id"]) in ("yes", "bonus", "correction") and i["id"] not in placed]
+    return {"dues": dues[::-1], "extras": [_slim(i) for i in extras][::-1], "more": more[::-1], "others": others[::-1], "stubs": left,
             "count": {"due": len(dues), "came": len(slots), "proven": sum(bool(x["stub"] and x["stub"]["agrees"]) for x in slots.values()), "missing": sum(d["how"] == "missing" for d in dues), "ask": sum(x["how"] == "unusual" for x in slots.values()) + len(extras)}}
 
 
@@ -194,8 +246,8 @@ def overview(conn, today=None):
         if e["employer_id"] in people:
             p = people[e["employer_id"]]
             p["rules"].append(e["name"])
-            for i, kind, proven in [(x["item"], "pay", bool(x["stub"] and x["stub"]["agrees"])) for x in d["dues"] if x["item"]] + [(i, i["said"], False) for i in d["more"]]:
-                y = p["years"].setdefault(i["date"][:4], {"year": i["date"][:4], "pay": 0, "total": 0, "bonus": 0, "correction": 0, "proven": 0})
+            for i, kind, proven, on in [(x["item"], "pay", bool(x["stub"] and x["stub"]["agrees"]), x["due"]) for x in d["dues"] if x["item"]] + [(i, i["said"], False, i["due"] or i["date"]) for i in d["more"]]:
+                y = p["years"].setdefault(on[:4], {"year": on[:4], "pay": 0, "total": 0, "bonus": 0, "correction": 0, "proven": 0})
                 y["total"] += i["amount"]
                 y["proven"] += proven
                 y["pay" if kind == "yes" else kind] += 1 if kind in ("pay", "yes") else i["amount"]
@@ -203,33 +255,50 @@ def overview(conn, today=None):
 
 
 def about(conn, item_id):
-    """What an item's own page says about it."""
+    """What an item's own page says about it, and the paydays it could be for."""
     if not one(conn, "SELECT 1 x FROM regular"):
         return None
-    for e in load(conn):
-        d = detail(conn, e, fine={})
-        base = {"rule_id": e["rule_id"], "rule": e["name"], "employer": e["employer"]}
+    from .expect import _items
+    items, offer = _items(conn), None
+    item = next((i for i in items if i["id"] == item_id), None)
+    for e in load(conn) if item else ():
+        if not named(e, item):
+            continue
+        d, moved = detail(conn, e, items=items, fine={}), months(conn).get(item_id)
+        base = {"rule_id": e["rule_id"], "rule": e["name"], "employer": e["employer"], "income": e["amount"] > 0, "month": moved and moved["month"],
+                "paydays": [{"due": x["due"], "taken": x["item"]["date"] if x["item"] and x["item"]["id"] != item_id else None} for x in d["dues"] if -40 <= _off(item["date"], x["due"]) <= 370]}
         for x in d["dues"]:
             if x["item"] and x["item"]["id"] == item_id:
                 return base | {"due": x["due"], "how": x["how"], "stub": x["stub"]}
         for i in d["more"]:
             if i["id"] == item_id:
-                return base | {"due": None, "how": i["said"], "stub": None}
+                return base | {"due": i["due"], "how": i["said"], "stub": None}
         if any(i["id"] == item_id for i in d["extras"]):
             return base | {"due": None, "how": "extra", "stub": None}
-    return None
+        offer = offer or base | {"due": None, "how": "no" if _answers(conn, e["rule_id"]).get(item_id) == "no" else "none", "stub": None}
+    return offer
 
 
-def answer(conn, d, rule_id, item_ids, said):
+def answer(conn, d, rule_id, item_ids, said, due=None):
+    """due: the payday it was for, for a regular one or a correction. None: worked out from the dates."""
+    if due:
+        from .expect import due_dates
+        e = load(conn, rule_id)[0]
+        if said not in ("yes", "correction") or len(set(item_ids)) != 1:
+            raise Conflict("A payday can be chosen for one regular payment or one correction at a time.")
+        if due not in due_dates(e, due, due):
+            raise Conflict("Nothing was due on that day.")
+        if said == "yes" and one(conn, "SELECT 1 x FROM regular_answer WHERE regular_id=? AND due=? AND said='yes' AND item_id!=?", rule_id, due, item_ids[0]):
+            raise Conflict("You already said another one was for that payday.")
     for i in dict.fromkeys(item_ids):
         old = one(conn, "SELECT id FROM regular_answer WHERE regular_id=? AND item_id=?", rule_id, i)
         if old and said is None:
             d.touch("regular_answer", old["id"])
             conn.execute("DELETE FROM regular_answer WHERE id=?", (old["id"],))
         elif old:
-            d.update("regular_answer", old["id"], said=said)
+            d.update("regular_answer", old["id"], said=said, due=due)
         elif said:
-            d.insert("regular_answer", regular_id=rule_id, item_id=i, said=said)
+            d.insert("regular_answer", regular_id=rule_id, item_id=i, said=said, due=due)
 
 
 def drop(conn, d, expectation_id):

@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from . import review, transfers
 from .categories import UNKNOWN, kind_of, kinds
 from .correlate import general, merchant_key
-from .db import Conflict, decide, rows
+from .db import Conflict, decide, one, rows
 from .rules import learn, reasons, recategorise
 from .trust import accepted
 
@@ -72,22 +72,22 @@ def overview(conn, source_id=None, checked=False, today=None):
         for i in old:
             groups.setdefault((i["key"], i["amount"] > 0, i["category"]), []).append(i)
     pair = lambda q: {"id": q["id"], "a": slim(by_id[q["a_id"]]), "b": slim(by_id[q["b_id"]])}
-    ways = {}
+    ways, types = {}, {a["id"]: a["type"] for a in rows(conn, "SELECT id, type FROM account")}
     for q in found:
         a, b = by_id[q["a_id"]], by_id[q["b_id"]]
         if q["decides"] or (source_id and a["id"] not in only and b["id"] not in only):
             continue
         if here(a) or here(b):
-            fresh.append(slim(a) | {"pair": pair(q), "to": b["account"], "from_level": level.get(a["account_id"]), "to_level": level.get(b["account_id"]), "rule": q["rule"]})
+            fresh.append(slim(a) | {"pair": pair(q), "to": b["account"], "from_level": level.get(a["account_id"]), "to_level": level.get(b["account_id"]), "to_type": types.get(b["account_id"]), "rule": q["rule"]})
         else:
-            ways.setdefault((a["account_id"], b["account_id"], q["rule"]), []).append(q)
+            ways.setdefault((a["account_id"], b["account_id"], q["rule"], a["category"]), []).append(q)
     fresh.sort(key=lambda i: (i["date"], i["id"]), reverse=True)
     return {
         "since": since, "amounts": amounts, "categories": cats, "new": fresh,
         "older": sorted(({"name": g[0]["merchant"] if len(g) == 1 else k[0], "example": g[0]["merchant"], "incoming": k[1], "category": k[2], "kind": g[0]["kind"], "why": g[0]["why"], "general": g[0]["general"], "count": len(g), "currency": g[0]["currency"],
                           "total": sum(i["amount"] for i in g), "low": min(abs(i["amount"]) for i in g), "high": max(abs(i["amount"]) for i in g), "first": g[-1]["date"], "last": g[0]["date"], "unproven": sum(not i["true"] for i in g),
                           "accounts": sorted({i["account"] for i in g if i["account"]}), "items": [slim(i) for i in g]} for k, g in groups.items()), key=lambda g: (-g["count"], g["name"])),
-        "transfers": sorted(({"from": by_id[q[0]["a_id"]]["account"], "to": by_id[q[0]["b_id"]]["account"], "from_level": level.get(k[0]), "to_level": level.get(k[1]), "rule": k[2], "count": len(q), "currency": by_id[q[0]["a_id"]]["currency"],
+        "transfers": sorted(({"from": by_id[q[0]["a_id"]]["account"], "to": by_id[q[0]["b_id"]]["account"], "from_level": level.get(k[0]), "to_level": level.get(k[1]), "rule": k[2], "category": by_id[q[0]["a_id"]]["category"], "kind": by_id[q[0]["a_id"]]["kind"], "to_type": types.get(k[1]), "count": len(q), "currency": by_id[q[0]["a_id"]]["currency"],
                               "total": sum(by_id[x["b_id"]]["amount"] for x in q), "first": min(by_id[x["a_id"]]["date"] for x in q), "last": max(by_id[x["a_id"]]["date"] for x in q),
                               "pairs": sorted((pair(x) for x in q), key=lambda p: p["a"]["date"], reverse=True)} for k, q in ways.items()), key=lambda w: -w["count"]),
     }
@@ -122,10 +122,18 @@ def reopen(conn, item_id):
         recategorise(conn, d)
 
 
-def answer(conn, question_ids, yes):
-    """The same answer to many transfers, as one decision."""
+def answer(conn, question_ids, yes, category=None):
+    """The same answer to many transfers, as one decision. category: what the side the money left counts as."""
+    if category:
+        kind = kinds(conn).get(category)
+        if not yes or kind not in ("transfer", "debt"):
+            raise Conflict("Choose a category that counts as a transfer or a debt payment. Otherwise the same money would count twice.")
+        if kind == "debt" and any((one(conn, "SELECT a.type FROM question q JOIN item i ON i.id=q.b_id JOIN account a ON a.id=i.account_id WHERE q.id=?", q) or {}).get("type") != "loan" for q in question_ids):
+            raise Conflict("A debt payment has to arrive in a loan.")
     n = len(question_ids)
-    with decide(conn, "answer", f"{n} transfer{'s' if n != 1 else ''}: {'yes' if yes else 'no'}") as d:
+    with decide(conn, "answer", f"{n} transfer{'s' if n != 1 else ''}: {category or ('yes' if yes else 'no')}") as d:
         for q in question_ids:
             review.answer_one(conn, d, q, yes)
+            if category:
+                d.update("item", one(conn, "SELECT a_id FROM question WHERE id=?", q)["a_id"], category=category)
         recategorise(conn, d)

@@ -49,9 +49,11 @@ export async function regularView(app, arg) {
     return { name: f.name.value.trim() || 'Regular', words: f.words.value, low: ends[0], high: ends[1], amount: draft.amount >= ends[0] && draft.amount <= ends[1] ? draft.amount : null, every: f.every.value, days: f.every.value === 'twice' ? `${f.a.value},${f.b.value}` : null, shift: f.shift.value || null, early: +f.early.value, late: +f.late.value,
       first: f.first.value, until: f.until.value || null, category: f.category.value || 'Income', account_id: +f.account.value || null, employer: f.employer.value.trim() || null, decides: f.decides.checked, enabled: draft.enabled !== 0 }
   }
-  const say = (ids, said, words) => app.act(() => post(`/regular/${id}/answer`, { ids, said }), words)
+  const say = (ids, said, words, due = null) => app.act(() => post(`/regular/${id}/answer`, { ids, said, due }), words)
+  let paydays = []
   const link = i => h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i.id }) }, i.date)
-  const acts = i => id ? h('div', { class: 'pair' }, h('button', { onclick: () => say([i.id], 'yes', 'It’s the regular one') }, 'Regular'), draft.low > 0 && h('button', { onclick: () => say([i.id], 'bonus', 'A bonus') }, 'Bonus'), draft.low > 0 && h('button', { onclick: () => say([i.id], 'correction', 'A correction') }, 'Correction'), h('button', { onclick: () => say([i.id], 'no', 'Not part of this') }, 'Neither')) : null
+  const forDay = i => { const near = nearDays(paydays, i.date); return near.length > 0 && dayPick(near, `Payday for the one on ${i.date}`, due => say([i.id], 'yes', `It’s for ${due}`, due)) }
+  const acts = (i, due, far) => id ? h('div', { class: 'pair' }, !far && h('button', { onclick: () => say([i.id], 'yes', 'It’s the regular one') }, 'Regular'), draft.low > 0 && !due && forDay(i), draft.low > 0 && h('button', { onclick: () => say([i.id], 'bonus', 'A bonus') }, 'Bonus'), draft.low > 0 && h('button', { onclick: () => say([i.id], 'correction', 'A correction') }, 'Correction'), h('button', { onclick: () => say([i.id], 'no', 'Not part of this') }, 'Neither')) : null
   const stub = s => s && h('button', { class: `link small ${s.agrees ? 'goodtext' : 'warn'}`, onclick: () => app.go('document', s.source_id) }, s.agrees ? `✓ ${s.name}` : `${s.name} says ${plain(s.net, draft.currency)}`)
   let every = false, turn = 0, timer
   const show = async () => {
@@ -61,15 +63,18 @@ export async function regularView(app, arg) {
     let d
     try { d = await api(`/regular/preview${id ? `?rule_id=${id}` : ''}`, { method: 'POST', body }) } catch (e) { problem.textContent = e.message; return }
     if (mine !== turn) return
+    paydays = d.dues.map(x => ({ due: x.due, taken: x.item?.date }))
     const odd = d.dues.filter(x => x.how === 'unusual'), look = d.dues.filter(x => ['unusual', 'missing'].includes(x.how)), list = every ? d.dues : look.length ? look : d.dues.slice(0, 12), cur = draft.currency || app.status.currency
     side.replaceChildren(...[h('h2', {}, `${d.count.came} of ${d.count.due} came`), h('p', {}, d.says, '.'),
       !id && d.count.ask > 0 && h('p', { class: 'sub' }, `Save the rule first, then you can say what the ${d.count.ask} unusual ones are.`),
       h('div', { class: 'head' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Which days' }, [[false, look.length ? `To look at ${look.length}` : 'Latest'], [true, `All ${d.dues.length}`]].map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(every === v), onclick: () => { every = v; show() } }, t))),
         id && odd.length > 1 && h('button', { type: 'button', title: 'They stay part of this rule, whatever the amount', onclick: () => say(odd.map(x => x.item.id), 'yes', `${odd.length} are regular`) }, `All ${odd.length} unusual ones are regular`)),
-      table(['Due', 'Came', '>Amount', '', ''], list.map(x => h('tr', {}, h('td', { class: 'nowrap' }, x.due), h('td', { class: 'nowrap' }, x.item ? link(x.item) : '–', x.days > 0 && h('div', { class: 'sub small' }, `${x.days} day${x.days > 1 ? 's' : ''} later`), x.days < 0 && h('div', { class: 'sub small' }, `${-x.days} day${x.days < -1 ? 's' : ''} early`)),
-        h('td', { class: 'r' }, x.item ? amt(x.item.amount, cur, trustOf(x.item)) : ''), h('td', { class: 'nowrap' }, h('span', { class: HOW[x.how][0] }, HOW[x.how][1]), h('div', {}, stub(x.stub))), h('td', {}, x.how === 'unusual' ? acts(x.item) : x.how === 'yes' && id && h('button', { class: 'link small', onclick: () => say([x.item.id], null, 'Asked again') }, 'Ask again'))))),
+      table(['Due', 'Came', '>Amount', ''], list.map(x => h('tr', {}, h('td', { class: 'nowrap' }, x.due), h('td', { class: 'nowrap' }, x.item ? link(x.item) : '–', x.days > 0 && h('div', { class: 'sub small' }, `${x.days} day${x.days > 1 ? 's' : ''} later`), x.days < 0 && h('div', { class: 'sub small' }, `${-x.days} day${x.days < -1 ? 's' : ''} early`)),
+        h('td', { class: 'r' }, x.item ? amt(x.item.amount, cur, trustOf(x.item)) : ''), h('td', {}, h('span', { class: HOW[x.how][0] }, HOW[x.how][1]), h('div', {}, stub(x.stub)), x.how === 'unusual' ? acts(x.item, x.due) : x.how === 'yes' && id && h('button', { class: 'link small', onclick: () => say([x.item.id], null, 'Asked again') }, 'Ask again'))))),
       d.extras.length > 0 && h('section', {}, h('h3', {}, `More than were due (${d.extras.length})`), h('p', { class: 'sub' }, 'Similar ones beyond the days it was due. They aren’t part of it until you say so.'), table(['Came', '>Amount', ''], d.extras.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, acts(i)))))),
-      d.more.length > 0 && h('section', {}, h('h3', {}, 'What you said about others'), table(['Came', '>Amount', '', ''], d.more.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, SAID[i.said]), h('td', {}, h('button', { class: 'link small', onclick: () => say([i.id], null, 'Asked again') }, 'Ask again')))))),
+      d.more.length > 0 && h('section', {}, h('h3', {}, 'What you said about others'), table(['Came', '>Amount', '', ''], d.more.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, SAID[i.said], i.due && h('div', { class: 'sub small' }, `for ${i.due}`)), h('td', {}, h('button', { class: 'link small', onclick: () => say([i.id], null, 'Asked again') }, 'Ask again')))))),
+      d.others?.length > 0 && h('details', { open: d.others.length < 12 }, h('summary', {}, `Other deposits with these words (${d.others.length})`), h('p', { class: 'sub' }, id ? 'Too far from the usual amount to be a paycheck. Say which were bonuses or corrections; the rest can stay as they are.' : 'Too far from the usual amount to be a paycheck. Save the rule first, then you can say which were bonuses or corrections.'),
+        table(['Came', '>Amount', ''], d.others.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, acts(i, null, true)))))),
       d.stubs.length > 0 && h('section', {}, h('h3', {}, 'Stubs without a deposit'), table(['Pay date', '>Net pay', ''], d.stubs.map(s => h('tr', {}, h('td', {}, s.date), h('td', { class: 'r' }, plain(s.net, cur)), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.source_id) }, s.name))))))].filter(Boolean))
   }
   const changed = () => { clearTimeout(timer); timer = setTimeout(show, 250) }
@@ -91,9 +96,19 @@ export async function regularView(app, arg) {
   return [h('div', { class: 'head' }, h('h1', {}, id ? draft.name : draft.key ? `Proposed: ${draft.name}` : 'New regular rule')), h('div', { class: 'ruleedit' }, form, side)]
 }
 
-/** On an item's own page: which payday it was. */
-export const regularPart = (app, r) => {
+/** Paydays an item on that day could be for, nearest first. A late one can be far behind. */
+const off = (a, b) => (Date.parse(a) - Date.parse(b)) / 864e5
+const nearDays = (list, day) => list.filter(p => off(day, p.due) >= -40 && off(day, p.due) <= 370).sort((a, b) => Math.abs(off(day, a.due)) - Math.abs(off(day, b.due)))
+const dayPick = (list, label, choose, now) => { const s = pick(list.slice(0, 30).map(p => ({ id: p.due, name: `${p.due}${p.taken ? ` (has ${p.taken})` : p.due === now ? '' : ' (none yet)'}` })), now || '', 'For payday…'); s.classList.add('payday'); s.setAttribute('aria-label', label); s.onchange = () => s.value && s.value !== now && choose(s.value); return s }
+
+/** On an item's own page: which payday it was, and a way to say so. */
+export const regularPart = (app, r, i) => {
   if (!r) return null
+  const say = (said, words, due = null) => app.act(() => post(`/regular/${r.rule_id}/answer`, { ids: [i.id], said, due }), words, null, { kind: 'item', id: i.id }), days = nearDays(r.paydays || [], i.date)
+  const on = (said, text, words) => h('button', { 'aria-pressed': String(r.how === said), onclick: () => say(said, words) }, text), fixes = r.how === 'correction'
+  const choose = r.income && h('div', { class: 'head paydays' }, days.length > 0 && dayPick(days, 'Which payday this was for', due => say(fixes ? 'correction' : 'yes', `It’s for ${due}`, due), r.due), on('bonus', 'Bonus', 'A bonus'), on('correction', 'Correction', 'A correction'), on('no', 'Not from this', 'Not part of this'), ['yes', 'bonus', 'correction', 'no'].includes(r.how) && h('button', { class: 'link', onclick: () => say(null, 'Worked out again') }, 'Take my answer back'))
+  const moved = r.month && h('p', { class: 'sub' }, `It arrived on ${i.date} and counts for ${r.month}, the month it was earned in. Balances keep the day it arrived.`)
+  if (['none', 'no'].includes(r.how)) return h('div', {}, h('p', {}, h('b', { class: 'ink' }, 'Regular: '), r.how === 'no' ? 'you said this isn’t from ' : 'not recognized as pay from ', h('button', { class: 'link', onclick: () => app.go('regular', { id: r.rule_id }) }, r.employer || r.rule), '. You can say what it was:'), choose)
   const what = { usual: 'the usual amount', stub: 'proven by a paycheck stub', yes: 'you said so', unusual: 'not the usual amount', bonus: 'a bonus', correction: 'a correction', extra: 'one more than was due' }[r.how]
-  return h('p', {}, h('b', { class: 'ink' }, 'Regular: '), h('button', { class: 'link', onclick: () => app.go('regular', { id: r.rule_id }) }, r.rule), r.employer && ` from ${r.employer}`, r.due && `, due ${r.due}`, `, ${what}. `, r.stub && h('button', { class: `link ${r.stub.agrees ? 'goodtext' : 'warn'}`, onclick: () => app.go('document', r.stub.source_id) }, r.stub.agrees ? `✓ ${r.stub.name}` : `${r.stub.name} says ${plain(r.stub.net, app.status.currency)}`))
+  return h('div', {}, h('p', {}, h('b', { class: 'ink' }, 'Regular: '), h('button', { class: 'link', onclick: () => app.go('regular', { id: r.rule_id }) }, r.rule), r.employer && ` from ${r.employer}`, r.due && `, due ${r.due}`, `, ${what}. `, r.stub && h('button', { class: `link ${r.stub.agrees ? 'goodtext' : 'warn'}`, onclick: () => app.go('document', r.stub.source_id) }, r.stub.agrees ? `✓ ${r.stub.name}` : `${r.stub.name} says ${plain(r.stub.net, app.status.currency)}`)), moved, choose)
 }

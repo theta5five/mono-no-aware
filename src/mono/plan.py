@@ -18,12 +18,12 @@ def month_after(month, n=1):
 def _spent(conn, start, end, currency):
     """{month: {category: {spent, sure}}} down to receipt lines and split parts."""
     table, out = kinds(conn), {}
-    for i in _items(conn, start + "-01", end + "-31"):
+    for i in _items(conn, start + "-01", end + "-31", by_month=True):
         if i["currency"] != currency:
             continue
         for r in detail_rows(conn, i, table):
             if r["kind"] in ("expense", "debt", "saving"):
-                c = out.setdefault(i["date"][:7], {}).setdefault(r["category"], {"spent": 0, "sure": 0})
+                c = out.setdefault(i["counts"][:7], {}).setdefault(r["category"], {"spent": 0, "sure": 0})
                 c["spent"] -= r["amount"]
                 c["sure"] -= r["amount"] if i["true"] else 0
     return out
@@ -72,10 +72,10 @@ def overview(conn, month=None, currency="USD", today=None):
     loose = {c for m in [month, *full] for c in spent.get(m, {}) if not covered(c)}
     unplanned = sorted(({"category": c, "group": groups.get(c), "need": needs.get(c, ""), "spent": total_one(spent, month, c), "usual": round(sum(total_one(spent, m, c) for m in full) / len(full)) if full else None, "seen": sum(total_one(spent, m, c) != 0 for m in full)} for c in loose), key=lambda r: -(r["usual"] or r["spent"]))
     top = [x for x in lines if x["group"] not in planned or x["group"] == x["category"]]      # a category inside a planned group is part of that plan
-    income = [i for i in _items(conn, month_after(month, -6) + "-01", month + "-31") if i["kind"] == "income" and i["currency"] == currency]
+    income = [i for i in _items(conn, month_after(month, -6) + "-01", month + "-31", by_month=True) if i["kind"] == "income" and i["currency"] == currency]
     return {"month": month, "lines": sorted(lines, key=lambda x: (x["group"] or x["category"], x["category"] != (x["group"] or x["category"]), x["category"])), "unplanned": [u for u in unplanned if u["spent"] or u["usual"]],
             "planned": sum(x["planned"] for x in top), "spent": sum(x["spent"] for x in top), "to_come": sum(x["to_come"] for x in top), "spent_outside": sum(u["spent"] for u in unplanned),
-            "income": sum(i["amount"] for i in income if i["date"][:7] == month), "usual_income": round(sum(i["amount"] for i in income if i["date"][:7] in full) / len(full)) if full else None, "learned_from": len(full),
+            "income": sum(i["amount"] for i in income if i["counts"][:7] == month), "usual_income": round(sum(i["amount"] for i in income if i["counts"][:7] in full) / len(full)) if full else None, "learned_from": len(full),
             "goals": goals(conn, today)}
 
 

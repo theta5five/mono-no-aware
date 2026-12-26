@@ -21,6 +21,24 @@ def words_of(text):
     return [w for w in (re.sub(r"\s+", " ", x).strip().lower() for x in text.split(",")) if w]
 
 
+GENERAL = "Debt payments"
+BY_NAME = (("Mortgage", r"mortgage|home|house|heloc"), ("Car loan", r"auto|car|vehicle|truck|motorcycle"), ("Student loan", r"student|education"), ("Personal loan", r"personal|signature"))
+
+
+def side(table, category, account, arriving):
+    """The category one side gets. A loan payment is a payment where the money leaves, and only money moved where it arrives.
+
+    The general "Debt payments" becomes the one that fits the loan's name.
+    """
+    if table.get(category) != "debt":
+        return category
+    if arriving:
+        return "Between my accounts"
+    if category == GENERAL:
+        return next((name for name, words in BY_NAME if table.get(name) == "debt" and re.search(rf"\b({words})\b", account or "", re.I)), category)
+    return category
+
+
 def says(rule):
     """The rule in words."""
     place = lambda t: f"a {TYPES[t]} account" if t in ("checking", "savings", "investment") else f"a {TYPES[t]}" if t in ("credit", "loan") else "cash" if t else "any of my accounts"
@@ -34,7 +52,7 @@ def find(conn, d=None, again=False):
     insert = d.insert if d else lambda t, **v: plain_insert(conn, t, **v)
     update = d.update if d else lambda t, i, **v: plain_update(conn, t, i, **v)
     known = {(q["a_id"], q["b_id"]): q for q in rows(conn, "SELECT * FROM question WHERE kind='transfer'")}
-    live = rows(conn, "SELECT i.id, i.date, i.amount, i.currency, i.merchant, i.account_id, i.status, a.type FROM item i JOIN account a ON a.id=i.account_id WHERE i.status IN ('unconfirmed','confirmed') AND i.pair_id IS NULL")
+    live = rows(conn, "SELECT i.id, i.date, i.amount, i.currency, i.merchant, i.account_id, i.status, a.type, a.name account FROM item i JOIN account a ON a.id=i.account_id WHERE i.status IN ('unconfirmed','confirmed') AND i.pair_id IS NULL")
     here = {i["id"] for i in live}
     for k, q in known.items():                                  # one side was rejected or read anew since
         if q["status"] == "open" and not set(k) <= here:
@@ -73,8 +91,9 @@ def find(conn, d=None, again=False):
                 update("question", old["id"], status="open", reason=reason, rule_id=rule["id"])
             for i in (out, arrive):
                 now = one(conn, "SELECT category, json_extract(basis,'$.category') by_ FROM item WHERE id=?", i["id"])
-                if i["status"] == "unconfirmed" and now["by_"] != "user" and now["category"] != rule["category"] and table.get(rule["category"]) == "transfer":
-                    update("item", i["id"], category=rule["category"])
+                new = side(table, rule["category"], arrive["account"], i is arrive)
+                if i["status"] == "unconfirmed" and now["by_"] != "user" and now["category"] != new and table.get(new) in ("transfer", "debt"):
+                    update("item", i["id"], category=new)
     if again:
         for k in open_ - kept:
             update("question", known[k]["id"], status="gone")
@@ -88,11 +107,26 @@ def overview(conn):
 
 
 def check(conn, values):
-    if kinds(conn).get(values["category"]) != "transfer":
+    kind = kinds(conn).get(values["category"])
+    if kind == "debt" and values["to_type"] != "loan":
+        raise Conflict("A debt payment has to arrive in a loan. Choose “A loan” for where it arrives.")
+    if kind not in ("transfer", "debt"):
         raise Conflict("Choose a category that counts as a transfer. Otherwise the same money would count twice.")
     if values["from_type"] and values["from_type"] == values["to_type"] == "credit":
         raise Conflict("Money can’t be moved from one card to another this way.")
     return values | {"words": ", ".join(words_of(values["words"]))}
+
+
+def covered(conn):
+    """{loan account id: [days a payment to it arrived]} where the payment itself counts as money out.
+
+    What the loan charges in between, such as interest, is part of the next payment and isn't counted again.
+    """
+    out = {}
+    for r in rows(conn, "SELECT b.account_id, b.date FROM question q JOIN item a ON a.id=q.a_id JOIN item b ON b.id=q.b_id JOIN account t ON t.id=b.account_id JOIN category c ON c.name=a.category "
+                  "WHERE q.kind='transfer' AND q.status IN ('open','yes') AND t.type='loan' AND c.kind='debt' ORDER BY b.date"):
+        out.setdefault(r["account_id"], []).append(r["date"])
+    return out
 
 
 # Where the money went

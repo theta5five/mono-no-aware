@@ -249,12 +249,13 @@ def answer_one(conn, d, question_id, yes):
         refresh(conn, a["id"], d)
     elif yes:
         table = kinds(conn)
+        loan = one(conn, "SELECT 1 x FROM account WHERE id=? AND type='loan'", b["account_id"])
         for me, other in ((a, b), (b, a)):
-            d.update("item", me["id"], pair_id=other["id"], category=one(conn, "SELECT category c FROM item WHERE id=?", me["id"])["c"] if table.get(me["category"]) == "transfer" else "Between my accounts",
+            d.update("item", me["id"], pair_id=other["id"], category=one(conn, "SELECT category c FROM item WHERE id=?", me["id"])["c"] if table.get(me["category"]) == "transfer" or (me is a and loan and table.get(me["category"]) == "debt") else "Between my accounts",
                      basis=json.dumps({**me["basis"], "category": "user"}))
     else:
         for i in (a, b):
-            if i["status"] == "unconfirmed" and kinds(conn).get(i["category"]) == "transfer":
+            if i["status"] == "unconfirmed" and kinds(conn).get(i["category"]) in ("transfer", "debt") and i["basis"].get("category") != "user":
                 d.update("item", i["id"], category=UNKNOWN)
 
 

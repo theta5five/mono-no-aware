@@ -82,6 +82,8 @@ Rules > Transfers lists the rules that pair money leaving one account with the s
 
 When the other side isn't an account here, such as a retirement plan, a category rule recognizes the name instead. Those are listed on the same page.
 
+**Loan payments.** Money that arrives in a loan account is found by the transfer rule "Paying my loan". Where it left, it counts as a debt payment: "Debt payments" goes by the loan's name, such as Car loan or Mortgage. Where it arrives, it is only money moved. Interest and fees the loan charges in the 45 days before a payment are part of that payment, so they aren't counted a second time. In Review > Transfers you can choose another category for a group or a single one, which also settles it. With "Between my accounts", the payment isn't spending, and the loan's interest and fees are.
+
 **Put aside from everyday money**, in Where it stands, adds up what moved out of checking per month and by how soon it could be used again. Between two accounts here, the account's level counts. Otherwise the category's does, set in Categories ("Money put aside"). Transfers that left without arriving anywhere known are shown apart, so you can give them a category.
 
 ## Regular payments and paychecks
@@ -91,6 +93,9 @@ Rules > Regular holds rules for one payment or paycheck that keeps coming back. 
 - **One for each day it is due.** The rule picks the transaction that fits best. Anything beyond that isn't counted along: you say whether it is regular, a bonus, a correction or neither.
 - **Another amount than usual** is still found near a payday, but you are asked, even when the rule settles the usual ones.
 - **Paycheck stubs prove it.** When a stub's net pay is exactly the deposit, up to 5 days before or 14 days after its pay date, that settles the question. A stub that names another employer you've entered isn't used. If the amounts differ, both are shown.
+- **A check cashed late.** Choose the payday it was for, on the deposit's own page or in the rule. Its date stays the day it arrived, so don't change the date for this.
+- **The month it counts for.** A paycheck counts for the month most workdays of its pay period are in, as set under Time. Without a pay period, the month of its payday counts. The ledger, Plan and Where it stands go by that month, and the ledger notes "for 2024-12" beside the date. Balances, and the ledger's cash view, keep the day the money arrived.
+- **Bonuses and corrections.** The rule asks only about amounts near the usual ones. Any other deposit with the same words is listed below the paydays, where you can say it was a bonus or a correction. Its own page offers the same. A correction can be given a payday too.
 - **Employers** are listed below the rules, with paychecks, bonuses and corrections for each year.
 
 Pay that comes twice a month is proposed by itself after about eight months of it. Nothing changes until you accept. What is due next shows under Coming up, and the forecast uses it.
@@ -318,7 +323,7 @@ The kind of table comes from its title first, then its column names. Rows in sum
 
 **A balance printed twice.** In a scanned statement one copy of a balance may be misread, such as 62.73 for 362.73. When the rows miss it, the app looks where else the statement prints that balance. It takes the other copy only if that differs by one digit and the rows lead to it exactly, and says so under "Why, and what else it could be".
 
-**Loans.** When a table splits a payment into principal and interest, the whole payment comes into the loan's account and the interest (and any fee) goes out of it as an entry of its own. So the payment matches the money that left your other account, only the interest counts as a cost, and what is owed goes down by the principal.
+**Loans.** When a table splits a payment into principal and interest, the whole payment comes into the loan's account and the interest (and any fee) goes out of it as an entry of its own. So the payment matches the money that left your other account, and what is owed goes down by the principal.
 
 **Statements from the same bank** tend to look alike. When one doesn't prove itself, the app looks for the headings of that bank's other statements that do, those you corrected first, and tries their columns. The table may stand elsewhere on the page and have more or fewer rows. The result is used only if it makes the statement add up, or finds rows where there were none and nothing speaks against them. The table then says which statement it was laid out like. After you correct a statement, its page offers to read the bank's others that don't add up yet the same way.
 

@@ -265,6 +265,7 @@ class Check(BaseModel):
 class Answers(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=5000)
     yes: bool
+    category: str | None = Field(None, max_length=60)
 
 
 class TransferRule(BaseModel):
@@ -332,6 +333,7 @@ class Regular(BaseModel):
 class RegularAnswer(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=2000)
     said: Literal["yes", "no", "bonus", "correction"] | None
+    due: str | None = Field(None, pattern=DAY)      # the payday it was for
 
 
 class Skip(BaseModel):
@@ -1172,7 +1174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ids = list(dict.fromkeys(body.ids))
         if any((one(conn, "SELECT kind FROM question WHERE id=?", i) or {}).get("kind") != "transfer" for i in ids):
             raise HTTPException(404, "Not found.")
-        check.answer(conn, ids, body.yes)
+        check.answer(conn, ids, body.yes, body.category)
         return {"ok": True}
 
     @app.get("/api/transfer-rules")
@@ -1630,8 +1632,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Which of these it was: the regular one, a bonus, a correction, or nothing to do with it. None takes the answer back."""
         e, items = one_regular(conn, rule_id), [review.get_item(conn, i) for i in dict.fromkeys(body.ids)]
         said = {"yes": "is the regular one", "no": "isn't part of it", "bonus": "is a bonus", "correction": "is a correction", None: "to be asked again"}[body.said]
-        with decide(conn, "rule", f"{e['name']}: {items[0]['date'] if len(items) == 1 else f'{len(items)} items'} {said}") as d:
-            regular.answer(conn, d, rule_id, [i["id"] for i in items], body.said)
+        with decide(conn, "rule", f"{e['name']}: {items[0]['date'] if len(items) == 1 else f'{len(items)} items'} {said}{f' for {body.due}' if body.due else ''}") as d:
+            regular.answer(conn, d, rule_id, [i["id"] for i in items], body.said, body.due)
             rules.recategorise(conn, d)
         return {"ok": True}
 

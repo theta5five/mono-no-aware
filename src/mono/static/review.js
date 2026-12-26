@@ -160,7 +160,7 @@ async function itemDesk(app, q, _, id) {
   out.push(h('div', { class: 'head' }, h('h1', {}, i.merchant), amt(i.amount, i.currency, trustOf(i)), kindTag(i.kind),
     ['rejected', 'merged'].includes(i.status) && h('span', { class: 'sub' }, i.status === 'rejected' ? 'Rejected' : 'Merged into another item')))
   const settled = ['user', 'rule'].includes(i.basis.category)
-  if (b.regular) out.push(regularPart(app, b.regular))
+  if (b.regular) out.push(regularPart(app, b.regular, i))
   if (!ro) out.push(h('div', { class: 'twobars states' },
     h('p', {}, h('b', { class: 'ink' }, 'Amount and date: '), i.status === 'confirmed' ? h('span', { class: 'goodtext' }, '✓ confirmed by you') : i.accepted ? [h('span', { class: 'goodtext' }, '✓ proven'), h('span', { class: 'sub' }, `. ${i.accepted}.`)] : h('span', { class: 'sub' }, 'not on a bank statement yet, so nothing proves it')),
     h('p', {}, h('b', { class: 'ink' }, 'Category: '), settled ? h('span', { class: 'goodtext' }, i.basis.category === 'user' ? '✓ checked by you' : '✓ settled by your rule') : h('span', { class: 'warn' }, i.category === 'Uncategorised' ? 'none yet' : 'suggested, not checked'), ' ',

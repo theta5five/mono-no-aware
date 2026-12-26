@@ -182,3 +182,64 @@ def test_a_category_says_how_soon_its_money_is_back(app):
     app.ok("/api/categories", {"name": "Boat", "kind": "saving", "need": "", "parent": None, "access": "term"})
     boat = next(c for c in app.get("/api/status").json()["categories"] if c["name"] == "Boat")
     assert boat["access"] == "term"
+
+
+@pytest.fixture
+def loan(app, two):
+    app.ok("/api/accounts", {"name": "Auto Loan", "type": "loan"})
+    lent = next(a["id"] for a in app.get("/api/accounts").json() if a["name"] == "Auto Loan")
+    app.send_file("s.csv", HEAD + "".join(line(n, "TRANSFER TO LOAN", "-475.00") for n in (100, 130)), account_id=two[1])
+    app.send_file("l.csv", HEAD + "".join(line(n, "REGULAR PAYMENT", "475.00") + line(n, "INTEREST CHARGE", "-9.00") for n in (100, 130)) + line(60, "INTEREST CHARGE", "-1.00"), account_id=lent)
+    return lent
+
+
+def spent(app):
+    return app.get("/api/ledger", params={"level": "category"}).json()
+
+
+def test_paying_a_loan_is_a_debt_payment_and_its_interest_counts_once(app, loan):
+    (w,) = app.get("/api/check").json()["transfers"]
+    assert (w["from"], w["to"], w["rule"], w["category"], w["kind"], w["to_type"], w["count"]) == ("Rainy day", "Auto Loan", "Paying my loan", "Car loan", "debt", "loan", 2)
+    assert {p["b"]["category"] for p in w["pairs"]} == {"Between my accounts"}
+    s = spent(app)
+    assert s["summary"]["out"] == 95100 and s["summary"]["in"] == 0                         # two payments, and the interest no payment covers
+    assert {r["category"]: r["total"] for r in s["rows"] if r["kind"] == "debt"} == {"Car loan": -95000}
+    ids = [p["id"] for p in w["pairs"]]
+    app.ok("/api/transfers", {"ids": ids[:1], "yes": True})
+    app.ok("/api/transfers", {"ids": ids[1:], "yes": True, "category": "Personal loan"})
+    by = {}
+    for i in app.items():
+        by.setdefault(i["category"], []).append(i["amount"])
+    assert by["Car loan"] == by["Personal loan"] == [-47500] and by["Between my accounts"] == [47500, 47500] and spent(app)["summary"]["out"] == 95100
+    app.post(f"/api/decisions/{app.get('/api/decisions').json()[0]['id']}/undo")
+    assert app.get("/api/check").json()["transfers"][0]["count"] == 1
+
+
+def test_a_loan_payment_can_stay_only_a_transfer(app, loan):
+    ids = [p["id"] for p in app.get("/api/check").json()["transfers"][0]["pairs"]]
+    assert app.post("/api/transfers", json={"ids": ids, "yes": True, "category": "Groceries"}).status_code == 409
+    app.ok("/api/transfers", {"ids": ids, "yes": True, "category": "Between my accounts"})
+    assert spent(app)["summary"]["out"] == 1900                                              # then what the loan charges is what it cost
+
+
+def test_not_a_loan_payment_after_all(app, loan):
+    ids = [p["id"] for p in app.get("/api/check").json()["transfers"][0]["pairs"]]
+    app.ok("/api/transfers", {"ids": ids, "yes": False})
+    assert app.get("/api/check").json()["transfers"] == [] and "Car loan" not in {i["category"] for i in app.items()}
+
+
+def test_a_debt_payment_has_to_arrive_in_a_loan(app, two):
+    move(app, two, 100)
+    (w,) = app.get("/api/check").json()["transfers"]
+    assert app.post("/api/transfers", json={"ids": [w["pairs"][0]["id"]], "yes": True, "category": "Car loan"}).status_code == 409
+    assert app.post("/api/transfer-rules", json={"name": "Bad", "to_type": "savings", "category": "Car loan"}).status_code == 409
+    assert app.post("/api/transfer-rules", json={"name": "Good", "to_type": "loan", "category": "Car loan"}).status_code == 200
+
+
+def test_an_upgrade_asks_about_open_loan_payments_as_payments(app, loan, settings):
+    from mono import db
+    conn = db.connect(settings.db_path)
+    conn.executescript("DELETE FROM transfer_rule WHERE name='Paying my loan'; UPDATE transfer_rule SET position=2 WHERE id=2; UPDATE question SET rule_id=2; UPDATE item SET category='Between my accounts' WHERE category='Car loan'; ALTER TABLE regular_answer DROP COLUMN due; PRAGMA user_version=19;")
+    db.migrate(conn)
+    (w,) = app.get("/api/check").json()["transfers"]
+    assert (w["rule"], w["category"], w["count"]) == ("Paying my loan", "Car loan", 2)
