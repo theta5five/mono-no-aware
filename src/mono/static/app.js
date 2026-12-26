@@ -4,15 +4,16 @@ import { rulesView, ruleView } from './rules.js'
 import { addToQueue, addView, dropped, uploading } from './upload.js'
 import { readRuleView } from './reading.js'
 import { cryptoView } from './crypto.js'
+import { investmentsView } from './investments.js'
 import { aheadView } from './ahead.js'
 import { planView } from './plan.js'
 import { standingView } from './standing.js'
-import { sortKey, sortView } from './sort.js'
-import { move, nextUp, openItem, reviewView } from './review.js'
+import { checkKey, checkView } from './check.js'
+import { move, nextUp, openItem } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
-const VIEWS = { review: ['Review', reviewView], sort: ['One by one', sortView], standing: ['Where it stands', standingView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
-  forecast: ['Forecast', forecastView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], places: ['Places', placesView],
+const VIEWS = { review: ['Review', checkView], standing: ['Where it stands', standingView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
+  forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], places: ['Places', placesView],
   documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], readrule: [null, readRuleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 
@@ -45,7 +46,7 @@ const app = {
       toast(said, last && { label: 'Undo', run: () => app.undo(last.id) })
     } catch (e) { app.fail(e) }
   },
-  async undo(id) { try { await post(`/decisions/${id}/undo`); arg = null; await app.refresh(); toast('Undone') } catch (e) { app.fail(e) } },
+  async undo(id) { try { await post(`/decisions/${id}/undo`); if (view === 'review') arg = null; await app.refresh(); toast('Undone') } catch (e) { app.fail(e) } },
   addFiles: () => $('#files').click(),
   addFolder: () => $('#folder').click(),
   progress() { $('#add').textContent = uploading() ? `Adding ${uploading()}` : 'Add files'; if (view === 'add') app.redraw() },
@@ -55,7 +56,7 @@ const app = {
 function drawNav() {
   const hidden = k => k === 'places' && !app.status.prefs.location
   $('#owner').textContent = app.status.owner; $('#add').textContent = uploading() ? `Adding ${uploading()}` : 'Add files'
-  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([k, v]) => v[0] && !hidden(k)).map(([k, [label]]) => h('button', { 'aria-current': k === view && 'page', onclick: () => app.go(k) }, label, k === 'review' && app.status.waiting > 0 && h('span', { class: 'n', title: 'waiting for you' }, app.status.waiting), k === 'sort' && app.status.to_sort > 0 && h('span', { class: 'n', title: 'need a category' }, app.status.to_sort))))
+  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([k, v]) => v[0] && !hidden(k)).map(([k, [label]]) => h('button', { 'aria-current': k === view && 'page', onclick: () => app.go(k) }, label, k === 'review' && app.status.new + app.status.look > 0 && h('span', { class: 'n', title: `${app.status.new} new to check, ${app.status.look} need a look` }, app.status.new + app.status.look))))
 }
 
 // Uploads
@@ -102,8 +103,7 @@ addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || $('#dialog').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return
   if (e.key === '/') { e.preventDefault(); line.value = '/'; line.focus(); return drawMenu() }
   if (view === 'ledger' && '[]'.includes(e.key) && stepLevel(e.key === ']' ? 1 : -1)) return app.redraw()
-  if (view === 'sort') return sortKey(e)
-  if (view !== 'review') return
+  if (view !== 'review' || checkKey(e)) return
   if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if ('csx'.includes(e.key)) $(`.open [data-key=${e.key}]:not([disabled])`)?.click()
 })
 

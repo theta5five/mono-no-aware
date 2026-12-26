@@ -9,7 +9,7 @@ from pathlib import Path
 MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
           "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count",
-          "expectation", "prediction", "budget", "goal", "asset_value", "detail", "shop_choice"}
+          "expectation", "prediction", "budget", "goal", "asset_value", "detail", "shop_choice", "region", "holding", "trade", "tracker_name", "coin_choice", "transfer_rule"}
 
 
 def now() -> str:
@@ -49,6 +49,12 @@ def migrate(conn, backups=None):
             if version < 3:
                 categories.seed(conn)
             starters.seed(conn)
+            rules.recategorise(conn)
+    elif version < 16:
+        from . import rules, starters, transfers
+        with transaction(conn):
+            starters.seed(conn, later=True)
+            transfers.find(conn, again=True)
             rules.recategorise(conn)
 
 
@@ -126,6 +132,9 @@ def undo(conn, decision_id):
         changes = json.loads(dec["changes"])
         for c in changes:
             row = one(conn, f"SELECT * FROM {c['table']} WHERE id=?", c["id"])
+            if row and c["table"] == "source" and c["before"] and c["after"]:       # a later reading fills in the rest of the row, so only what was decided counts
+                decided = {k for k, v in c["after"].items() if v != c["before"].get(k)}
+                c["before"], c["after"] = ({k: v for k, v in c[s].items() if k in decided or k == "id"} for s in ("before", "after"))
             # A newer version of the app may have added columns since. Only what the decision saw is compared.
             if (row and {k: v for k, v in row.items() if k in (c["after"] or {})}) != c["after"]:
                 raise Conflict("Something here changed after that decision. Undo the later decision first.")

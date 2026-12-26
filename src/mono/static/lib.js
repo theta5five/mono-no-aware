@@ -38,7 +38,7 @@ export const post = (path, body = {}) => api(path, { method: 'POST', body })
 export const plain = (cents, currency = 'USD') => {
   try { return (cents / 100).toLocaleString(undefined, { style: 'currency', currency }) } catch { return (cents / 100).toFixed(2) + ' ' + currency }
 }
-const SAYS = { ink: 'taken as true', pencil: 'not confirmed yet', guess: 'estimate' }
+const SAYS = { ink: 'amount proven', pencil: 'amount not proven yet', guess: 'estimate' }
 export const amt = (cents, currency, trust = 'pencil') =>
   cents == null ? h('span', { class: 'sub' }, 'unknown') : h('span', { class: `amt ${trust}`, title: SAYS[trust] }, plain(cents, currency))
 export const trustOf = row => row.approx ? 'guess' : row.true || row.status === 'confirmed' ? 'ink' : 'pencil'

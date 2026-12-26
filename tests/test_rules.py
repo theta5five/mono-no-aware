@@ -170,15 +170,15 @@ def test_unusual_amounts_wait_for_an_answer_and_then_teach(app, checking):
 def test_documents_are_badged(app, checking):
     badge = lambda name: next((s["badge"], s["badge_says"]) for s in app.get("/api/sources").json() if s["name"] == name)
     app.send_file("a.csv", HEAD + "01/03/2026,A B,-5.00\n01/04/2026,C D,-6.00\n")
-    assert badge("a.csv") == ("review", "Choose account")
+    assert badge("a.csv") == ("review", "Which account?")
     app.patch("/api/sources/1", json={"account_id": checking})
-    assert badge("a.csv") == ("review", "2 to check")
+    assert badge("a.csv") == ("review", "Not proven yet")
     app.patch("/api/sources/1", json={"trusted": True})
-    assert badge("a.csv") == ("pass", "Passed")
+    assert badge("a.csv") == ("pass", "Read correctly")
     app.send_file("s.txt", "Statement period 12/28/2025 to 01/27/2026\nBeginning balance $100.00\nEnding balance $50.00\n01/02 SHOP 20.00 DR\n01/03 CAFE 5.00 DR\n", account_id=checking)
-    assert badge("s.txt") == ("fail", "Doesn't add up")
+    assert badge("s.txt") == ("fail", "Doesn’t add up")
     app.send_file("x.pdf", b"%PDF-1.4 nope")
-    assert badge("x.pdf") == ("fail", "Couldn't be read")
+    assert badge("x.pdf") == ("fail", "Couldn’t be read")
 
 
 def test_words_read_naturally():

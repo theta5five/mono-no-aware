@@ -15,11 +15,12 @@ export const badge = (state, text) => h('span', { class: `badge ${state}` }, { p
 
 let tab = 'category'
 export const openTab = t => { tab = t }
-const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
+const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['transfers', 'Transfers'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
 export async function rulesView(app, arg) {
   if (arg?.tab) { tab = arg.tab; shopWord = arg.find || ''; delete arg.tab }
   if (tab === 'reading') return readingView(app, tabs(app))
   if (tab === 'shops') return shopsView(app, tabs(app))
+  if (tab === 'transfers') return transfersView(app)
   const every = await api('/rules'), list = every.filter(r => !r.starter), starters = every.filter(r => r.starter)
   const act = (path, body, said) => app.act(() => post(`/rules/${path}`, body), said)
   return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabs(app), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),
@@ -33,6 +34,32 @@ export async function rulesView(app, arg) {
         h('button', { onclick: () => app.act(() => api(`/rules/${r.id}`, { method: 'DELETE' }), `Deleted ${r.name}`) }, 'Delete'))))
       : h('div', { class: 'empty' }, h('h1', {}, 'No rules yet'), h('p', {}, 'Only the starter rules below are at work. Start your own here, or tick some transactions in the Ledger and choose “Make a rule”. The app then works out conditions that fit those and nothing else.')),
     starterList(app, starters, act)]
+}
+
+const ACCOUNTS = [['checking', 'A checking account'], ['savings', 'A savings account'], ['cash', 'Cash'], ['credit', 'A credit card'], ['loan', 'A loan'], ['investment', 'An investment account']].map(([id, name]) => ({ id, name }))
+/** The rules that pair money leaving one account with money arriving in another, and the category rules for the rest. */
+async function transfersView(app) {
+  const [list, every] = await Promise.all([api('/transfer-rules'), api('/rules')]), kind = Object.fromEntries(app.status.categories.map(c => [c.name, c.kind])), others = every.filter(r => ['transfer', 'saving'].includes(kind[r.category]) && (!r.starter || r.used || r.enabled))
+  const save = (r, patch, said) => app.act(() => api(`/transfer-rules/${r.id}`, { method: 'PUT', body: Object.fromEntries(['name', 'from_type', 'to_type', 'days', 'words', 'category', 'decides', 'enabled'].map(k => [k, k in patch ? patch[k] : ['decides', 'enabled'].includes(k) ? !!r[k] : r[k]])) }), said)
+  const form = r => {
+    const f = { name: h('input', { required: true, maxlength: 80, value: r?.name || '' }), from: pick(ACCOUNTS, r?.from_type || '', 'Any of my accounts'), to: pick(ACCOUNTS, r?.to_type || '', 'Any other of my accounts'), days: h('input', { type: 'number', min: 0, max: 14, required: true, value: r?.days ?? 5 }), words: h('input', { value: r?.words || '', placeholder: 'transfer, xfer' }),
+      cat: pick(app.status.categories.filter(c => c.kind === 'transfer').map(c => c.name), r?.category || 'Between my accounts') }
+    ask(r ? `Change ${r.name}` : 'New transfer rule', [h('p', {}, 'It looks for the same amount leaving one of your accounts and arriving in another.'), h('div', { class: 'fields' }, field('Name', 't-n', f.name), field('Leaves', 't-f', f.from), field('Arrives in', 't-t', f.to), field('Days apart', 't-d', f.days), field('Needs a word', 't-w', f.words), field('Category', 't-c', f.cat)),
+      h('p', { class: 'sub' }, 'Words are separated by commas, and one of them has to be in either name. Without words, the amount and days are enough.')], 'Save', async () => {
+      const body = { name: f.name.value.trim(), from_type: f.from.value || null, to_type: f.to.value || null, days: +f.days.value, words: f.words.value, category: f.cat.value, decides: !!r?.decides, enabled: r ? !!r.enabled : true }
+      await api(r ? `/transfer-rules/${r.id}` : '/transfer-rules', { method: r ? 'PUT' : 'POST', body }); await app.refresh(); toast('Saved. Transfers were looked for again')
+    })
+  }
+  return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabs(app), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => form() }, 'New transfer rule')),
+    h('p', { class: 'sub' }, 'These find money that only moved between your own accounts. The first one that fits wins. What you already answered stays as it is.'),
+    list.map(r => h('article', { class: `rule two-col ${r.enabled ? '' : 'idle'}` }, h('div', {}, h('h2', {}, h('button', { class: 'link', onclick: () => form(r) }, r.name)), h('p', {}, `${r.says}. Category: `, h('b', { class: 'ink' }, r.category), '.'),
+      h('div', { class: 'head counts' }, r.yes > 0 && badge('pass', `${r.yes} you agreed with`), r.open > 0 && (r.decides ? badge('pass', `${r.open} settled by it`) : h('button', { class: 'plainbtn', onclick: () => app.go('review', { tab: 'transfers' }) }, badge('review', `${r.open} waiting for you`))), !r.open && !r.yes && h('span', { class: 'sub' }, r.enabled ? 'Has found none' : 'Off'))),
+      h('div', { class: 'ruleacts' }, h('label', {}, h('input', { type: 'checkbox', checked: !!r.enabled, onchange: e => save(r, { enabled: e.target.checked }, e.target.checked ? 'Rule on' : 'Rule off') }), ' On'),
+        h('label', { title: 'On: what it finds counts as checked. Off: you are asked in Review' }, h('input', { type: 'checkbox', checked: !!r.decides, onchange: e => save(r, { decides: e.target.checked }, e.target.checked ? 'It settles what it finds' : 'You are asked again') }), ' Settle without asking'),
+        h('button', { onclick: () => form(r) }, 'Edit'), h('button', { onclick: () => app.act(() => api(`/transfer-rules/${r.id}`, { method: 'DELETE' }), `Deleted ${r.name}`) }, 'Delete')))),
+    h('section', {}, h('h2', {}, 'When only one side is here'), h('p', { class: 'sub' }, 'Money to or from a place that isn’t one of your accounts is recognized by its name, with ordinary category rules. These give a category that counts as a transfer or as saving.'),
+      h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['On', 'If', 'Then', 'Used'].map((x, n) => h('th', { class: n === 3 && 'r' }, x)))), h('tbody', {}, others.sort((a, b) => a.starter - b.starter || b.used - a.used).map(r => h('tr', { class: r.enabled ? '' : 'idle' },
+        h('td', {}, h('input', { type: 'checkbox', 'aria-label': `${r.name} on`, checked: !!r.enabled, onchange: e => app.act(() => post(`/rules/${r.id}/enabled`, { yes: e.target.checked }), e.target.checked ? 'Rule on' : 'Rule off') })), h('td', {}, r.words), h('td', {}, h('button', { class: 'link', onclick: () => app.go('rule', { id: r.id }) }, r.category)), h('td', { class: 'r' }, r.starter ? r.used : r.belongs + r.matches)))))))]
 }
 
 let showStarters = false, starterWord = ''

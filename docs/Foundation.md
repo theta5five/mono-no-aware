@@ -57,7 +57,7 @@ Each has a number so it can be referred to. The last column names tests that fai
 | | Principle | From | Checked by |
 |---|---|---|---|
 | F1 | **Nothing is true by itself.** It takes your confirmation, balances that prove it, or a document you vouched for. A conflict takes it back. Confirming mainly means nothing was assumed: a guessed category or a prediction is never treated as fact. Where statements in a row agree, the amounts and dates are taken as true and checking turns to catching errors. | You, 30 July, 16 and 20 December | `test_nothing_is_confirmed_by_importing`, `test_a_conflict_takes_acceptance_back` |
-| F2 | **Everything leads back to its source**, including what you typed, down to the box on the page it was read from. | Chat, 7 August; You, 20 December | `test_graph_runs_one_way_from_file_to_item`, `test_the_page_shows_its_tables_and_what_was_read` |
+| F2 | **Everything leads back to its source**, including what you typed, down to the box on the page it was read from. | Chat, 7 August; You, 20 December | `test_graph_runs_one_way_from_file_to_item`, `test_the_page_shows_its_tables_and_what_was_read`, `test_the_page_says_what_was_pulled_from_each_table` |
 | F3 | **What a source said is never rewritten.** Corrections are added beside it. | You, 5 August | `test_gap_is_explained_and_a_correction_lasts` |
 | F4 | **Copies of one original aren't extra proof**, though they can help read it. | You, 1 August | `test_copies_of_a_receipt_are_one_source` |
 | F5 | **Alike isn't the same.** A match is a proposal with a reason, and can be undone. | You, 1 August | `test_unclear_duplicate_is_held_then_merged_and_undone`, `test_wrong_match_can_be_split` |
@@ -77,7 +77,7 @@ Each has a number so it can be referred to. The last column names tests that fai
 | | Principle | From | Checked by |
 |---|---|---|---|
 | F11 | **You decide, and can take it back.** Nothing you confirmed changes silently. | You, 30 July | `test_confirmed_values_survive_new_documents`, `test_undo_refuses_when_later_decisions_depend_on_it` |
-| F12 | **Every rule can be seen and changed.** That includes the category remembered for a name, and how a document's tables are read. | You, 17 and 20 December | `test_every_suggestion_says_where_it_came_from`, `test_starters_can_be_changed_switched_off_and_undone`, `test_a_general_name_is_not_remembered_and_what_is_remembered_can_be_changed` |
+| F12 | **Every rule can be seen and changed.** That includes the category remembered for a name, and how a document's tables are read. | You, 17 and 20 December | `test_every_suggestion_says_where_it_came_from`, `test_starters_can_be_changed_switched_off_and_undone`, `test_a_general_name_is_not_remembered_and_what_is_remembered_can_be_changed`, `test_one_corrected_column_changes_the_reading_and_the_other_guesses` |
 | F13 | **One decision can cover many things**, after showing what it would touch. | You, 1 August | `test_one_choice_places_the_group`, `test_a_rule_that_breaks_statements_says_so_first_and_undo_marks_them_again` |
 | F14 | **Detail is layered, never required.** A total, its categories and its lines always add up to the same amount. | You, 30 July | `test_every_detail_level_adds_up`, `test_dividing_by_hand_adds_detail_and_can_be_taken_back` |
 

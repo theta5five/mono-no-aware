@@ -14,11 +14,11 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from .db import Conflict, insert, now, one, rows
 
 STABLE = {"USD", "USDC", "USDT", "DAI", "PYUSD", "GUSD", "USDP", "USDS"}
-MEANS = {"buy": "bought", "sell": "sold", "convert": "swapped for another coin", "income": "reward or interest", "spend": "used to pay", "receive": "moved in from my own wallet",
+MEANS = {"buy": "bought", "sell": "sold", "convert": "swapped for another coin", "income": "reward, interest or gift", "spend": "used to pay", "receive": "moved in from my own wallet",
          "send": "moved out to my own wallet", "upgrade": "the same coin under a new name", "ignore": "leave it out", "unknown": "not decided yet"}
 TYPES = {"buy": "buy", "advance trade buy": "buy", "advanced trade buy": "buy", "sell": "sell", "advance trade sell": "sell", "advanced trade sell": "sell", "convert": "convert",
          "credit card balance payment": "spend", "credit card reward": "income", "incentives rewards payout": "income", "reward income": "income", "rewards income": "income", "staking income": "income",
-         "inflation reward": "income", "learning reward": "income", "coinbase earn": "income", "interest payout": "income", "subscription rebate": "income", "retail eth2 deprecation": "upgrade",
+         "inflation reward": "income", "learning reward": "income", "coinbase earn": "income", "interest payout": "income", "subscription rebate": "income", "retail eth2 deprecation": "upgrade", "retail unstaking transfer": "upgrade", "retail staking transfer": "upgrade",
          "deposit": "receive", "withdrawal": "send", "exchange deposit": "send", "exchange withdrawal": "receive"}
 CATEGORY = "Crypto bought and sold"
 URL = "https://api.coinbase.com/v2/exchange-rates?currency=USD"
@@ -75,11 +75,13 @@ def store(conn, source_id, parsed):
     from .ingest.base import Claim
     conn.execute("DELETE FROM coin_move WHERE source_id=?", (source_id,))
     unknown = set()
+    said = choices(conn)
     for m in parsed.moves:
         c, t = coin(conn, m["coin"]), type_of(conn, m["type"])
+        ref = f"{m['ref']}:{c['symbol']}"
+        t = t | {"means": said.get(ref, t["means"])}
         if t["means"] == "unknown":
             unknown.add(t["name"])
-        ref = f"{m['ref']}:{c['symbol']}"
         insert(conn, "coin_move", source_id=source_id, coin_id=c["id"], type_id=t["id"], ref=ref, **{k: m[k] for k in ("at", "day", "quantity", "way", "price", "value", "fee", "other", "note", "line")})
         if not c["cash"]:
             continue
@@ -89,11 +91,16 @@ def store(conn, source_id, parsed):
         key = f"coinbase:{c['symbol']}"
         parsed.accounts.setdefault(key, {"name": f"{c['symbol']} at Coinbase", "type": "checking" if c["symbol"] == "USD" else "savings", "ref": key, "currency": "USD"})
         name, category = row_name(t["name"], t["means"], c["symbol"], m["other"], amount)
-        parsed.claims.append(Claim("bank", m["day"], amount, name, line_no=m["line"], part=0 if m["price"] else 1, account_key=key, extra={"fitid": ref, "category": category}))
+        parsed.claims.append(Claim("bank", m["day"], amount, name, line_no=m["line"], part=0 if m["price"] else 1, account_key=key, extra={"category": category} | ({} if "|" in ref else {"fitid": ref})))     # older files have no IDs to go by
     if not parsed.claims:
         parsed.kind = "coins"
     if unknown:
         parsed.note = " ".join(filter(None, [parsed.note, f"Say on the Crypto page what these mean: {', '.join(sorted(unknown))}."]))
+
+
+def choices(conn):
+    """{ref: means} for moves the user explained one by one."""
+    return {r["ref"]: r["means"] for r in rows(conn, "SELECT ref, means FROM coin_choice")}
 
 
 def row_name(written, means, symbol, other, amount):
@@ -110,14 +117,18 @@ def row_name(written, means, symbol, other, amount):
 # What is known
 
 def moves(conn, coin_id=None):
-    """Every move once, oldest first. One the user typed gives way to the same one in a file."""
+    """Every move once, oldest first. One the user typed gives way to the same one in a file, and a row without an ID (older files) to the one with."""
     found = rows(conn, "SELECT m.*, c.symbol, c.cash, t.name type, t.means, s.name source, s.kind='typed' typed, s.trusted FROM coin_move m JOIN coin c ON c.id=m.coin_id JOIN coin_type t ON t.id=m.type_id "
                  "JOIN source s ON s.id=m.source_id WHERE m.coin_id=? OR ? IS NULL ORDER BY m.at, m.id", coin_id, coin_id)
-    out, seen = [], set()
+    out, seen, said, exactly = [], set(), choices(conn), {}
     for m in found:
-        if m["ref"] in seen:
+        if not m["typed"] and "|" not in m["ref"]:
+            exactly.setdefault(m["coin_id"], []).append((datetime.fromisoformat(m["at"]), Decimal(m["quantity"])))
+    for m in found:
+        if m["ref"] in seen or ("|" in m["ref"] and any(abs((at - datetime.fromisoformat(m["at"])).total_seconds()) <= 2 and abs(q - Decimal(m["quantity"])) <= q / 10**6 for at, q in exactly.get(m["coin_id"], []))):
             continue
         seen.add(m["ref"])
+        m |= {"chosen": said.get(m["ref"]), "means": said.get(m["ref"], m["means"])}
         out.append(m | {"signed": signed(m)})
     filed = [m for m in out if not m["typed"]]
     near = lambda a, b: a["coin_id"] == b["coin_id"] and abs((date.fromisoformat(a["day"]) - date.fromisoformat(b["day"])).days) <= 1 and a["signed"] * b["signed"] > 0 and abs(a["signed"] - b["signed"]) <= abs(b["signed"]) / 200
@@ -174,11 +185,27 @@ def lots(every):
     """First in, first out. {symbol: {"lots": [[quantity, cost]], "unknown", "gains": {year: ...}, "income": {year: ...}}}
 
     Cost is what was paid, fees included, or what a reward was worth when it came. `unknown` counts coins
-    that went out without any record of coming in, so their cost isn't known.
+    that went out without any record of coming in, so their cost isn't known. Coins sent to the user's own
+    wallet are still theirs: they wait in "away" with their cost, and take it along when they come back.
     """
     out = {}
-    side = lambda s: out.setdefault(s, {"lots": [], "unknown": ZERO, "gains": {}, "income": {}})
+    side = lambda s: out.setdefault(s, {"lots": [], "unknown": ZERO, "gains": {}, "income": {}, "away": []})
     moving = {}
+
+    def take(pile, size):
+        """The oldest coins first: ([[quantity, cost]], how many were missing)."""
+        taken = []
+        while size and pile:
+            lot = pile[0]
+            use = min(size, lot[0])
+            part = None if lot[1] is None else lot[1] * use / lot[0]
+            taken.append([use, part])
+            if use == lot[0]:
+                pile.pop(0)
+            else:
+                lot[0], lot[1] = lot[0] - use, None if part is None else lot[1] - part
+            size -= use
+        return taken, size
     for m in sorted(every, key=lambda m: (m["at"], m["signed"] > 0)):
         here, size, value, year = side(m["symbol"]), abs(m["signed"]), Decimal(m["value"] or 0), m["day"][:4]
         if not size:
@@ -186,27 +213,22 @@ def lots(every):
         if m["signed"] > 0:
             if m["means"] == "upgrade" and moving.get("cost") is not None:
                 here["lots"] += moving.pop("cost")
+            elif m["means"] == "receive":                       # back from the own wallet; what it cost before that isn't in any file
+                back, more = take(here["away"], size)
+                here["lots"] += back + ([[more, None]] if more else [])
             else:
                 here["lots"].append([size, value if m["value"] else None])
             if m["means"] == "income":
                 here["income"][year] = here["income"].get(year, ZERO) + value
             continue
-        left, cost, taken, sure = size, ZERO, [], True
-        while left and here["lots"]:
-            lot = here["lots"][0]
-            use = min(left, lot[0])
-            part = None if lot[1] is None else lot[1] * use / lot[0]
-            taken.append([use, part])
-            sure, cost = sure and part is not None, cost + (part or ZERO)
-            if use == lot[0]:
-                here["lots"].pop(0)
-            else:
-                lot[0], lot[1] = lot[0] - use, None if part is None else lot[1] - part
-            left -= use
+        taken, left = take(here["lots"], size)
+        cost, sure = sum((p for _, p in taken if p is not None), ZERO), all(p is not None for _, p in taken)
         here["unknown"] += left
         if m["means"] == "upgrade":
             moving["cost"] = taken
-        elif m["means"] != "send":
+        elif m["means"] == "send":
+            here["away"] += taken + ([[left, None]] if left else [])
+        else:
             year_ = here["gains"].setdefault(year, {"gain": ZERO, "incomplete": False})
             if left or not sure:
                 year_["incomplete"] = True
@@ -255,12 +277,14 @@ def overview(conn, today=None):
         if filed and (not latest or filed["at"] > latest["at"]):
             latest = {"price": filed["price"], "at": filed["at"], "by": "file"}
         own = one(conn, "SELECT id, price, at FROM coin_price WHERE coin_id=? AND by='user' ORDER BY at DESC, id DESC LIMIT 1", c["id"])
-        worth = lambda p: cents(held * (Decimal(1) if c["cash"] else Decimal(p["price"]))) if p or c["cash"] else None
-        book = cost.get(c["symbol"], {"lots": [], "unknown": ZERO, "gains": {}, "income": {}})
+        book = cost.get(c["symbol"], {"lots": [], "unknown": ZERO, "gains": {}, "income": {}, "away": []})
+        away = ZERO if c["cash"] else sum((q for q, _ in book["away"]), ZERO)      # in the user's own wallet, and still theirs
+        worth = lambda p: cents((held + away) * (Decimal(1) if c["cash"] else Decimal(p["price"]))) if p or c["cash"] else None
+        every_lot = book["lots"] + ([] if c["cash"] else book["away"])
         have = sum((q for q, _ in book["lots"]), ZERO)
-        complete = have == held and not book["unknown"] and all(v is not None for _, v in book["lots"])
-        paid_for = cents(sum((v for _, v in book["lots"] if v is not None), ZERO))
-        coins.append({**c, "held": show(held), "counted": base and {"as_of": base["as_of"], "quantity": base["quantity"], "id": base["id"]}, "moves": len(mine), "first": mine[0]["day"] if mine else None,
+        complete = have == held and not book["unknown"] and all(v is not None for _, v in every_lot)
+        paid_for = cents(sum((v for _, v in every_lot if v is not None), ZERO))
+        coins.append({**c, "held": show(held), "away": show(away) if away else None, "counted": base and {"as_of": base["as_of"], "quantity": base["quantity"], "id": base["id"]}, "moves": len(mine), "first": mine[0]["day"] if mine else None,
                       "gaps": [{"from": s["from"], "to": s["to"], "gap": show(s["gap"])} for s in stretches(conn, c["id"], mine) if s["gap"]], "price": latest, "own_price": own, "worth": worth(latest), "own_worth": worth(own) if own else None,
                       "cost": paid_for, "complete": complete, "gain": worth(latest) - paid_for if complete and worth(latest) is not None else None,
                       "gains": [{"year": y, "gain": cents(g["gain"]), "incomplete": g["incomplete"]} for y, g in sorted(book["gains"].items(), reverse=True)],
@@ -268,7 +292,7 @@ def overview(conn, today=None):
                       "sure": bool(base) and all(sure(m) for m in mine if m["day"] > base["as_of"]), "rate": yearly_rate(mine, opening, today) if c["cash"] else None,
                       "account_id": (one(conn, "SELECT id FROM account WHERE external_ref=?", f"coinbase:{c['symbol']}") or {}).get("id")})
     plain = lambda m: {k: m[k] for k in ("id", "day", "symbol", "cash", "type", "means", "price", "fee", "note", "source", "source_id", "other")} | {
-        "quantity": show(m["signed"] or Decimal(m["quantity"])), "value": m["value"], "typed": bool(m["typed"]), "sure": sure(m), "paid_by": paying.get(m["id"])}
+        "quantity": show(m["signed"] or Decimal(m["quantity"])), "value": m["value"], "ref": m["ref"], "chosen": bool(m["chosen"]), "typed": bool(m["typed"]), "sure": sure(m), "paid_by": paying.get(m["id"])}
     for m in every:
         if m["means"] == "income":
             g = months.setdefault((m["day"][:7], m["symbol"], m["type"]), {"month": m["day"][:7], "symbol": m["symbol"], "cash": m["cash"], "type": m["type"], "quantity": ZERO, "value": ZERO, "rows": []})
@@ -277,7 +301,47 @@ def overview(conn, today=None):
             g["rows"].append(plain(m))
     types = rows(conn, "SELECT t.*, COUNT(m.id) used FROM coin_type t LEFT JOIN coin_move m ON m.type_id=t.id GROUP BY t.id ORDER BY t.means='unknown' DESC, t.name")
     return {"coins": coins, "rewards": [{**g, "quantity": show(g["quantity"]), "value": cents(g["value"]), "count": len(g["rows"])} for g in sorted(months.values(), key=lambda g: (g["month"], g["symbol"], g["type"]), reverse=True)],
-            "moves": [plain(m) for m in reversed(every) if m["means"] not in ("income", "ignore")], "types": types, "means": MEANS, "last_lookup": last_lookup(conn)}
+            "moves": [plain(m) for m in reversed(every) if m["means"] not in ("income", "ignore") or m["chosen"]], "types": types, "means": MEANS, "last_lookup": last_lookup(conn), "covers": covers(conn, every, today), "check": to_check(conn, every, types)}
+
+
+def covers(conn, every, today):
+    """How far the files go, and what the bank paid Coinbase or got from it since. Without them, what is held is what was held then."""
+    filed = [m["day"] for m in every if not m["typed"]]
+    if not filed:
+        return None
+    last, years = max(filed), {d[:4] for d in filed}
+    later = rows(conn, "SELECT id, date, merchant, amount FROM item WHERE status IN ('confirmed','unconfirmed') AND held_for IS NULL AND date>? AND merchant LIKE '%coinbase%' AND account_id NOT IN "
+                 "(SELECT id FROM account WHERE type='credit' OR external_ref LIKE 'coinbase:%') ORDER BY date", (date.fromisoformat(last) + timedelta(days=5)).isoformat())
+    return {"from": min(filed), "to": last, "old": (date.fromisoformat(today) - date.fromisoformat(last)).days > 45, "later": {"count": len(later), "amount": sum(i["amount"] for i in later)},
+            "years_missing": [str(y) for y in range(int(min(years)), int(last[:4])) if str(y) not in years]}
+
+
+SMALL = 5       # dollars: a coin that came in for less is a reward for watching a video, not worth a question
+
+
+def to_check(conn, every, types):
+    """What the files make doubtful, each with answers. Nothing changes until the user picks one."""
+    out = []
+    for m in every:                                             # one word for several things: from a stranger, from the own wallet, a gift
+        if m["type"].lower() in ("receive", "send") and not m["typed"] and not m["chosen"]:
+            if m["type"].lower() == "receive" and m["value"] and Decimal(m["value"]) < SMALL:
+                continue
+            way = "came from" if m["type"].lower() == "receive" else "went to"
+            answers = ["receive", "income", "buy"] if way == "came from" else ["send", "spend", "ignore"]
+            out.append({"kind": "move", "ref": m["ref"], "day": m["day"], "symbol": m["symbol"], "quantity": show(abs(Decimal(m["quantity"]))), "value": m["value"], "note": m["note"], "now": m["means"], "answers": answers,
+                        "says": f"{show(abs(Decimal(m['quantity'])))} {m['symbol']} {way} outside Coinbase on {m['day']}"})
+    # Rows left out that come in pairs, the same amount out of one coin and into another: the coin only changed its name.
+    for t in types:
+        if t["means"] not in ("ignore", "unknown"):
+            continue
+        mine, pairs = [m for m in every if m["type"] == t["name"]], set()
+        for a in mine:
+            for b in mine:
+                if a["way"] < 0 and b["id"] != a["id"] and b["way"] >= 0 and a["symbol"] != b["symbol"] and Decimal(a["quantity"]) == Decimal(b["quantity"]) and a["at"][:16] == b["at"][:16]:
+                    pairs.add((a["symbol"], b["symbol"], show(Decimal(a["quantity"]))))
+        if pairs:
+            out.append({"kind": "type", "type_id": t["id"], "name": t["name"], "now": t["means"], "answers": ["upgrade"], "says": f"“{t['name']}” is {'left out' if t['means'] == 'ignore' else 'not decided'}, but " + " and ".join(f"it turned {q} {a} into {b}" for a, b, q in sorted(pairs))})
+    return out
 
 
 # Prices

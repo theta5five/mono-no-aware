@@ -176,6 +176,7 @@ def overview(conn, today=None):
 
 def suggestions(conn, today=None):
     """Charges that repeat on a steady schedule and aren't expected yet. The user decides."""
+    from .closing import going
     from .forecast import recurring
     from .ledger import _items as books
     today = date.fromisoformat(today) if today else date.today()
@@ -186,7 +187,7 @@ def suggestions(conn, today=None):
     no = {r["key"] for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'repeat:%'")}
     for currency in {i["currency"] for i in found}:
         some = [i for i in found if i["currency"] == currency]
-        for r in recurring(some, max(date.fromisoformat(i["date"]) for i in some)):
+        for r in going(conn, recurring(some, max(date.fromisoformat(i["date"]) for i in some)), some):
             last = by_id[r["item_ids"][-1]]
             key = f"repeat:{merchant_key(r['merchant'])}:{'in' if r['amount'] > 0 else 'out'}{r['part']}"
             if key in no or any(answers(e, last) for e in mine):

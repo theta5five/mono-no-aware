@@ -39,11 +39,13 @@ def read_coinbase(table, at, text):
     signed, listed = any(m["minus"] for m in found), {m["coin"] for m in found}
     for m in list(found):
         swap = SWAP.search(m["note"])
-        swaps = re.search(r"convert|deprecat|upgrade|migrat", m["type"], re.I)
+        swaps = re.search(r"convert|deprecat|upgrade|migrat|stak\w* transfer", m["type"], re.I)
         if signed and (m["minus"] or swaps):
             m["way"] = -1 if m["minus"] else 1
         elif swaps and swap and swap[4].upper() == m["coin"] != swap[2].upper():
             m["way"] = 1                                        # this row is the side that came in
+        elif swaps and "stak" in m["type"].lower():             # nothing says which way it went
+            m["way"] = 0
         elif swaps:
             m["way"] = 1 if re.search(r"deprecat|upgrade|migrat", m["type"], re.I) and m["coin"] != "ETH2" else -1
         if not swap:
@@ -55,6 +57,14 @@ def read_coinbase(table, at, text):
         if coin != m["coin"] and not beside and (coin != "USD" or "USD" in listed):     # dollars straight from a bank never touch Coinbase
             leaves = m["way"] < 0 or re.match(r"sell|sold", m["type"], re.I) or (not m["way"] and re.match(r"sold", swap[0], re.I))
             found.append({**m, "ref": m["ref"], "coin": coin, "quantity": number(quantity), "price": None, "fee": None, "other": m["coin"], "way": 1 if leaves else -1})
+    # Two sides of one swap are told by their time. The note can be wrong: "Converted 500 USDC to 490.8 USDC", for XRP.
+    for m in found:
+        if re.search(r"convert", m["type"], re.I) and m["other"] in (None, m["coin"]):
+            sides = [o for o in found if o["type"] == m["type"] and o["coin"] != m["coin"] and o["way"] * m["way"] < 0 and abs((o["at"] - m["at"]).total_seconds()) <= 5]
+            if len({o["coin"] for o in sides}) == 1:
+                m["other"] = sides[0]["coin"]
+        if m["type"].lower() == "receive" and re.search(r"from coinbase (earn|rewards?|referral)", m["note"], re.I):
+            m["type"] = "Coinbase Earn"                         # a reward, unlike coins from somewhere else
     out.moves = [{**m, "at": m["at"].isoformat(), "day": m["at"].astimezone().date().isoformat()} for m in found]
     out.occurred_at = max((m["day"] for m in out.moves), default=None)
     out.note = f"{skipped} row(s) had no usable time, type or quantity." if skipped else None

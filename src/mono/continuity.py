@@ -33,6 +33,8 @@ def chain(conn, account_id, today=None, firm=None):
     if not stops:
         return []
     items = rows(conn, f"SELECT i.id, i.amount, i.status, i.approx, i.merchant, {POSTED} posted FROM item i WHERE {LIVE} AND account_id=?", account_id)
+    # What investments are worth changes without anything happening in the account.
+    moves_by_itself = one(conn, "SELECT type FROM account WHERE id=?", account_id)["type"] == "investment"
     out = []
     for a, b in zip(stops, stops[1:]):
         between = [i for i in items if a["as_of"] < i["posted"] <= b["as_of"]]
@@ -40,8 +42,36 @@ def chain(conn, account_id, today=None, firm=None):
         stated = a["basis"] == b["basis"] == "statement"
         gap = b["amount"] - expected
         out.append({"from": a, "to": b, "count": len(between), "moved": expected - a["amount"], "expected": expected, "gap": gap,
-                    "state": ("proven" if stated else "agrees") if gap == 0 else "gap" if stated else "estimate", "item_ids": [i["id"] for i in between]})
+                    "state": "market" if moves_by_itself else ("proven" if stated else "agrees") if gap == 0 else "gap" if stated else "estimate", "item_ids": [i["id"] for i in between]})
     return out
+
+
+def beside(conn, account_id, source_id, start, end):
+    """The statements right before and after one: does the last closing balance equal its opening, and its closing the next opening?
+
+    start and end: {as_of, amount}, start None when it isn't stated. Returns {before, after}, each None or
+    {source_id, name, as_of, amount, agrees, days}. agrees is None when the two don't meet, so a statement between them may be missing.
+    """
+    others = {}
+    for b in rows(conn, "SELECT b.source_id, b.as_of, b.amount, s.name FROM balance b JOIN source s ON s.id=b.source_id WHERE b.account_id=? AND b.source_id!=? AND b.basis='statement' AND b.status!='rejected' ORDER BY b.as_of, b.id", account_id, source_id):
+        others.setdefault(b["source_id"], []).append(b)
+    apart = lambda a, b: (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+    def judge(b, mine, days):
+        met = abs(days) <= 4
+        return {"source_id": b["source_id"], "name": b["name"], "as_of": b["as_of"], "amount": b["amount"], "days": days, "agrees": b["amount"] == mine["amount"] if met else None}
+
+    before = after = None
+    if start:
+        ends = [b[-1] for b in others.values() if b[-1]["as_of"] < end["as_of"] and apart(b[-1]["as_of"], start["as_of"]) >= -4]
+        if ends:                                            # the nearest; among those of one day, one that agrees
+            b = max(ends, key=lambda b: (b["as_of"], b["amount"] == start["amount"], b["source_id"]))
+            before = judge(b, start, apart(b["as_of"], start["as_of"]))
+    starts = [b[0] for b in others.values() if len(b) > 1 and b[-1]["as_of"] > end["as_of"] and apart(end["as_of"], b[0]["as_of"]) >= -4]
+    if starts:
+        b = min(starts, key=lambda b: (b["as_of"], b["amount"] != end["amount"], b["source_id"]))
+        after = judge(b, end, apart(end["as_of"], b["as_of"]))
+    return {"before": before, "after": after}
 
 
 def proven_items(conn, account_id, today=None):
@@ -130,7 +160,8 @@ def missing_findings(conn, today):
     newest = {}
     for i in items:
         newest[i["account_id"]] = max(newest.get(i["account_id"], ""), i["date"])
-    for r in recurring(items, date.fromisoformat(max(newest.values())), patience=2.5) if items else []:
+    from .closing import going
+    for r in going(conn, recurring(items, date.fromisoformat(max(newest.values())), patience=2.5), items) if items else []:
         account = next(i["account_id"] for i in items if i["id"] == r["item_ids"][-1])
         if (date.fromisoformat(newest[account]) - date.fromisoformat(r["next"])).days > 5:
             yield {"key": f"missing:{r['merchant']}:{r['next']}", "kind": "expected", "title": f"{r['merchant']} didn't show up",
@@ -140,5 +171,6 @@ def missing_findings(conn, today):
 def findings(conn, today=None):
     today = today or date.today().isoformat()
     quiet = {r["key"] for r in rows(conn, "SELECT key FROM dismissal")}
-    every = [*account_findings(conn, today), *asset_findings(conn), *movement_findings(conn), *time_findings(conn, today), *missing_findings(conn, today)]
+    from . import closing
+    every = [*closing.findings(conn), *account_findings(conn, today), *asset_findings(conn), *movement_findings(conn), *time_findings(conn, today), *missing_findings(conn, today)]
     return [f for f in every if f["key"] not in quiet]

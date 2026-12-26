@@ -91,4 +91,4 @@ def test_upgrade_seeds_once_and_follows_renamed_categories(tmp_path):
     for _ in range(2):
         db.migrate(old)
     names = [r["name"] for r in db.rows(old, "SELECT name FROM rule WHERE starter=1")]
-    assert "Petrol" in names and "Fuel" not in names and len(names) == len(set(names)) == len(categories.RULES)
+    assert "Petrol" in names and "Fuel" not in names and len(names) == len(set(names)) == len(categories.RULES + categories.MORE_RULES)

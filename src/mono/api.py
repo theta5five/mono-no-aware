@@ -15,11 +15,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import coverage, assess, categories, coins, correlate, expect, forecast, institutions, ledger, locate, plan, reading, review, rules, standing
+from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, review, rules, standing, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
-from .ingest import ingest, look, needs, original as find_original, outdated, reread
+from .ingest import ingest, look, needs, original as find_original, outdated, reread, trial
+from .ingest.structure import KIND_NAMES, ROLE_NAMES
 from .ingest.photo import preview
 from .ingest.shared import FORMAT
 from .prefs import DEFAULTS, prefs
@@ -80,7 +81,7 @@ class Bulk(BaseModel):
 
 class SourcesEdit(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=2000)
-    read_as: str | None = Field(None, max_length=20)          # statement receipt document, or "auto"
+    read_as: str | None = Field(None, max_length=20)          # one of ingest/what.py KINDS, or "auto"
     account_id: int | None = None
     institution: str | None = Field(None, max_length=80)
     trusted: bool | None = None
@@ -120,6 +121,28 @@ class Stated(BaseModel):
 
 class Pages(BaseModel):
     pages: dict[str, int] = Field(max_length=500)        # page number to account, 0 for a page without transactions
+
+
+class Column(BaseModel):
+    x0: float = Field(ge=0, le=1)
+    x1: float = Field(ge=0, le=1)
+    role: str | None = Field(None, max_length=20)        # empty: worked out
+
+
+class Box(BaseModel):
+    """A table marked on a page. Places are shares of the page's width and height."""
+    page: int = Field(1, ge=1, le=5000)
+    box: list[Annotated[float, Field(ge=0, le=1)]] = Field(min_length=4, max_length=4)
+    kind: str | None = Field(None, max_length=20)
+    columns: list[Column] | None = Field(None, max_length=60)
+    account_id: int | None = None                           # None: goes with the part of the document around it
+    id: int | None = None
+
+
+class Try(BaseModel):
+    """What to try out on a document, without keeping it."""
+    box: Box | None = None
+    read_as: str | None = Field(None, max_length=20)
 
 
 class Rule(BaseModel):
@@ -179,6 +202,15 @@ class CoinMeans(BaseModel):
     means: str
 
 
+class MoveMeans(BaseModel):
+    ref: str = Field(min_length=1, max_length=300)
+    means: str | None = None
+
+
+class TrackerName(BaseModel):
+    category: str | None = None
+
+
 class NewMove(BaseModel):
     symbol: str = Field(pattern="^[A-Za-z0-9]{2,12}$")
     means: Literal["buy", "sell", "income", "spend", "receive", "send"]
@@ -222,6 +254,28 @@ class Category(BaseModel):
     parent: str | None = Field(None, max_length=60)
     kind: str = Field("expense", pattern="^(income|expense|debt|saving|transfer)$")
     need: str = Field("", pattern="^(fixed|variable|choice|)$")
+    access: str | None = Field(None, pattern="^(days|term|invested|locked)$")
+
+
+class Check(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=20000)
+    category: str | None = Field(None, min_length=1, max_length=60)
+
+
+class Answers(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=5000)
+    yes: bool
+
+
+class TransferRule(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    from_type: str | None = Field(None, pattern="^(checking|savings|cash|credit|loan|investment)$")
+    to_type: str | None = Field(None, pattern="^(checking|savings|cash|credit|loan|investment)$")
+    days: int = Field(5, ge=0, le=14)
+    words: str = Field("", max_length=500)
+    category: str = Field("Between my accounts", min_length=1, max_length=60)
+    decides: bool = False
+    enabled: bool = True
 
 
 class Account(BaseModel):
@@ -231,6 +285,10 @@ class Account(BaseModel):
     institution: str | None = Field(None, max_length=80)
     last4: str | None = Field(None, pattern=r"^(\d{4})?$")
     access: Literal["now", "days", "term", "invested", "locked", "owed"] | None = None
+
+
+class Closed(BaseModel):
+    on: str = Field(max_length=10)
 
 
 MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -408,14 +466,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def status(conn=Db):
         q = review.queue(conn)
         return {"owner": settings.owner, "currency": settings.currency,
-                "waiting": sum(len(q[k]) for k in ("findings", "questions", "items", "new_evidence", "trips", "readings")),
+                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "access": standing.ACCESS,
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
-                "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
+                "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,a.closed_on,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
                                      "FROM institution n ORDER BY used DESC, n.name"), "known_institutions": institutions.KNOWN,
                 "assets": rows(conn, "SELECT * FROM asset ORDER BY name"),
                 "prices_due": coins.due(conn, prefs(conn)["prices"]), "categories": categories.listing(conn), "to_sort": len(review.to_sort(conn)),
-                "table_kinds": list(rules.table_kinds().items()), "read_as": list(READ_AS.items())}
+                "table_kinds": list(rules.table_kinds().items()), "read_as": list(READ_AS.items()), "box_kinds": list(KIND_NAMES.items()), "column_roles": list(ROLE_NAMES.items())}
 
     # Rules
     def rule_values(conn, body):
@@ -604,6 +662,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with decide(conn, "rule", f"Changed what {one(conn, 'SELECT name n FROM coin_type WHERE id=?', type_id)['n']} means") as d:
             d.update("coin_type", type_id, means=body.means)
             return {"again": coins.to_read_again(conn, type_id=type_id)}
+
+    @app.put("/api/crypto/choices")
+    def explain_move(body: MoveMeans, conn=Db):
+        """What one coin move was, whatever its type means otherwise. null goes back to the type."""
+        moved = one(conn, "SELECT m.*, c.symbol FROM coin_move m JOIN coin c ON c.id=m.coin_id WHERE m.ref=? LIMIT 1", body.ref)
+        if not moved:
+            raise HTTPException(404, "Not found.")
+        if body.means is not None and body.means not in coins.MEANS:
+            raise HTTPException(422, "Unknown meaning.")
+        old = one(conn, "SELECT * FROM coin_choice WHERE ref=?", body.ref)
+        with decide(conn, "edit", f"Said what {coins.show(coins.exact(moved['quantity']))} {moved['symbol']} on {moved['day']} was") as d:
+            if body.means is None:
+                if old:
+                    d.touch("coin_choice", old["id"])
+                    conn.execute("DELETE FROM coin_choice WHERE id=?", (old["id"],))
+            elif old:
+                d.update("coin_choice", old["id"], means=body.means)
+            else:
+                d.insert("coin_choice", ref=body.ref, means=body.means)
+            return {"again": coins.to_read_again(conn, ref=body.ref) if one(conn, "SELECT cash FROM coin WHERE id=?", moved["coin_id"])["cash"] else []}
+
+    # Investments
+    @app.get("/api/investments")
+    def invested(conn=Db):
+        return investments.overview(conn)
+
+    @app.get("/api/tracker-names")
+    def tracker_names(conn=Db):
+        used = {}
+        for r in rows(conn, "SELECT json_extract(r.data,'$.category') name, COUNT(DISTINCT i.id) n FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE r.role='copy' AND i.status IN ('confirmed','unconfirmed') GROUP BY name"):
+            used[r["name"]] = r["n"]
+        return [{**t, "used": used.get(t["name"], 0)} for t in rows(conn, "SELECT * FROM tracker_name ORDER BY category IS NOT NULL, name")]
+
+    @app.put("/api/tracker-names/{name_id}")
+    def edit_tracker_name(name_id: int, body: TrackerName, conn=Db):
+        known(conn, "tracker_name", name_id)
+        if body.category is not None and not one(conn, "SELECT id FROM category WHERE name=?", body.category):
+            raise HTTPException(422, "There's no category with that name.")
+        with decide(conn, "rule", f"Mint's “{one(conn, 'SELECT name n FROM tracker_name WHERE id=?', name_id)['n']}” means {body.category or 'nothing here'}") as d:
+            d.update("tracker_name", name_id, category=body.category, own=1)
+            rules.recategorise(conn, d)
+        return {"ok": True}
 
     @app.post("/api/crypto/moves")
     def type_move(body: NewMove, conn=Db):
@@ -795,7 +895,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def edit_sources(body: SourcesEdit, conn=Db):
         """Say the same about many documents. Saying what kind they are reads them again, one by one."""
         if body.read_as is not None and body.read_as not in (*READ_AS, "auto"):
-            raise HTTPException(422, "Choose statement, receipt or other document.")
+            raise HTTPException(422, "Choose one of the kinds of document listed.")
         known(conn, "account", body.account_id)
         for i in body.ids:
             known(conn, "source", i)
@@ -910,6 +1010,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             raise HTTPException(404, "That page can't be looked at.")
 
+    def region_values(conn, body):
+        if body.account_id is not None:
+            known(conn, "account", body.account_id)
+        return regions.clean(body.page, body.box, body.kind, body.columns and [c.model_dump() for c in body.columns]) | {"account_id": body.account_id}
+
+    def own_box(conn, source_id, region_id):
+        found = one(conn, "SELECT * FROM region WHERE id=? AND source_id=?", region_id, source_id)
+        if not found:
+            raise HTTPException(404, "That box isn't there any more.")
+        return found
+
+    @app.get("/api/sources/{source_id}/pages/{page}/part")
+    def page_part(source_id: int, page: int, x0: float, y0: float, x1: float, y1: float, conn=Db):
+        """A cropped picture of one box."""
+        s, path = picture(conn, source_id)
+        try:
+            image = locate.cut(path, s["sha256"], page if s["mime"] == "application/pdf" else None, (x0, y0, x1, y1), 0)
+        except Exception:
+            raise HTTPException(404, "That part of the page can't be shown.")
+        return image_reply(image)
+
+    @app.post("/api/sources/{source_id}/boxes/try")
+    def try_box(source_id: int, body: Box, conn=Db):
+        """What one box would be read as. Columns without a role are guessed again around the ones that have one."""
+        s, path = picture(conn, source_id)
+        values = region_values(conn, body)
+        try:
+            return locate.table(s, path, values["page"], {**values, "id": body.id})
+        except Exception:
+            raise HTTPException(404, "That part of the page can't be read.")
+
+    @app.post("/api/sources/{source_id}/try")
+    def try_document(source_id: int, body: Try, conn=Db):
+        """What the whole document would be read as with a box or as another kind. Nothing is kept."""
+        known(conn, "source", source_id)
+        changes = {}
+        if body.read_as is not None:
+            if body.read_as not in (*READ_AS, "auto"):
+                raise HTTPException(422, "Choose one of the kinds of document listed.")
+            changes = {"read_as": None if body.read_as == "auto" else body.read_as, "wrong": []}
+        if body.box:
+            box = {**region_values(conn, body.box), "id": body.box.id}
+            changes["drawn"] = [r for r in regions.load(conn, source_id) if r["id"] != body.box.id and not regions.same_place(r, box)] + [box]
+        return trial(conn, settings, source_id, **changes)
+
+    @app.post("/api/sources/{source_id}/boxes")
+    def keep_box(source_id: int, body: Box, conn=Db):
+        s, path = picture(conn, source_id)
+        values = region_values(conn, body)
+        if values["page"] > (locate.page_count(path, s["sha256"]) if s["mime"] == "application/pdf" else 1):
+            raise HTTPException(422, "The document has no such page.")
+        if body.id is not None:
+            own_box(conn, source_id, body.id)
+        return review.draw(conn, settings, source_id, values, body.id)
+
+    @app.delete("/api/sources/{source_id}/boxes/{region_id}")
+    def drop_box(source_id: int, region_id: int, conn=Db):
+        return review.undraw(conn, settings, own_box(conn, source_id, region_id))
+
+    @app.post("/api/sources/{source_id}/wrong")
+    def wrong_kind(source_id: int, conn=Db):
+        """The guess is wrong: rule it out and guess again."""
+        known(conn, "source", source_id)
+        return review.not_that(conn, settings, source_id)
+
     @app.get("/api/sources/{source_id}/crop")
     def crop(source_id: int, line: int, page: int | None = None, conn=Db):
         """The bank's own print for one row."""
@@ -918,7 +1083,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if s["mime"] == "application/pdf" and page:
             first = one(conn, "SELECT MIN(json_extract(locator,'$.line')) n FROM record WHERE source_id=? AND json_extract(locator,'$.page')=?", source_id, page)["n"] or 1
         try:
-            image = locate.crop(path, s["sha256"], page if s["mime"] == "application/pdf" else None, s["text"], line, first)
+            image = locate.crop(path, s["sha256"], (page or 1) if s["mime"] == "application/pdf" else None, s["text"], line, first)
         except Exception:
             image = None
         if not image:
@@ -932,7 +1097,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if one(conn, "SELECT id FROM category WHERE name=? COLLATE NOCASE", name) or name.lower() == categories.UNKNOWN.lower():
             raise Conflict("There's already a category with that name.")
         with decide(conn, "add", f"Added category {name}") as d:
-            return {"id": categories.add(conn, d, name, body.parent or None, body.kind, body.need)}
+            return {"id": categories.add(conn, d, name, body.parent or None, body.kind, body.need, body.access)}
 
     @app.patch("/api/categories/{category_id}")
     def edit_category(category_id: int, body: Category, conn=Db):
@@ -941,9 +1106,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if one(conn, "SELECT id FROM category WHERE name=? COLLATE NOCASE AND id!=?", name, category_id) or name.lower() == categories.UNKNOWN.lower():
             raise Conflict("There's already a category with that name.")
         with decide(conn, "edit", f"Changed category {old['name']}") as d:
-            d.update("category", category_id, name=name, kind=body.kind, need=body.need)
+            d.update("category", category_id, name=name, kind=body.kind, need=body.need, access=body.access)
             if name != old["name"]:
-                for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("category", "parent")):
+                for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("transfer_rule", "category"), ("tracker_name", "category"), ("shop_choice", "category"), ("category", "parent")):
                     for r in rows(conn, f"SELECT id FROM {table} WHERE {column}=?", old["name"]):
                         d.update(table, r["id"], **{column: name})
         return {"ok": True}
@@ -959,6 +1124,65 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "Nothing to change.")
         review.bulk(conn, body.ids, values, body.confirm)
         return {"ok": True}
+
+    @app.get("/api/check")
+    def to_check(source_id: int | None = None, checked: bool = False, conn=Db):
+        return check.overview(conn, source_id, checked)
+
+    @app.post("/api/check")
+    def settle_categories(body: Check, conn=Db):
+        """The categories are right as they are, or this one is, for all of them."""
+        check.settle(conn, body.ids, body.category)
+        return {"ok": True}
+
+    @app.post("/api/items/{item_id}/recheck")
+    def recheck(item_id: int, conn=Db):
+        check.reopen(conn, item_id)
+        return {"ok": True}
+
+    @app.post("/api/transfers")
+    def answer_transfers(body: Answers, conn=Db):
+        ids = list(dict.fromkeys(body.ids))
+        if any((one(conn, "SELECT kind FROM question WHERE id=?", i) or {}).get("kind") != "transfer" for i in ids):
+            raise HTTPException(404, "Not found.")
+        check.answer(conn, ids, body.yes)
+        return {"ok": True}
+
+    @app.get("/api/transfer-rules")
+    def transfer_rules(conn=Db):
+        return transfers.overview(conn)
+
+    def change_transfers(conn, summary, change):
+        with decide(conn, "rule", summary) as d:
+            change(d)
+            transfers.find(conn, d, again=True)
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.post("/api/transfer-rules")
+    def add_transfer_rule(body: TransferRule, conn=Db):
+        values = transfers.check(conn, body.model_dump())
+        last = one(conn, "SELECT COALESCE(MAX(position),0) n FROM transfer_rule")["n"]
+        return change_transfers(conn, f"Added transfer rule {body.name}", lambda d: d.insert("transfer_rule", **values, position=last + 1))
+
+    @app.put("/api/transfer-rules/{rule_id}")
+    def edit_transfer_rule(rule_id: int, body: TransferRule, conn=Db):
+        known(conn, "transfer_rule", rule_id)
+        values = transfers.check(conn, body.model_dump())
+        return change_transfers(conn, f"Changed transfer rule {body.name}", lambda d: d.update("transfer_rule", rule_id, **values))
+
+    @app.delete("/api/transfer-rules/{rule_id}")
+    def drop_transfer_rule(rule_id: int, conn=Db):
+        known(conn, "transfer_rule", rule_id)
+
+        def change(d):
+            d.touch("transfer_rule", rule_id)
+            conn.execute("DELETE FROM transfer_rule WHERE id=?", (rule_id,))
+        return change_transfers(conn, "Deleted a transfer rule", change)
+
+    @app.get("/api/criteria")
+    def reading_criteria():
+        return criteria.explained()
 
     @app.get("/api/sort")
     def sort(show: str = "category", source_id: int | None = None, account_id: int | None = None, conn=Db):
@@ -1134,6 +1358,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for c in changes:
                 if c["table"] == "expectation" and c["before"]:
                     expect.changed(conn, c["id"])
+        for i in {(c["before"] or c["after"])["source_id"] for c in changes if c["table"] == "region"} | {c["id"] for c in changes if c["table"] == "source" and c["before"] and c["after"] and any(c["before"].get(k) != c["after"].get(k) for k in ("read_as", "not_as"))}:
+            try:
+                reread(conn, settings, i)                  # how it was read follows from what was taken back
+            except Conflict:
+                conn.execute("UPDATE analysis SET stale=1 WHERE id=(SELECT MAX(id) FROM analysis WHERE source_id=?)", (i,))
         told = [c for c in changes if c["table"] == "reading_rule"]
         if told:
             with transaction(conn):
@@ -1194,6 +1423,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with decide(conn, "edit", f"Edited account {body.name}") as d:
             values = account_values(conn, body)
             d.update("account", account_id, **{k: v for k, v in values.items() if k != "access" or "access" in body.model_fields_set})
+        return {"ok": True}
+
+    @app.put("/api/accounts/{account_id}/closed")
+    def close_account(account_id: int, body: Closed, conn=Db):
+        """From that day on it holds nothing, and no statements or repeating items are expected from it. Its history stays."""
+        known(conn, "account", account_id)
+        name, on = one(conn, "SELECT name FROM account WHERE id=?", account_id)["name"], real_day(body.on)
+        if on > date.today().isoformat():
+            raise HTTPException(422, "Choose the day it closed, today or earlier.")
+        with decide(conn, "edit", f"Closed {name} on {on}") as d:
+            d.update("account", account_id, closed_on=on)
+        return {"ok": True}
+
+    @app.delete("/api/accounts/{account_id}/closed")
+    def reopen_account(account_id: int, conn=Db):
+        known(conn, "account", account_id)
+        name = one(conn, "SELECT name FROM account WHERE id=?", account_id)["name"]
+        with decide(conn, "edit", f"Opened {name} again") as d:
+            d.update("account", account_id, closed_on=None)
         return {"ok": True}
 
     @app.post("/api/accounts/{account_id}/estimate")

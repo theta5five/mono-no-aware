@@ -182,8 +182,8 @@ def test_an_upgrade_adds_only_the_new_reading_rule_and_keeps_renamed_ones(tmp_pa
     from mono import db
     conn = db.connect(tmp_path / "m.db")
     db.migrate(conn)
-    conn.executescript("DELETE FROM reading_rule WHERE name LIKE 'Rows in summaries%'; UPDATE reading_rule SET position=position-1; DROP TABLE detail; DROP TABLE shop_choice; "
-                       "ALTER TABLE source DROP COLUMN read_as; UPDATE reading_rule SET name='My opening lines' WHERE position=1; PRAGMA user_version=11;")
+    conn.executescript("DELETE FROM reading_rule WHERE name LIKE 'Rows in summaries%'; UPDATE reading_rule SET position=position-1; DROP TABLE detail; DROP TABLE shop_choice; DROP TABLE region; DROP TABLE holding; DROP TABLE trade; DROP TABLE tracker_name; DROP TABLE coin_choice; DROP TABLE transfer_rule; ALTER TABLE question DROP COLUMN rule_id; ALTER TABLE category DROP COLUMN access; ALTER TABLE account DROP COLUMN closed_on; "
+                       "ALTER TABLE source DROP COLUMN read_as; ALTER TABLE source DROP COLUMN not_as; ALTER TABLE analysis DROP COLUMN judged; UPDATE reading_rule SET name='My opening lines' WHERE position=1; PRAGMA user_version=11;")
     before = conn.execute("SELECT COUNT(*) FROM reading_rule").fetchone()[0]
     db.migrate(conn, backups=tmp_path / "b")
     names = [r[0] for r in conn.execute("SELECT name FROM reading_rule ORDER BY position")]

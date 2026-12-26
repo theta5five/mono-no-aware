@@ -51,13 +51,15 @@ def coverage(conn, badges, today=None):
     dated = rows(conn, "SELECT r.source_id, json_extract(r.locator,'$.section') section, i.account_id, MIN(i.date) first, MAX(i.date) last FROM record r "
                  "JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status IN ('confirmed','unconfirmed') AND i.account_id IS NOT NULL "
                  "GROUP BY r.source_id, section, i.account_id")
+    traded = rows(conn, "SELECT t.source_id, COALESCE(n.account_id, CASE WHEN t.section IS NULL THEN s.account_id END) account_id, MIN(t.day) first, MAX(t.day) last FROM trade t JOIN source s ON s.id=t.source_id "
+                  "LEFT JOIN section n ON n.source_id=t.source_id AND n.key=t.section GROUP BY t.source_id, 2")
     parts = rows(conn, "SELECT source_id, key, account_id FROM section")
     whose = {(p["source_id"], p["key"]): p["account_id"] for p in parts}
     unplaced = sum(1 for p in parts if not p["account_id"]) + sum(1 for s in sources.values() if s["kind"] == "statement" and not s["account_id"]
                                                                   and not any(p["source_id"] == s["id"] for p in parts))
     out = []
-    for a in rows(conn, "SELECT a.id, a.name, a.type, a.last4, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0 ORDER BY n.name, a.name"):
-        printed, exports = [], []
+    for a in rows(conn, "SELECT a.id, a.name, a.type, a.last4, a.closed_on, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0 ORDER BY n.name, a.name"):
+        printed, exports = [], [{"source_id": t["source_id"], "name": sources[t["source_id"]]["name"], "from": t["first"], "to": t["last"]} for t in traded if t["account_id"] == a["id"] and reader_for(sources[t["source_id"]]["name"]) not in PRINTED]
         for d in dated:
             s = sources[d["source_id"]]
             if d["account_id"] != a["id"]:
@@ -95,7 +97,7 @@ def coverage(conn, badges, today=None):
             while last + timedelta(days=step + 3) <= today:
                 last += timedelta(days=step)
             d = closings[0]
-            while d <= last:
+            while d <= last and not (a["closed_on"] and _span(kind, d)[0].isoformat() > a["closed_on"]):
                 expected.add(_span(kind, d)[0])
                 d = _span(kind, d)[1] + timedelta(days=1)
         ranges = [(date.fromisoformat(e["from"]), date.fromisoformat(e["to"])) for e in exports]
@@ -107,7 +109,7 @@ def coverage(conn, badges, today=None):
                 here = [{k: v for k, v in p.items() if k != "closing"} for p in printed if start <= p["closing"] <= end]
                 upto = min(end, today)
                 share = _days(ranges, start, upto) / ((upto - start).days + 1) if start <= today else 0
-                state = "future" if start > today else "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "none"
+                state = "future" if start > today else "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "closed" if a["closed_on"] and start.isoformat() > a["closed_on"] else "none"
                 if state == "missing":
                     missing.append(f"{label} {y}" if kind != "year" else label)
                 cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": here, "share": round(share, 3),

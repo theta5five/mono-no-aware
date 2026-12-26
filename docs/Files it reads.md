@@ -5,8 +5,14 @@
 | CSV from a bank or card | date, name, amount, running balance | Choose the account when adding. Card exports with positive purchases are flipped only if the account type is credit card |
 | OFX, QFX, QBO | the same, plus bank transaction IDs and the account | The most reliable format. Prefer it when your bank offers it |
 | Coinbase transaction history (CSV) | every coin in and out, with price and fee | Stablecoins become a savings account, other coins go on the Crypto page |
+| Schwab statement (PDF) | account value, holdings, what happened, all on the Investments page | Checked four ways against its own totals. Statements from before Schwab's current layout may give only the values |
+| Schwab history and positions (CSV) | what happened since the last statement; today's holdings and value | Export positions for one account at a time. What a statement lists isn't counted twice |
+| Mint export (CSV) | what no statement covers, and Mint's categories for the rest | Add the statements too: they go first and prove Mint's rows |
 | PDF statement | period, opening and closing balance, rows, tables and their columns, rates and totals for the year | Money in or out comes from the sign, running balance, the table's columns or section. The page says if the rows miss the closing balance. Scans keep their columns |
 | Receipt: PDF, photo or text | shop, date, total, lines, gallons, odometer | If the lines don't add up to the total, it says so |
+| Paycheck stub: PDF, photo or text | gross, net, earnings, what was taken off, totals for the year, pay date | Adds no transaction. It says whether gross minus deductions is the net, and whether the deposit is among your items |
+| Bill or invoice | amount due and due date | Adds no transaction. Its payment is on your statement or receipt |
+| Tax form | which form and year | Its boxes aren't read, only kept and searchable |
 | Photo | time and place from the camera, then text | HEIC works |
 | GPX | trips and points | |
 | OBD2 CSV (Torque, Car Scanner style) | trip distance, top speed, coolant, fault codes, odometer | Built to the usual column names, only tested on invented logs |
@@ -15,7 +21,7 @@
 
 ## When a statement reads badly
 
-Open it from Documents and open "How it was read". It shows the tables found and the lines read on the picture of each page, so you can see whether a table was taken for the wrong kind or a column for the wrong thing. If its rows miss the closing balance, the page lists what could explain the gap: a row that went the other way, a line that wasn't read, or an item in your account that isn't on the statement. Each can be fixed with a button, and any row can be corrected. Corrections are kept apart from the reading and applied again whenever the file is read again.
+Open it from Documents. The top says what it was taken for and what couldn't be proven. "What was pulled from where" shows the tables and columns on the picture of each page. Correct a wrong one there, or draw a box around one that was missed. See [[How it works]]. If its rows miss the closing balance, the page lists what could explain the gap: a row that went the other way, a line that wasn't read, or an item in your account that isn't on the statement. Each can be fixed with a button, and any row can be corrected. Corrections are kept apart from the reading and applied again whenever the file is read again.
 
 If that isn't enough: Run `python -m mono layout 2`, with the number from the document's link. It prints the layout with every digit and name masked, which is safe to share when asking for help.
 

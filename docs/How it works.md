@@ -25,8 +25,8 @@ Categories are separate: proven balances make the date and amount true, never th
 
 | On screen | Meaning |
 |---|---|
-| solid | taken as true |
-| dotted underline | not confirmed yet |
+| solid | the amount is proven |
+| dotted underline | not proven yet |
 | `~` | an estimate or a rough entry |
 
 A total is solid only when everything in it is. The Ledger can also show only those.
@@ -41,7 +41,7 @@ Months, categories, purchases, receipt lines, then the original document. The fi
 2. **Bank row and bank row**: the same bank transaction ID settles it. Otherwise same account, same amount, within 4 days and a similar name. Two identical rows in one file are always two purchases.
 3. **Receipt and bank row**: same amount, similar name, up to 6 days for the bank to post.
 4. **Not sure**: same amount but different names, or a bank amount up to 35% above the receipt (a tip). You get a question, and the newer item stays out of totals until you answer.
-5. **Transfers**: the same amount leaving one account and entering another within 5 days, with transfer wording. Not counted as spending.
+5. **Transfers**: the same amount leaving one account and entering another within 5 days, with transfer wording. The rules for this are yours to change, see Transfers below. Not counted as spending.
 
 A wrong match can be split. A split is remembered.
 
@@ -52,18 +52,50 @@ A wrong match can be split. A split is remembered.
 - Every decision is logged and can be undone, unless a later decision depends on it.
 - Removing a document is the exception: it can't be undone, and is refused once you've confirmed anything from it.
 
+## Read correctly
+
+Whether the amounts are right and whether the category is right are two questions, kept apart everywhere.
+
+**Amounts** are settled by documents. Each one is judged against a fixed list, shown under Documents > What counts as "read correctly", and its own page shows how it does on every point. A bank statement needs all of these:
+
+- its text could be read
+- its account is known: you or a rule chose it, its number is printed there, or its balance continues from the statement beside it
+- its opening and closing balances were found
+- its transactions lead from one to the other, to the cent
+
+Its other totals, the statements before and after, and other documents may be unknown, but never wrong. An export proves nothing by itself: it waits for a statement that covers it. When the list holds, you don't need to look at the amounts. It can't notice a misread name, or two errors that cancel out exactly.
+
+**Categories** are yours to judge. Each stays "suggested" until you agree, change it, or let a rule settle it.
+
+## Review
+
+- **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides.
+- **Older**: everything before that, in groups with the same name, direction and category. One answer settles a group; "Show each" lets you treat some differently.
+- **Transfers**: older pairs, grouped by the accounts they went between.
+- **Needs a look**: what doesn't add up, may be a duplicate, or needs an answer. Amounts that only wait for a statement are listed there but not counted.
+
+On the keyboard: J and K move, C agrees, E changes the category. Every answer can be undone, a whole group at once.
+
+## Transfers
+
+Rules > Transfers lists the rules that pair money leaving one account with the same amount arriving in another: which kinds of account, how many days apart, and which words are needed. You can change, add or switch them off. A rule asks you, unless you turn on "Settle without asking". After a change, open pairs are looked for again; what you answered stays.
+
+When the other side isn't an account here, such as a retirement plan, a category rule recognizes the name instead. Those are listed on the same page.
+
+**Put aside from everyday money**, in Where it stands, adds up what moved out of checking per month and by how soon it could be used again. Between two accounts here, the account's level counts. Otherwise the category's does, set in Categories ("Money put aside"). Transfers that left without arriving anywhere known are shown apart, so you can give them a category.
+
 ## Does it add up?
 
 Between two stated balances, the items should explain the change exactly.
 
-- **Adds up**: the stretch is proven. If both balances come from the bank, its items are taken as true.
+- **Adds up**: the stretch is proven. If both balances come from the bank, its amounts are proven.
 - **Off by something**: it appears under "Doesn't add up" in Review, with items that would explain the gap. The app never picks one for you.
 
 Review also points out an odometer going backwards, two places too far apart in time, impossible photo dates and regular charges that didn't show up.
 
 ## Documents
 
-Each document has a page showing the balances it states, whether its rows lead from one to the other, which items it confirms and which only it mentions, and what is in the account for those dates but not on it. You can set its account there, correct the balances, or mark it accurate.
+Each document has a page. At the top are its opening and closing balance and whether its rows lead from one to the other. Next to each balance it says whether the statement before or after closed or opened with the same amount, or that one in between may be missing. Then come its transactions, each with the printed line cut out of the page, and what is in the account for those dates but not on it. You can set its account there, correct the balances, or mark it accurate.
 
 In its table you can change a category by typing part of its name, click a status to mark the row good, and click the picture of the printed row to correct it.
 
@@ -75,13 +107,19 @@ Choose or drop any number of files, or whole folders. They are read one at a tim
 
 When adding files you give the institution, not the account. The account is worked out from the last 4 digits, from rows already known from another document, or from the type if only one fits. It is shown as "expected" until you choose one yourself.
 
-A statement that covers several accounts is split where each opening balance starts, and each part is checked separately. If that fails, choose the account for each page under "Pages and accounts". A single row can also be moved to the other account.
+A statement that covers several accounts is split where each opening balance starts, and each part is checked separately. If that fails, choose the account for each page under "What was pulled from where", at "Accounts by page". A single row can also be moved to the other account, and so can a whole table: at "Belongs to" on its card, choose the account. The rest of the statement is then read without it.
+
+### Closing an account
+
+"Close…" on the Accounts page closes an account on a day you choose. From that day on it counts as empty, and no statements or repeating items are expected from it. Everything before stays, and it can be opened again. If the app still counts money in it, it says so before you close it.
+
+The app asks "Did it close?" in Review and on the statement, but never closes anything itself. It asks when the last statement leaves nothing in the account and one of these holds: a row says it was paid off or closed, it is a loan, or no statement has come for 45 days while others from the same bank go on. A credit card at zero is often just unused, so there it asks only if a row says so. If items turn up after the closing day, Review points them out.
 
 ## Categories
 
 Each has a group and a kind: income, expense, debt payment, saving, or transfer between your own accounts. Transfers count as neither spending nor income. A refund in an expense category lowers spending. Expenses are also marked necessary and predictable, necessary but varying, or optional.
 
-Picking a category teaches the app: other items from that shop get it as a suggestion. **One by one** walks through what still needs one, using only the keyboard if you like. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name.
+Picking a category teaches the app: other items from that shop get it as a suggestion. **Review** shows what still needs one. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name.
 
 ## Rules
 
@@ -165,6 +203,20 @@ Prices come from your files, from a lookup about once a day when you open the ap
 
 Cost and gain go first in, first out, with fees, and say when part of the history is missing. They are a guide, not a tax report.
 
+Coinbase uses "Receive" and "Send" for several things, so the Crypto page asks what each larger one was. Coins sent to your own wallet are still yours and keep their cost. One answer counts for one move, whatever the word means otherwise. The page also says when your files stop and what your bank paid Coinbase after that.
+
+### Investments
+
+What happens inside a brokerage or retirement account is never spending or income. Only the account's value counts, in Accounts and Where it stands. A retirement account is marked as money you can't reach now.
+
+Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A word the app doesn't know is listed but not counted.
+
+### Old records from Mint
+
+Mint's rows are copies of what a bank said, so they prove nothing (F4). A row that a statement also has adds only its category, even if Mint dated it some days off. A row no statement covers becomes an unconfirmed item. A row the bank's own balances have no room for is left out, and comes back if that statement is removed.
+
+The names Mint came with have a place here already. Names you made up there wait on the file's page until you choose one.
+
 ### Expecting
 
 **Coming up** holds what should happen: bills, pay, subscriptions and one-off plans. Charges that have repeated three times on a steady schedule are suggested, and nothing is expected until you say so. When the real one arrives, the two are put side by side by name, direction, account, date and amount.
@@ -199,11 +251,36 @@ Below each account, "Rates, totals for the year and fees its statements state" l
 
 ### How a document was read
 
-On a document's page, "How it was read" draws on the page what the reader found: each table with its title and kind (transactions, summary, fees, year to date, interest and dividends, rates, daily balances), its columns, and every line that became a transaction or was left out. Point at a table to see what each column was read as. Click a line to open its item, or the rule that left it out.
+Nothing has to be done for a document to be read. The app decides what it is (statement, receipt, paycheck stub, bill, tax form or something else), reads it that way and looks for proof. The top of a document's page says what it took it for, why, and what proves it or doesn't:
+
+| Kind | What proves it |
+|---|---|
+| Statement | the rows lead from the opening to the closing balance, and the running balance follows from row to row |
+| Receipt | the lines add up to the total |
+| Paycheck stub | gross minus what was taken off is the net pay, and a deposit of that amount is among your items |
+| Bill, tax form | nothing can, so it says so |
+
+Paycheck stubs, bills and tax forms add no transactions. The money is on the bank's statement, so counting them would count it twice. Their figures are listed on their page.
+
+**If it took it for the wrong thing**, choose what it is. It shows what it would read that way before you agree. If you don't know, "That's wrong, guess again" rules the guess out and takes the next best one. "Let the app decide" forgets both.
+
+"What was pulled from where" shows each page with a box around every table, and beside it each part cut out of the page, with what it was taken for and why, what each column holds and why, and the values pulled from it. It opens by itself when a document couldn't be proven. Tick "Lines counted" to see every line that became a transaction or was left out, and click one to open its item, or the rule that left it out.
+
+What a column holds comes from its heading first, then its contents, then how its figures behave. A column whose figures are each the one above plus or minus the row's amount is a running balance, whatever it is called. The way the balance moves tells money in from money out. Quantity times price gives the amount. Rows where this fails are marked in red.
 
 The kind of table comes from its title first, then its column names. Rows in summaries, fee lists, year-to-date tables, rates and daily balances aren't transactions: the starter reading rule "Rows in summaries, fee lists and year-to-date tables" leaves them out, unless the statement only adds up with them. Reading rules can use the table's title and kind too.
 
-Some documents are read as the wrong thing. Under Documents, tick them and choose what they are: a statement, a receipt or something with nothing to count. They are read again that way, and the app keeps to it. "Let the app decide again" undoes that. Print that looks like a statement (a period, balances, an account number) is no longer read as a receipt.
+**A balance printed twice.** In a scanned statement one copy of a balance may be misread, such as 62.73 for 362.73. When the rows miss it, the app looks where else the statement prints that balance. It takes the other copy only if that differs by one digit and the rows lead to it exactly, and says so under "Why, and what else it could be".
+
+**Loans.** When a table splits a payment into principal and interest, the whole payment comes into the loan's account and the interest (and any fee) goes out of it as an entry of its own. So the payment matches the money that left your other account, only the interest counts as a cost, and what is owed goes down by the principal.
+
+**Statements from the same bank** tend to look alike. When one doesn't prove itself, the app looks for the headings of that bank's other statements that do, those you corrected first, and tries their columns. The table may stand elsewhere on the page and have more or fewer rows. The result is used only if it makes the statement add up, or finds rows where there were none and nothing speaks against them. The table then says which statement it was laid out like. After you correct a statement, its page offers to read the bank's others that don't add up yet the same way.
+
+**To correct a part**, choose what it or one of its columns is, or press "Adjust boxes" to drag the edges of the table and its columns (arrow keys work too). "Draw a box" marks a table the app missed, and "Draw a column" adds a column inside it. After every change the app works out the rest again around what you said, and shows what it does to the whole document. Nothing changes until you press "Keep this", and Decisions can undo it.
+
+What you say about a table also holds for tables with the same headings on the document's other pages. It doesn't carry over to other documents yet. Boxes are kept apart from the reading and used again each time the file is read, as are corrections of single rows, which go last.
+
+To say what many documents are at once, tick them under Documents. Print that looks like a statement (a period, balances, an account number) is no longer read as a receipt.
 
 ### Remembered names
 

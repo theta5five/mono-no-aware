@@ -6,7 +6,7 @@ let month = null
 const step = (m, n) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1 + n, 1)); return d.toISOString().slice(0, 7) }
 const bar = (x, cur) => {
   const all = Math.max(x.planned + x.carried, x.spent + x.to_come, 1), part = (v, c) => { const i = h('i', { class: c }); i.style.width = `${Math.max(0, v) / all * 100}%`; return i }
-  return h('div', { class: 'planbar', role: 'img', 'aria-label': `${plain(x.spent, cur)} spent and ${plain(x.to_come, cur)} still expected, of ${plain(x.planned + x.carried, cur)}`, title: `${plain(x.sure, cur)} of what is spent is taken as true` }, part(x.spent, x.left < 0 ? 'over' : 'spent'), part(x.to_come, 'tocome'))
+  return h('div', { class: 'planbar', role: 'img', 'aria-label': `${plain(x.spent, cur)} spent and ${plain(x.to_come, cur)} still expected, of ${plain(x.planned + x.carried, cur)}`, title: `${plain(x.sure, cur)} of what is spent is proven` }, part(x.spent, x.left < 0 ? 'over' : 'spent'), part(x.to_come, 'tocome'))
 }
 
 export async function planView(app) {

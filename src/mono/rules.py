@@ -286,22 +286,29 @@ def recategorise(conn, writer=None):
         if key not in seen:
             seen[key] = state_of(r, history, c) == "matches"
         return seen[key]
-    paired = {q[k] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for k in ("a_id", "b_id")}
+    paired = {q[k]: q for q in rows(conn, "SELECT q.a_id, q.b_id, q.rule_id, t.decides, t.category FROM question q LEFT JOIN transfer_rule t ON t.id=q.rule_id WHERE q.kind='transfer' AND q.status IN ('open','yes')") for k in ("a_id", "b_id")}
     from .coins import CATEGORY as COINS, paid
     bought = paid(conn)
     told = {}
     for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' ORDER BY json_extract(r.data,'$.category') IS NOT NULL"):
         told[r["item_id"]] = r["data"]
+    from .correlate import _tracked
+    names, copied = _tracked(conn), {}
+    for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' AND r.role='copy'"):
+        copied[r["item_id"]] = json.loads(r["data"])
     put = writer.update if writer else lambda t, i, **v: plain_update(conn, t, i, **v)
     for i, c in every.items():
         item = c["item"]
         basis = json.loads(item["basis"])
         if basis.get("category") not in ("suggested", "rule"):
             continue
-        rule, new, values = taken.get(i), {k: v for k, v in basis.items() if k not in ("rule", "why")}, {}
+        rule, new, values = taken.get(i), {k: v for k, v in basis.items() if k not in ("rule", "why", "found_by")}, {}
         new["category"] = "suggested"
         if not rule and i in paired:
-            category, new["why"] = item["category"], "transfer"
+            pair = paired[i]
+            category, new["why"], new["found_by"] = pair["category"] or item["category"], "transfer", pair["rule_id"]
+            if pair["decides"]:
+                new["category"] = "rule"
         elif not rule and i in bought and COINS in known:
             category, new["why"] = COINS, "coins"
         elif not rule:
@@ -309,7 +316,7 @@ def recategorise(conn, writer=None):
                 nonlocal rule
                 rule = next((r for r, history, plain in starters if fits(r, history, plain, c)), None)
                 return rule and rule["category"]
-            category, new["why"] = suggest_category(conn, {**json.loads(told.get(i, "{}")), "merchant": item["merchant"], "amount": item["amount"]}, chosen, first)
+            category, new["why"] = suggest_category(conn, {**json.loads(told.get(i, "{}")), **{k: v for k, v in copied.get(i, {}).items() if k in ("tracker", "category")}, "merchant": item["merchant"], "amount": item["amount"]}, chosen, first, names)
         if rule:
             category = rule["category"]
             new |= {"category": "rule" if rule["decides"] else "suggested", "rule": rule["id"], "why": "rule"}
@@ -330,6 +337,7 @@ def recategorise(conn, writer=None):
 def reasons(conn):
     """A function that says where an item's category came from, as {"says", "rule"}."""
     known = {r["id"]: r for r in rows(conn, "SELECT id, name, starter FROM rule")}
+    pairs = {r["id"]: r["name"] for r in rows(conn, "SELECT id, name FROM transfer_rule")}
 
     def why(basis):
         basis = json.loads(basis) if isinstance(basis, str) else basis
@@ -337,9 +345,11 @@ def reasons(conn):
             return {"says": "You chose it", "rule": None}
         if r := known.get(basis.get("rule")):
             return {"says": f"{'Starter' if r['starter'] else 'Your'} rule “{r['name']}”", "rule": r["id"]}
+        if basis.get("why") == "transfer" and basis.get("found_by") in pairs:
+            return {"says": f"Transfer rule “{pairs[basis['found_by']]}”", "rule": None, "transfer": True}
         if basis.get("why") == "shop":
             return {"says": "What you chose for this name before", "rule": None, "shop": True}
-        return {"says": { "bank": "What your bank called it", "receipt": "The receipt lists gallons",
+        return {"says": { "bank": "What your bank called it", "receipt": "The receipt lists gallons", "mint": "What you had it as in Mint",
                          "transfer": "Looks like a transfer between your accounts", "coins": "It paid for crypto in your Coinbase history"}.get(basis.get("why"), "Nothing fits it yet"), "rule": None}
     return why
 

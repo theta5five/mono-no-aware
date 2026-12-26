@@ -1,7 +1,7 @@
 // Which months (or quarters, or years) each account's documents cover, and what its statements say besides transactions.
 import { api, h, plain } from './lib.js'
 
-const SAYS = { statement: 'Statement', missing: 'No statement, though there should be one', export: 'Every day is in an export', partial: 'Some days are in an export', none: 'Nothing', future: 'Not yet' }
+const SAYS = { statement: 'Statement', missing: 'No statement, though there should be one', export: 'Every day is in an export', partial: 'Some days are in an export', none: 'Nothing', closed: 'The account was closed', future: 'Not yet' }
 const UNIT = { month: 'month', quarter: 'quarter', year: 'year' }
 
 function cell(app, c, year) {
@@ -38,7 +38,7 @@ export async function coverageOf(app) {
   const all = await api('/coverage'), accounts = await api('/accounts')
   const by = Object.fromEntries(accounts.map(a => [a.id, a]))
   const blocks = all.accounts.filter(a => a.kind).map(a => {
-    const head = [a.institution, a.name].filter(Boolean).join(', ') + (a.last4 ? ` …${a.last4}` : '')
+    const head = [a.institution, a.name].filter(Boolean).join(', ') + (a.last4 ? ` …${a.last4}` : '') + (a.closed_on ? `, closed ${a.closed_on}` : '')
     const note = [a.statements && `${a.statements} statement${a.statements === 1 ? '' : 's'}`, a.exports.length && `${a.exports.length} export${a.exports.length === 1 ? '' : 's'}`,
       a.missing.length && `${a.missing.length} missing`].filter(Boolean).join(', ')
     return h('section', { class: 'covblock' }, h('h2', {}, head, ' ', h('span', { class: 'sub' }, note)),

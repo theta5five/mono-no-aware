@@ -3,7 +3,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from statistics import median
 
-from . import expect
+from . import closing, expect
 from .categories import kinds
 from .correlate import merchant_key
 from .ledger import _items, accounts
@@ -68,7 +68,7 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
     if not items:
         return {"ready": False, "why": "No items to learn from yet.", "recurring": [], "categories": [], "months": []}
     newest = max(date.fromisoformat(i["date"]) for i in items)
-    repeats = recurring(items, newest)
+    repeats = closing.going(conn, recurring(items, newest), items)
     fixed = {i for r in repeats for i in r["item_ids"]}
     # What the user expects replaces what would be guessed for the same thing.
     expected = [] if asset_id else [e for e in expect.load(conn) if e["currency"] == currency]

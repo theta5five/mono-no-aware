@@ -1,6 +1,8 @@
-// The review desk. Documents come to the decision, not the other way round.
+// What needs a look: something doesn't add up, may be double, or isn't proven yet. And one item with everything about it.
+// The list of categories to check is in check.js.
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
 import { selectionBar } from './select.js'
+import { closingButtons } from './views.js'
 
 let current = null, order = [], chosen = new Set()
 const finding = { word: '', category: '', account: '', source: '', start: '', end: '', way: '', low: '', high: '', unchosen: false, open: false }
@@ -45,7 +47,17 @@ export function docCard(e, footer) {
   return h('article', { class: 'doc' }, h('header', {}, h('b', {}, e.source_name || e.name), h('a', { href: url + page, target: '_blank' }, 'Open original')), body, lines, footer && h('footer', {}, footer))
 }
 
-export async function reviewView(app, wanted) {
+export function clearDesk() { current = null; order = [] }
+
+/** One item on its own, opened from a list. */
+export async function itemAlone(app, id) {
+  order = []; current = { kind: 'item', id }
+  const q = await api('/review'), content = await itemDesk(app, q, 'item', id)
+  app.noteAbout()
+  return [h('p', {}, h('button', { onclick: () => app.go('review') }, '← Back to the list')), h('div', { class: 'open alone' }, content)]
+}
+
+export async function deskView(app, wanted) {
   const [q, searched, bar] = await Promise.all([api('/review'), looking() ? found() : null, findBar(app)])
   const list = h('div', { class: 'queue' }), desk = h('div', { class: 'open' })
   order = []
@@ -66,24 +78,21 @@ export async function reviewView(app, wanted) {
       ...searched.slice(0, 500).map(i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)), [i.date, i.category + (i.sorted ? '' : ' (suggested)'), i.account].filter(Boolean).join(', '), tick(i))),
       searched.length > 500 ? h('p', { class: 'sub' }, `Showing 500 of ${searched.length}. Tick all still takes every one.`) : '')
   } else list.append(...[
-    group("Doesn't add up", q.findings, f => entry('finding', f.key, f.title, null, { balance: 'Balance', odometer: 'Odometer', place: 'Places', time: 'Dates', expected: 'Expected, not seen' }[f.kind])),
-    group('Same or separate?', q.questions, x => entry('question', x.id, x.kind === 'transfer' ? `Transfer? ${x.a.merchant}` : `Duplicate? ${x.b.merchant}`, amt(x.b.amount, x.b.currency), x.reason)),
+    group('Closed accounts?', q.findings.filter(f => f.kind === 'closing'), f => entry('finding', f.key, f.title, null, 'Account')),
+    group("Doesn't add up", q.findings.filter(f => f.kind !== 'closing'), f => entry('finding', f.key, f.title, null, { balance: 'Balance', odometer: 'Odometer', place: 'Places', time: 'Dates', expected: 'Expected, not seen', closed: 'Closed account' }[f.kind])),
+    group('Same or separate?', q.questions.filter(x => x.kind !== 'transfer' || (wanted?.kind === 'question' && wanted.id === x.id)), x => entry('question', x.id, x.kind === 'transfer' ? `Transfer? ${x.a.merchant}` : `Duplicate? ${x.b.merchant}`, amt(x.b.amount, x.b.currency), x.reason)),
     group('New documents for confirmed items', q.new_evidence, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, 'ink'), i.date)),
-    group('Purchases and income', q.items, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)),
+    group('Waiting for a bank statement. Nothing to do', q.items, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)),
       [i.date, i.category, i.documents > 1 && `${i.documents} documents`, i.documents === 0 && 'typed by you', i.approx && 'rough', i.confidence < .7 && 'hard to read'].filter(Boolean).join(', '),
       tick(i))),
     group('Trips', q.trips, t => entry('trip', t.id, t.asset || t.source_name, null, `${when(t.started_at)}, ${distance(t.distance_m)}`)),
     group('Odometer', q.readings, r => entry('reading', r.id, r.asset || r.source_name || 'Reading', null, when(r.at))),
   ].flat(Infinity))
-  if (app.status.to_sort) list.prepend(h('p', {}, h('button', { onclick: () => app.go('sort') }, `${app.status.to_sort} need a category`)))
   if (q.snoozed) list.append(h('p', { class: 'sub' }, `${q.snoozed} put off until later`))
   drawBulk()
   if (!order.length && !looking()) {
     current = null
-    return [app.status.sources ? h('div', { class: 'findtop' }, ...bar) : '', h('div', { class: 'empty' }, h('h1', {}, app.status.sources ? 'Nothing is waiting for you' : 'Start with any file'),
-      h('p', {}, app.status.sources ? 'New documents will show up here. Until you confirm something, it stays in pencil everywhere in the app.'
-        : 'Bank exports (CSV, OFX), statements and receipts as PDF or photo, GPX tracks and OBD2 logs all work. The app reads them, matches what belongs together and asks you to confirm.'),
-      h('button', { class: 'primary', onclick: app.addFiles }, 'Add files'))]
+    return [h('div', { class: 'findtop' }, ...bar), h('div', { class: 'empty' }, h('h1', {}, 'Nothing needs a look'), h('p', {}, 'Everything adds up. If a document doesn’t fit the others, or something may be counted twice, it shows here.'))]
   }
 
   async function show(kind, id) {
@@ -102,7 +111,7 @@ export async function reviewView(app, wanted) {
   if (start || (!wanted && order.length)) await (start || order[0]).go()
   else if (wanted) await show(wanted.kind, wanted.id)
   else desk.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Nothing fits these filters.')))
-  return [h('div', { class: 'desk' }, list, desk)]
+  return [h('div', { class: 'desk under' }, list, desk)]
 }
 
 /** What to show after a decision: the next entry down, so the queue keeps moving. */
@@ -147,7 +156,12 @@ async function itemDesk(app, q, _, id) {
   const typed = ['date', 'amount', 'merchant'].filter(f => i.basis[f] === 'user')
   const held = b.evidence.filter(e => e.link_status !== 'rejected'), docs = held.filter(e => e.role !== 'typed'), out = []
   out.push(h('div', { class: 'head' }, h('h1', {}, i.merchant), amt(i.amount, i.currency, trustOf(i)), kindTag(i.kind),
-    h('span', { class: 'sub' }, i.accepted && i.status === 'unconfirmed' ? `Date and amount taken as true. ${i.accepted}.${['user', 'rule'].includes(i.basis.category) ? '' : ' The category is still a suggestion.'}` : { confirmed: 'Confirmed by you', unconfirmed: 'Not confirmed yet', rejected: 'Rejected', merged: 'Merged into another item' }[i.status])))
+    ['rejected', 'merged'].includes(i.status) && h('span', { class: 'sub' }, i.status === 'rejected' ? 'Rejected' : 'Merged into another item')))
+  const settled = ['user', 'rule'].includes(i.basis.category)
+  if (!ro) out.push(h('div', { class: 'twobars states' },
+    h('p', {}, h('b', { class: 'ink' }, 'Amount and date: '), i.status === 'confirmed' ? h('span', { class: 'goodtext' }, '✓ confirmed by you') : i.accepted ? [h('span', { class: 'goodtext' }, '✓ proven'), h('span', { class: 'sub' }, `. ${i.accepted}.`)] : h('span', { class: 'sub' }, 'not on a bank statement yet, so nothing proves it')),
+    h('p', {}, h('b', { class: 'ink' }, 'Category: '), settled ? h('span', { class: 'goodtext' }, i.basis.category === 'user' ? '✓ checked by you' : '✓ settled by your rule') : h('span', { class: 'warn' }, i.category === 'Uncategorised' ? 'none yet' : 'suggested, not checked'), ' ',
+      !settled && i.category !== 'Uncategorised' && h('button', { onclick: () => app.act(() => post('/check', { ids: [id] }), `${i.merchant}: ${i.category} is right`) }, `${i.category} is right`))))
   if (b.questions.length) out.push(h('p', { class: 'warn' }, 'This may be a duplicate or a transfer. Answer that question first.'))
   out.push(h('div', { class: 'fields' },
     row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category !== 'user' && (i.why.shop ? whyLine(app, i.why) : i.why.says)),
@@ -177,7 +191,7 @@ async function itemDesk(app, q, _, id) {
   if (alike.length > 1) out.push(h('p', {}, h('button', { onclick: () => { alike.forEach(x => chosen.add(x.id)); app.go('review', { kind: 'item', id }) } }, `Select all ${alike.length} waiting from ${i.merchant}`)))
   const blocked = b.questions.some(x => x.kind === 'duplicate' && x.b_id === id)
   out.push(h('div', { class: 'acts' }, ro ? i.status === 'rejected' && h('button', { onclick: () => app.act(() => post(`/items/${id}/reopen`), 'Reopened', null, { kind: 'item', id }) }, 'Reopen') : [
-    h('button', { class: 'primary', 'data-key': 'c', disabled: blocked, onclick: confirm }, i.status === 'confirmed' ? 'Confirm again' : 'Confirm'),
+    h('button', { class: 'primary', 'data-key': 'c', disabled: blocked, onclick: confirm }, i.status === 'confirmed' || i.accepted ? 'Save' : 'Confirm it happened'),
     i.status === 'unconfirmed' && h('button', { 'data-key': 's', onclick: () => app.act(() => post(`/items/${id}/snooze`, { days: 7 }), 'Put off for a week') }, 'Not now'),
     h('button', { 'data-key': 'x', onclick: () => app.act(() => post(`/items/${id}/reject`), `Rejected ${i.merchant}`) }, "Reject, this didn't happen"),
     h('span', { class: 'sub' }, h('kbd', {}, 'c'), ' confirm ', h('kbd', {}, 's'), ' not now ', h('kbd', {}, 'j'), h('kbd', {}, 'k'), ' move')]))
@@ -246,6 +260,6 @@ async function findingDesk(app, q, _, key) {
   const f = q.findings.find(x => x.key === key)
   return [h('div', { class: 'head' }, h('h1', {}, f.title)), h('p', {}, f.detail),
     f.clues.length > 0 && h('section', {}, h('h2', {}, 'What could explain it'), h('ul', {}, f.clues.map(c => h('li', {}, c.item_id ? h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: c.item_id }) }, c.text) : c.text)))),
-    h('p', { class: 'sub' }, 'This goes away by itself once the records agree.'),
-    h('div', { class: 'acts' }, h('button', { onclick: () => app.act(() => post('/findings/dismiss', { key }), 'Set aside') }, 'Set aside'), f.kind === 'balance' && h('button', { onclick: () => app.go('accounts') }, 'See the account'))].filter(Boolean)
+    f.kind !== 'closing' && h('p', { class: 'sub' }, 'This goes away by itself once the records agree.'),
+    h('div', { class: 'acts' }, f.kind === 'closing' ? closingButtons(app, f) : [f.kind === 'closed' && h('button', { class: 'primary', onclick: () => app.act(() => api(`/accounts/${f.account_id}/closed`, { method: 'DELETE' }), 'Open again') }, 'Open it again'), h('button', { onclick: () => app.act(() => post('/findings/dismiss', { key }), 'Set aside') }, 'Set aside')], ['balance', 'closed'].includes(f.kind) && h('button', { onclick: () => app.go('accounts') }, 'See the account'))].filter(Boolean)
 }

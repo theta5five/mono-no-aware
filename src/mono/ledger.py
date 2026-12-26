@@ -78,7 +78,7 @@ def as_cash(conn, items):
     """When money leaves or reaches the user's own cash. A card purchase doesn't; paying the card does."""
     types = {a["id"]: a["type"] for a in rows(conn, "SELECT id, type FROM account")}
     other = {i["id"]: i["account_id"] for i in rows(conn, "SELECT id, account_id FROM item")}
-    pairs = {q[a]: q[b] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status!='no'") for a, b in (("a_id", "b_id"), ("b_id", "a_id"))}      # also when not answered yet
+    pairs = {q[a]: q[b] for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status IN ('open','yes')") for a, b in (("a_id", "b_id"), ("b_id", "a_id"))}      # also when not answered yet
     out = []
     for i in items:
         if types.get(i["account_id"], "cash") not in ("checking", "savings", "cash"):
@@ -169,9 +169,11 @@ def accounts(conn, today=None):
         firm = bool(anchor and anchor["basis"] == "statement" and (anchor["status"] == "confirmed" or official(told_by) or told_by["trusted"])
                     and all(i["status"] == "confirmed" or i["id"] in fine for i in since))
         last = one(conn, "SELECT MAX(date) d FROM item WHERE account_id=?", a["id"])["d"]
-        out.append({**{k: a[k] for k in ("id", "name", "type", "currency", "last4", "institution", "access")}, "anchor": anchor, "since_count": len(since),
-                    "since_amount": moved, "estimate": anchor["amount"] + moved if anchor else None,
-                    "trust": "none" if not anchor else "confirmed" if firm else "estimate" if anchor["basis"] == "manual" or any(i["approx"] for i in since) else "unconfirmed",
+        held = anchor["amount"] + moved if anchor else None
+        closed = bool(a["closed_on"] and a["closed_on"] <= today)
+        out.append({**{k: a[k] for k in ("id", "name", "type", "currency", "last4", "institution", "access", "closed_on")}, "anchor": anchor, "since_count": len(since),
+                    "since_amount": moved, "estimate": 0 if closed else held, "held": held,
+                    "trust": "confirmed" if closed else "none" if not anchor else "confirmed" if firm else "estimate" if anchor["basis"] == "manual" or any(i["approx"] for i in since) else "unconfirmed",
                     "last_activity": last, "history": history[:12],
                     "chain": [{k: s[k] for k in ("state", "count", "moved", "expected", "gap")} | {
                         e: {k: s[e][k] for k in ("as_of", "amount", "basis", "source_name")} for e in ("from", "to")} for s in chain(conn, a["id"], today)][::-1][:24]})

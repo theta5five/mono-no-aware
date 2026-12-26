@@ -2,7 +2,7 @@
 import json
 import re
 
-from .categories import RULES
+from .categories import MORE_RULES, RULES
 from .db import insert, now, one, rows
 
 
@@ -77,15 +77,16 @@ def conditions(pattern, way=None):
     return {"op": "all", "of": [who, *([leaf("way", "is", ["in" if way > 0 else "out"])] if way else [])]}
 
 
-def seed(conn):
-    """Runs once. Categories the user renamed since are followed."""
+def seed(conn, later=False):
+    """Runs once, and once more for the ones added later. Categories the user renamed since are followed."""
     renamed = {}
     for d in rows(conn, "SELECT changes FROM decision WHERE action='edit' AND undone_at IS NULL AND summary LIKE 'Changed category %' ORDER BY id"):
         for c in json.loads(d["changes"]):
             if c["table"] == "category" and c["before"] and c["after"] and c["before"]["name"] != c["after"]["name"]:
                 renamed[c["before"]["name"]] = c["after"]["name"]
-    for n, (name, pattern, *way) in enumerate(RULES, start=1):
+    more = len(RULES)
+    for n, (name, pattern, *way) in enumerate(MORE_RULES if later else RULES + MORE_RULES, start=1 + (one(conn, "SELECT COALESCE(MAX(position),0) n FROM rule WHERE starter=1")["n"] if later else 0)):
         for _ in range(10):
             name = renamed.get(name, name)
         if one(conn, "SELECT id FROM category WHERE name=?", name):
-            insert(conn, "rule", name=name, position=n, conditions=json.dumps(conditions(pattern, *way)), category=name, starter=1, created_at=now())
+            insert(conn, "rule", name=f"{name}, more names" if later or n > more else name, position=n, conditions=json.dumps(conditions(pattern, *way)), category=name, starter=1, created_at=now())

@@ -36,7 +36,7 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Rules | Finlynq, Firefly III, Actual | F12, F13 | ✅ With if/and/or/not, expected amounts and a preview |
 | Splitting a transaction | Finlynq | F14, R7 | ✅ New: **Divide it** on any item |
 | Tags | Finlynq, Firefly III | Reported, a free label on an item | ⬜ Small. Needed for trips |
-| Transfers between own accounts | Finlynq | F5 | ✅ Asks when unsure |
+| Transfers between own accounts | Finlynq | F5 | ✅ By rules you can see and change. Asks, unless you let a rule settle it |
 | Reconciling with a statement | Finlynq | F9 | ✅ Automatic, with the size of any gap |
 | Bulk edits | Finlynq | F13 | ✅ |
 | Undo and history | Finlynq has an audit page | F11 | ✅ Every decision |
@@ -72,7 +72,7 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Cash by how soon you can use it, spare money, how long cash lasts | Your snapshot idea, 23 March | Derived, with a buffer you choose | ✅ New |
 | Loans with a payment schedule | Finlynq | Expected, plus continuity between payments | ⬜ |
 | Paying debts off in the best order | Finlynq | Supposed | ⬜ After loans and what-if |
-| Stocks and funds: holdings, gains, dividends | Finlynq, Ghostfolio | Observed quantities and prices. The crypto part already works this way | 🟡 Crypto only |
+| Stocks and funds: holdings, gains, dividends | Finlynq, Ghostfolio | Observed quantities and prices | 🟡 Schwab only, no price lookup |
 | Crypto | Finlynq, Ghostfolio, Copilot | Same | ✅ Stablecoins as savings, the rest apart |
 | Several currencies in one total | Finlynq, PocketSmith, Firefly III | Derived, with an outside rate | 🟡 Kept apart, not converted |
 

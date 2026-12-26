@@ -16,10 +16,10 @@ BANK_WINDOW = 4          # days between two bank views of one transaction
 RECEIPT_WINDOW = 6       # days a purchase can take to post
 NOISE = set("pos debit credit card purchase sq tst pp paypal the inc llc co ltd corp store payment checkcard visa recurring "
             "ach web online auth pending www com des id indn ppd".split())
-TRANSFER = re.compile(r"\b(transfer|xfer|autopay|auto pay|thank you|epayment|e-payment|card payment|payment received|crd pmt)\b", re.I)
 # Which kind of document to believe for each field until the user decides.
-PREFER = {"amount": ("bank", "receipt", "shared", "typed"), "date": ("receipt", "bank", "shared", "typed"),
-          "merchant": ("receipt", "bank", "shared", "typed"), "account_id": ("bank", "typed", "receipt", "shared")}
+PREFER = {"amount": ("bank", "copy", "receipt", "shared", "typed"), "date": ("receipt", "bank", "copy", "shared", "typed"),
+          "merchant": ("receipt", "bank", "copy", "shared", "typed"), "account_id": ("bank", "copy", "typed", "receipt", "shared")}
+COPY_WINDOW, FAR = 7, 45     # days between a bank's row and another tool's copy of it; the same words may be further off, since dates could be changed there
 
 
 def tokens(merchant):
@@ -101,7 +101,32 @@ def _compare_typed(record, item, held, sim):
     return None
 
 
-def _compare(record, item, held):
+def _compare_copy(record, item, held, sim, reach):
+    """Another tool's copy of a bank row (Mint), against the row itself or against a copy in another file, in either arrival order."""
+    d = record["data"]
+    others = [e for e in held if e["role"] in ("bank", "copy")]
+    if d["amount"] != item["amount"] or not others:
+        return None
+    if record["role"] == "copy" and all(e["role"] == "copy" for e in others):
+        twin = any(e["data"]["date"] == d["date"] and e["data"]["merchant"] == d["merchant"] for e in others)
+        return ("same", 2.0, "The same row in two exports") if twin else None
+    if record["role"] != "copy" and any(e["role"] == "bank" for e in others):
+        return None                                   # two bank rows are compared as such
+    gap = min(abs(days_apart(e["data"]["date"], d["date"])) for e in others)
+    when = "same day" if gap == 0 else f"{gap} day(s) apart"
+    known = d.get("account_id") and item["account_id"] == d["account_id"]
+    if gap <= reach and gap <= (COPY_WINDOW if known else BANK_WINDOW) and (known or sim >= .6):
+        return "same", 1 - gap * .1 + sim * .3, f"Mint's copy of the same row: same amount, {when}"
+    plain = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    number = lambda t: set(re.findall(r"\d{9,}", t))
+    starts = lambda a, b: a == b or (min(len(a), len(b)) >= 20 and (a.startswith(b) or b.startswith(a)))      # one of them is often cut short
+    alike = any(number(e["data"]["merchant"]) & number(d["merchant"]) or starts(plain(e["data"]["merchant"]), plain(d["merchant"])) for e in others)
+    if known and gap <= reach and alike and (len(re.findall(r"\d", d["merchant"])) >= 4 or not general(merchant_key(d["merchant"]))):
+        return "same", .2 - gap * .001, f"Mint's copy of the same row: same amount and wording, dated {when}"
+    return None
+
+
+def _compare(record, item, held, reach=FAR):
     """Return ('same'|'ask', score, reason) or None."""
     d, roles = record["data"], {e["role"] for e in held}
     if any(e["source_id"] == record["source_id"] for e in held):
@@ -111,10 +136,15 @@ def _compare(record, item, held):
     if d.get("account_id") and item["account_id"] and d["account_id"] != item["account_id"]:
         return None
     sim = max(similar(d["merchant"], e["data"]["merchant"]) for e in held) if held else similar(d["merchant"], item["merchant"])
+    if record["role"] == "copy" or (record["role"] == "bank" and "copy" in roles and "bank" not in roles):
+        if verdict := _compare_copy(record, item, held, sim, reach):
+            return verdict
+        if roles <= {"bank", "copy"}:
+            return None
     if record["role"] == "typed" or roles <= {"typed"}:
         return None if record["role"] == "typed" and roles <= {"typed"} else _compare_typed(record, item, held, sim)
     same_amount = d["amount"] == item["amount"]
-    bankish = record["role"] in ("bank", "shared")
+    bankish = record["role"] in ("bank", "shared", "copy")
     if bankish and roles & {"bank", "shared"}:
         if not same_amount:
             return None
@@ -133,12 +163,12 @@ def _compare(record, item, held):
         return None
     # A receipt against a bank row, in either arrival order.
     if record["role"] == "receipt":
-        if "receipt" in roles and "bank" not in roles:
+        if "receipt" in roles and not roles & {"bank", "copy"}:
             gap = abs(days_apart(item["date"], d["date"]))
             if same_amount and gap == 0 and sim >= .6:
                 return "same", .9, "Two receipts with the same shop, day and total"
             return None
-        bank_date = min((e["data"]["date"] for e in held if e["role"] in ("bank", "shared")), default=item["date"])
+        bank_date = min((e["data"]["date"] for e in held if e["role"] in ("bank", "shared", "copy")), default=item["date"])
         gap = days_apart(d["date"], bank_date)
     else:
         gap = days_apart(item["date"], d["date"])
@@ -155,21 +185,22 @@ def _compare(record, item, held):
     return None
 
 
-def find_match(conn, record, skip=()):
+def find_match(conn, record, skip=(), reach=FAR):
     """The item a record most likely describes, as ((verdict, score, reason), item), or None."""
     d = record["data"]
     # Where the user said "not about this", don't suggest it again. An account mix-up is another matter.
     skip = {*skip, *(l["item_id"] for l in rows(conn, "SELECT item_id FROM link WHERE record_id=? AND status='rejected' AND reason!=?", record["id"], OTHER_ACCOUNT))}
     amounts, (first, last) = spans(d)
-    reach = [int(a * f) for a in amounts for f in (.7, 1.4)]
+    span = [int(a * f) for a in amounts for f in (.7, 1.4)]
     day = lambda text, n: (date.fromisoformat(text) + timedelta(days=n)).isoformat()
     best = None
+    far = FAR if record["role"] == "copy" or (record["role"] == "bank" and one(conn, "SELECT 1 x FROM record WHERE role='copy' LIMIT 1")) else 0
     for item in rows(conn, "SELECT * FROM item WHERE status IN ('unconfirmed','confirmed') AND ((date BETWEEN ? AND ? AND amount BETWEEN ? AND ?) "
-                     "OR (approx=1 AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -RECEIPT_WINDOW - 2), day(last, RECEIPT_WINDOW + 2),
-                     min(reach) - 1, max(reach) + 1, day(first, -40), day(last, 40)):
+                     "OR (approx=1 AND date BETWEEN ? AND ?) OR (amount=? AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -RECEIPT_WINDOW - 2), day(last, RECEIPT_WINDOW + 2),
+                     min(span) - 1, max(span) + 1, day(first, -40), day(last, 40), d["amount"], day(first, -far), day(last, far)):
         if item["id"] in skip:
             continue
-        verdict = _compare(record, item, evidence(conn, item["id"]))
+        verdict = _compare(record, item, evidence(conn, item["id"]), reach)
         if verdict and (best is None or verdict[1] > best[0][1]):
             best = verdict, item
     return best
@@ -191,6 +222,57 @@ def place(conn, record_id, writer=None) -> bool:
         add("question", kind="duplicate", a_id=best[1]["id"], b_id=item_id, reason=best[0][2])
         (writer.update if writer else lambda t, i, **v: update(conn, t, i, **v))("item", item_id, held_for=best[1]["id"])
     return False
+
+
+def place_copies(conn, record_ids):
+    """Copies from another tool, nearest first, so a row a week off can't take the place of one on the day itself. Returns (new, matched)."""
+    left, matched = list(record_ids), 0
+    for reach in (0, 3, FAR):
+        waiting = []
+        for i in left:
+            record = load(conn, i)
+            best = find_match(conn, record, reach=reach)
+            if best and best[0][0] == "same":
+                insert(conn, "link", item_id=best[1]["id"], record_id=i, reason=best[0][2])
+                refresh(conn, best[1]["id"])
+                matched += 1
+            else:
+                waiting.append(i)
+        left = waiting
+    for i in left:
+        matched += bool(place(conn, i))
+    return len(record_ids) - matched, matched
+
+
+def settle_copies(conn):
+    """Copies no bank row matches: left out where the bank's balances add up without them, counted where they don't.
+
+    Worked out again whenever a file changes something, so one comes back when the statement that spoke against it goes.
+    What the user decided about one stays.
+    """
+    from .continuity import POSTED, anchors
+    alone = {}
+    for i in rows(conn, f"SELECT i.*, {POSTED} posted FROM item i WHERE i.account_id IS NOT NULL AND i.decided_at IS NULL AND (i.status='unconfirmed' OR json_extract(i.basis,'$.left_out')=1) "
+                  "AND EXISTS (SELECT 1 FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.role='copy') "
+                  "AND NOT EXISTS (SELECT 1 FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.role!='copy')"):
+        alone.setdefault(i["account_id"], []).append(i)
+    today = now()[:10]
+    for account, mine in alone.items():
+        ids = {i["id"] for i in mine}
+        sure = [i for i in rows(conn, f"SELECT i.id, i.amount, {POSTED} posted FROM item i WHERE i.status IN ('confirmed','unconfirmed') AND i.held_for IS NULL AND i.account_id=?", account) if i["id"] not in ids]
+        stops, out = [b for b in anchors(conn, account, today) if b["basis"] == "statement"], set()
+        for a, b in zip(stops, stops[1:]):
+            here = lambda i: a["as_of"] < i["posted"] <= b["as_of"]
+            if a["amount"] + sum(i["amount"] for i in sure if here(i)) == b["amount"]:
+                out |= {i["id"] for i in mine if here(i)}
+        for i in mine:
+            basis = json.loads(i["basis"])
+            if i["id"] in out and i["status"] == "unconfirmed":
+                conn.execute("UPDATE question SET status='no' WHERE status='open' AND (a_id=? OR b_id=?)", (i["id"], i["id"]))
+                conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i["id"],))
+                update(conn, "item", i["id"], status="rejected", held_for=None, basis=json.dumps(basis | {"left_out": 1}))
+            elif i["id"] not in out and basis.pop("left_out", None):
+                update(conn, "item", i["id"], status="unconfirmed", basis=json.dumps(basis))
 
 
 def move(conn, link_id, record_id, item, target, reason):
@@ -261,7 +343,12 @@ def _chosen(conn):
     return picked
 
 
-def suggest_category(conn, d, picked=None, starter=None):
+def _tracked(conn):
+    """What Mint's categories mean here, where that is decided."""
+    return {t["name"]: t for t in rows(conn, "SELECT * FROM tracker_name WHERE category IS NOT NULL")}
+
+
+def suggest_category(conn, d, picked=None, starter=None, told=None):
     """(category, why) when no rule of the user's own fits: their choice for this shop, a starter rule, the bank's name for it.
 
     starter() gives the category of the first starter rule that fits. Rules need the finished item,
@@ -272,8 +359,14 @@ def suggest_category(conn, d, picked=None, starter=None):
         return own, "shop"
     if d.get("gallons") and "Fuel" in kinds(conn):
         return "Fuel", "receipt"
+    names = _tracked(conn) if d.get("tracker") and told is None else told or {}
+    theirs = names.get((d.get("category") or "").strip()) if d.get("tracker") else None
+    if theirs and theirs["own"]:                         # a name the user made up says more than a guess
+        return theirs["category"], "mint"
     if starter and (found := starter()):
         return found, "rule"
+    if d.get("tracker"):                                 # undecided names stay that way, rather than becoming categories here
+        return (theirs["category"], "mint") if theirs else (UNKNOWN, "none")
     given = (d.get("category") or "").strip()
     known = {n.lower(): n for n in kinds(conn)}
     name = BANK_NAMES.get(given.lower()) or known.get(given.lower()) or given or UNKNOWN
@@ -299,27 +392,3 @@ def refresh(conn, item_id, writer=None):
     if values:
         values |= {"basis": json.dumps(basis), "approx": int(all(is_rough(e["data"]) for e in held))}
         (writer.update if writer else lambda t, i, **v: update(conn, t, i, **v))("item", item_id, **values)
-
-
-def find_transfers(conn):
-    """Money leaving one account and arriving in another is not spending."""
-    live = rows(conn, "SELECT * FROM item WHERE status IN ('unconfirmed','confirmed') AND pair_id IS NULL AND account_id IS NOT NULL")
-    asked = {(q["a_id"], q["b_id"]) for q in rows(conn, "SELECT a_id,b_id FROM question WHERE kind='transfer'")}
-    busy = {i for pair in asked for i in pair}
-    arrivals = {}
-    for i in live:
-        if i["amount"] > 0:
-            arrivals.setdefault((i["amount"], i["currency"]), []).append(i)
-    for out in (i for i in live if i["amount"] < 0 and i["id"] not in busy):
-        options = [i for i in arrivals.get((-out["amount"], out["currency"]), []) if i["id"] not in busy
-                   and i["account_id"] != out["account_id"] and abs(days_apart(out["date"], i["date"])) <= 5
-                   and (TRANSFER.search(out["merchant"]) or TRANSFER.search(i["merchant"]))]
-        if not options:
-            continue
-        arrive = min(options, key=lambda i: abs(days_apart(out["date"], i["date"])))
-        busy |= {out["id"], arrive["id"]}
-        insert(conn, "question", kind="transfer", a_id=out["id"], b_id=arrive["id"],
-               reason="The same amount left one account and arrived in another within 5 days")
-        for i in (out, arrive):
-            if i["status"] == "unconfirmed":
-                update(conn, "item", i["id"], category="Between my accounts")

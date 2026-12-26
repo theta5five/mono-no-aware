@@ -38,7 +38,8 @@ Adds the sixth kind of statement. A scenario is a named set of changes on top of
 ## Phase 4: more sources
 
 - [ ] Bank connection through SimpleFIN, off unless you turn it on. It costs $15 a year plus tax and sees your transactions, so you decide
-- [ ] Stocks and funds, using the way crypto quantities and prices work
+- [x] Stocks and funds from Schwab statements and exports. *Done 22 December. Other brokers are open*
+- [x] Old records from Mint. *Done 22 December*
 - [ ] Excel, Google Timeline
 - [ ] Pay stubs, for income before tax and what was taken off
 

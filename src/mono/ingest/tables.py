@@ -4,7 +4,7 @@ import io
 import re
 from datetime import datetime
 
-from . import coinbase
+from . import coinbase, mint, schwab
 from .base import Claim, Parsed, cents, guess_order, parse_date, parse_time
 
 BANK_COLUMNS = {
@@ -40,10 +40,14 @@ def _find_columns(header):
     return found
 
 
-def read_csv(text, account_type=None, order="MDY"):
+def read_csv(text, account_type=None, order="MDY", name=""):
     table = _rows(text)
     if (at := coinbase.find(table)) is not None:
         return coinbase.read_coinbase(table, at, text)
+    if (at := mint.find(table)) is not None:
+        return mint.read_mint(table, at, text, order)
+    if found := schwab.find(table):
+        return (schwab.read_history if found[0] == "history" else schwab.read_positions)(table, found[1], text, name)
     for i, header in enumerate(table[:15]):
         lowered = " ".join(header).lower()
         if re.search(r"engine rpm|rpm|coolant|speed \(obd\)|odometer", lowered) and len(header) >= 2:

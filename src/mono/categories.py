@@ -33,12 +33,15 @@ GROUPS = [
     ("Business", "expense", V, "Business supplies, Business software, Business travel, Advertising, Contractors, Business equipment, Business fees"),
     ("Cash and unknown", "expense", C, "Cash withdrawal, Check, Other spending"),
     ("Debt payments", "debt", F, "Mortgage, Car loan, Student loan, Personal loan, Medical debt, Buy now pay later"),
-    ("Saving and investing", "saving", "", "Emergency fund, Savings goal, Retirement contribution, Brokerage contribution, HSA contribution, College savings, Extra investing on dips"),
+    ("Saving and investing", "saving", "", "Emergency fund, Short-term savings, Savings goal, Retirement contribution, Brokerage contribution, HSA contribution, College savings, Extra investing on dips"),
     ("Transfer", "transfer", "", "Between my accounts, Credit card payment, Crypto bought and sold, Cash deposit, Paid back by a friend, Lent to a friend"),
 ]
 KINDS = {"income": "Income", "expense": "Expense", "debt": "Debt payment", "saving": "Saving", "transfer": "Transfer"}
 NEEDS = {"fixed": "necessary, predictable", "variable": "necessary, varies", "choice": "optional", "": ""}
 UNKNOWN = "Uncategorised"
+# How soon money put there could be used again. See standing.ACCESS.
+PUT_ASIDE = {**dict.fromkeys(("Saving and investing", "Emergency fund", "Short-term savings", "Savings goal"), "days"), **dict.fromkeys(("Brokerage contribution", "Extra investing on dips", "Crypto bought and sold"), "invested"),
+             **dict.fromkeys(("Retirement contribution", "HSA contribution", "College savings"), "locked")}
 
 # Names banks use in their own exports, in lower case.
 BANK_NAMES = {
@@ -98,6 +101,12 @@ RULES = [
     ("Tuition", r"tuition|university|college"), ("Childcare", r"daycare|childcare|preschool"), ("Paid back by a friend", r"venmo|zelle|cash ?app", 1),
 ]
 
+# Added later, so that apps already in use get them too, after the ones above.
+MORE_RULES = [
+    ("Interest earned", r"\bint pmt\b|\binterest\b", 1), ("Credit card payment", r"crcardpmt|cr card pmt", -1), ("Student loan", r"studntloan|stdnt loan", -1),
+    ("Crypto bought and sold", r"coinbase|\bkraken\b"), ("Between my accounts", r"\btfr\b"),
+]
+
 
 def seed(conn):
     """The starting set. Runs once; after that the list is the user's."""
@@ -109,6 +118,8 @@ def seed(conn):
             name, _, own = entry.partition(":")
             conn.execute("INSERT OR IGNORE INTO category (name,parent,kind,need,position) VALUES (?,?,?,?,?)",
                          (name, group, kind, {"F": F, "V": V, "C": C}.get(own, need), n * 100 + k))
+    for name, access in PUT_ASIDE.items() if any(r["name"] == "access" for r in rows(conn, "PRAGMA table_info(category)")) else ():      # older layouts lack it
+        conn.execute("UPDATE category SET access=? WHERE name=?", (access, name))
 
 
 def kinds(conn):
@@ -130,7 +141,7 @@ def listing(conn):
                   for n, k in sorted(used.items()) if n not in names]
 
 
-def add(conn, d, name, parent, kind, need):
+def add(conn, d, name, parent, kind, need, access=None):
     last = conn.execute("SELECT MAX(position) FROM category WHERE name=? OR parent=?", (parent, parent)).fetchone()[0] if parent else None
     top = conn.execute("SELECT COALESCE(MAX(position),0)+100 FROM category").fetchone()[0]
-    return d.insert("category", name=name, parent=parent, kind=kind, need=need, position=last if last is not None else top)
+    return d.insert("category", name=name, parent=parent, kind=kind, need=need, access=access, position=last if last is not None else top)

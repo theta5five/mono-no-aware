@@ -52,11 +52,14 @@ def _named(conn, text):
 def expect(conn, claims, institution_id=None, kind=None, last4=None, source_id=None, taken=()):
     """The account a set of rows probably belongs to, or None when it isn't clear."""
     every = [a for a in rows(conn, "SELECT * FROM account WHERE archived=0") if a["id"] not in taken]
+    every = [a for a in every if not (a["closed_on"] and claims and min(c.date for c in claims) > a["closed_on"])]
     for a in every:                                             # "Savings 7731" tells its number in its name
         a["last4"] = a["last4"] or ((m := re.search(r"(?<!\d)(\d{4})$", a["name"])) and m[1])
     near = [a for a in every if institution_id and a["institution_id"] == institution_id]
     if last4 and len(hit := [a for a in (near or every) if a["last4"] == last4]) == 1:
         return hit[0]["id"]
+    if kind == "investment" and not claims:                     # one retirement account says nothing about another
+        return None
     pool = [a for a in every if not (last4 and a["last4"] and a["last4"] != last4) and not (
         institution_id and a["institution_id"] and a["institution_id"] != institution_id)]
     # Rows already known from another document say more than any label.

@@ -5,11 +5,12 @@ import re
 import secrets
 from datetime import date, timedelta
 
+from . import closing
 from .assess import assess
 from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import OTHER_ACCOUNT, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release
-from .db import Conflict, decide, insert, now, one, rows, transaction, update
+from .correlate import OTHER_ACCOUNT, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release, settle_copies
+from .db import Conflict, decide, insert, now, one, rows, transaction, undo, update
 from .rules import learn, reasons, recategorise
 from .trust import accepted, official
 
@@ -210,42 +211,50 @@ def answer(conn, question_id, yes):
     if not q or q["status"] != "open":
         raise Conflict("That question is already answered.")
     a, b = get_item(conn, q["a_id"]), get_item(conn, q["b_id"])
-    if any(i["status"] not in ("confirmed", "unconfirmed") for i in (a, b)):
-        yes = False                                   # one side is gone, so there is nothing to join
     what = {("duplicate", True): "the same purchase", ("duplicate", False): "two separate purchases",
             ("transfer", True): "a transfer between accounts", ("transfer", False): "not a transfer"}[q["kind"], yes]
     with decide(conn, "answer", f"{a['merchant']} and {b['merchant']}: {what}") as d:
-        d.update("question", question_id, status="yes" if yes else "no")
-        if q["kind"] == "duplicate" and not yes:
-            d.update("item", b["id"], held_for=None)
-        elif q["kind"] == "duplicate":
-            have = {l["record_id"] for l in rows(conn, "SELECT record_id FROM link WHERE item_id=?", a["id"])}
-            for e in evidence(conn, b["id"]):
-                if e["id"] not in have:
-                    d.insert("link", item_id=a["id"], record_id=e["id"], status="confirmed", reason="You said it's the same purchase")
-            for o in rows(conn, "SELECT id FROM observation WHERE item_id=?", b["id"]):
-                d.update("observation", o["id"], item_id=a["id"])
-            for other in rows(conn, "SELECT id FROM item WHERE held_for=?", b["id"]):
-                d.update("item", other["id"], held_for=a["id"])
-            for other in rows(conn, "SELECT * FROM question WHERE status='open' AND (a_id=? OR b_id=?)", b["id"], b["id"]):
-                side = "a_id" if other["a_id"] == b["id"] else "b_id"
-                pair = {"a_id": other["a_id"], "b_id": other["b_id"], side: a["id"]}
-                if pair["a_id"] == pair["b_id"] or one(conn, "SELECT 1 x FROM question WHERE kind=? AND a_id=? AND b_id=?",
-                                                       other["kind"], pair["a_id"], pair["b_id"]):
-                    d.update("question", other["id"], status="no")
-                else:
-                    d.update("question", other["id"], **pair)
-            d.update("item", b["id"], status="merged", merged_into=a["id"], held_for=None, decided_at=now())
-            refresh(conn, a["id"], d)
-        elif yes:
-            table = kinds(conn)
-            for me, other in ((a, b), (b, a)):
-                d.update("item", me["id"], pair_id=other["id"], category=one(conn, "SELECT category c FROM item WHERE id=?", me["id"])["c"] if table.get(me["category"]) == "transfer" else "Between my accounts",
-                         basis=json.dumps({**me["basis"], "category": "user"}))
-        else:
-            for i in (a, b):
-                if i["status"] == "unconfirmed" and kinds(conn).get(i["category"]) == "transfer":
-                    d.update("item", i["id"], category=UNKNOWN)
+        answer_one(conn, d, question_id, yes)
+
+
+def answer_one(conn, d, question_id, yes):
+    q = one(conn, "SELECT * FROM question WHERE id=?", question_id)
+    if not q or q["status"] != "open":
+        raise Conflict("That question is already answered.")
+    a, b = get_item(conn, q["a_id"]), get_item(conn, q["b_id"])
+    if any(i["status"] not in ("confirmed", "unconfirmed") for i in (a, b)):
+        yes = False                                   # one side is gone, so there is nothing to join
+    d.update("question", question_id, status="yes" if yes else "no")
+    if q["kind"] == "duplicate" and not yes:
+        d.update("item", b["id"], held_for=None)
+    elif q["kind"] == "duplicate":
+        have = {l["record_id"] for l in rows(conn, "SELECT record_id FROM link WHERE item_id=?", a["id"])}
+        for e in evidence(conn, b["id"]):
+            if e["id"] not in have:
+                d.insert("link", item_id=a["id"], record_id=e["id"], status="confirmed", reason="You said it's the same purchase")
+        for o in rows(conn, "SELECT id FROM observation WHERE item_id=?", b["id"]):
+            d.update("observation", o["id"], item_id=a["id"])
+        for other in rows(conn, "SELECT id FROM item WHERE held_for=?", b["id"]):
+            d.update("item", other["id"], held_for=a["id"])
+        for other in rows(conn, "SELECT * FROM question WHERE status='open' AND (a_id=? OR b_id=?)", b["id"], b["id"]):
+            side = "a_id" if other["a_id"] == b["id"] else "b_id"
+            pair = {"a_id": other["a_id"], "b_id": other["b_id"], side: a["id"]}
+            if pair["a_id"] == pair["b_id"] or one(conn, "SELECT 1 x FROM question WHERE kind=? AND a_id=? AND b_id=?",
+                                                   other["kind"], pair["a_id"], pair["b_id"]):
+                d.update("question", other["id"], status="no")
+            else:
+                d.update("question", other["id"], **pair)
+        d.update("item", b["id"], status="merged", merged_into=a["id"], held_for=None, decided_at=now())
+        refresh(conn, a["id"], d)
+    elif yes:
+        table = kinds(conn)
+        for me, other in ((a, b), (b, a)):
+            d.update("item", me["id"], pair_id=other["id"], category=one(conn, "SELECT category c FROM item WHERE id=?", me["id"])["c"] if table.get(me["category"]) == "transfer" else "Between my accounts",
+                     basis=json.dumps({**me["basis"], "category": "user"}))
+    else:
+        for i in (a, b):
+            if i["status"] == "unconfirmed" and kinds(conn).get(i["category"]) == "transfer":
+                d.update("item", i["id"], category=UNKNOWN)
 
 
 def settle(conn, table, row_id, accept, **changes):
@@ -270,31 +279,35 @@ def remove_source(conn, settings, source_id, never_again=False):
         items = rows(conn, "SELECT DISTINCT i.id,i.status,(SELECT COUNT(*) FROM link x JOIN record y ON y.id=x.record_id WHERE "
                      "x.item_id=i.id AND y.source_id!=?) others FROM item i JOIN link l ON l.item_id=i.id JOIN record r ON "
                      "r.id=l.record_id WHERE r.source_id=?", source_id, source_id)
+        for i in items:                                     # left out by the app, not by the user
+            if i["status"] == "rejected" and one(conn, "SELECT 1 x FROM item WHERE id=? AND decided_at IS NULL AND json_extract(basis,'$.left_out')=1", i["id"]):
+                i["status"] = "unconfirmed"
         settled = any(i["status"] != "unconfirmed" for i in items) or any(
             one(conn, f"SELECT 1 x FROM {t} WHERE source_id=? AND status='confirmed'", source_id) for t in ("balance", "trip", "reading"))
         if settled or one(conn, "SELECT 1 x FROM link l JOIN record r ON r.id=l.record_id WHERE r.source_id=? AND l.status!='proposed'", source_id):
             raise Conflict("You've already made decisions using this document, so it stays. Undo those first.")
         only = [i["id"] for i in items if not i["others"]]
         for i in only:
-            if one(conn, "SELECT 1 x FROM question WHERE status!='open' AND (a_id=? OR b_id=?)", i, i) or \
+            if one(conn, "SELECT 1 x FROM question WHERE status IN ('yes','no') AND (a_id=? OR b_id=?)", i, i) or \
                one(conn, "SELECT 1 x FROM observation WHERE item_id=?", i):
                 raise Conflict("You've answered questions or written notes about items from this document. Undo those first.")
         conn.execute("DELETE FROM line WHERE record_id IN (SELECT id FROM record WHERE source_id=?)", (source_id,))
         conn.execute("DELETE FROM link WHERE record_id IN (SELECT id FROM record WHERE source_id=?)", (source_id,))
         for i in only:
-            for q in rows(conn, "SELECT * FROM question WHERE kind='transfer' AND (a_id=? OR b_id=?)", i, i):
+            for q in rows(conn, "SELECT * FROM question WHERE kind='transfer' AND status!='gone' AND (a_id=? OR b_id=?)", i, i):
                 other = q["b_id"] if q["a_id"] == i else q["a_id"]
                 conn.execute("UPDATE item SET category='Uncategorised' WHERE id=? AND status='unconfirmed'", (other,))
             conn.execute("DELETE FROM question WHERE a_id=? OR b_id=?", (i, i))
             conn.execute("UPDATE item SET held_for=NULL WHERE held_for=?", (i,))
             conn.execute("DELETE FROM rule_member WHERE item_id=?", (i,))
             conn.execute("DELETE FROM item WHERE id=?", (i,))
-        for t in ("record", "section", "correction", "analysis", "detail", "balance", "trip", "reading", "point", "location", "coin_move"):
+        for t in ("record", "section", "correction", "region", "analysis", "detail", "balance", "trip", "reading", "point", "location", "coin_move", "holding", "trade"):
             conn.execute(f"DELETE FROM {t} WHERE source_id=?", (source_id,))
         conn.execute("DELETE FROM source WHERE id=?", (source_id,))
         for i in items:
             if i["others"]:
                 refresh(conn, i["id"])
+        settle_copies(conn)
         if never_again and not one(conn, "SELECT id FROM ignored WHERE sha256=?", src["sha256"]):
             insert(conn, "ignored", sha256=src["sha256"], name=src["name"], at=now())
     if src["kept"] and src["path"]:                     # files left in place are never touched
@@ -344,30 +357,9 @@ def to_sort(conn, show="category", source_id=None, account_id=None):
 # Documents
 
 def badges(conn):
-    """{source_id: (state, words)} for the list of documents. pass, review, fail, or none when there's nothing to judge."""
-    from .ingest import unplaced
-    fine, out = accepted(conn), {}
-    lines, stated = {}, {}
-    for r in rows(conn, "SELECT r.source_id, COALESCE(json_extract(r.data,'$.posted'), json_extract(r.data,'$.date')) date, json_extract(r.data,'$.amount') amount, json_extract(r.locator,'$.section') part, i.id, i.status, i.held_for "
-                  "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status!='merged'"):
-        lines.setdefault(r["source_id"], []).append(r)
-    for b in rows(conn, "SELECT * FROM balance WHERE source_id IS NOT NULL AND status!='rejected' ORDER BY as_of"):
-        stated.setdefault(b["source_id"], []).append(b)
-    guessed = {r["id"] for r in rows(conn, "SELECT id FROM source WHERE expected=1 UNION SELECT source_id FROM section WHERE expected=1")}
-    for s in rows(conn, "SELECT * FROM source WHERE kind!='typed'"):
-        mine, off = lines.get(s["id"], []), 0
-        parts = rows(conn, "SELECT key, account_id FROM section WHERE source_id=?", s["id"]) or [{"key": None, "account_id": None}]
-        for p in parts:
-            ends = [b for b in stated.get(s["id"], []) if p["key"] is None or b["section"] == p["key"] or (b["section"] is None and b["account_id"] and b["account_id"] == p["account_id"])]
-            if len(ends) > 1:
-                first, last = ends[0], ends[-1]
-                total = sum(r["amount"] for r in mine if (p["key"] is None or r["part"] == p["key"]) and first["as_of"] < r["date"] <= last["as_of"])
-                off += total != last["amount"] - first["amount"]
-        waiting = sum(r["status"] == "unconfirmed" and r["id"] not in fine for r in mine)
-        out[s["id"]] = (("fail", "Couldn't be read") if s["status"] == "unread" else ("fail", "Doesn't add up") if off else
-                        ("review", "Choose account") if s["kind"] == "statement" and unplaced(conn, s["id"]) else ("review", f"{waiting} to check") if waiting else
-                        ("review", "Check the account") if s["id"] in guessed else ("pass", "Passed") if mine else ("none", "Nothing to check"))
-    return out
+    """{source_id: (state, words)} for the list of documents. See criteria.py."""
+    from .criteria import judge
+    return {i: (v["state"], v["says"]) for i, v in judge(conn).items()}
 
 
 def _claims(conn, source_id):
@@ -415,6 +407,7 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False, 
                 if found and found[0][0] == "same":
                     move(conn, c["link_id"], c["record_id"], one(conn, "SELECT * FROM item WHERE id=?", item["id"]), found[1], found[0][2])
         release(conn)
+        settle_copies(conn)
         recategorise(conn)
         insert(conn, "decision", at=now(), action="edit", summary=f"{src['name']}{', ' + part['label'] if key else ''} belongs to {account['name']}", changes="[]")
     if src["kind"] != "typed" and original(conn, settings, src):     # the kind of account can change how a file reads
@@ -478,17 +471,19 @@ def set_balances(conn, source_id, stated, key=None):
 
 def document(conn, settings, source_id):
     """What one document adds, what it confirms, and whether it adds up, account by account."""
-    from .continuity import LIVE, POSTED
+    from . import patterns, regions
+    from .continuity import LIVE, POSTED, beside
     from .ingest import original
     src = one(conn, "SELECT s.*, n.name institution FROM source s LEFT JOIN institution n ON n.id=s.institution_id WHERE s.id=?", source_id)
     fine, text = accepted(conn), src["text"].splitlines()
     found = rows(conn, "SELECT i.id, i.date, i.merchant, i.amount, i.currency, i.category, json_extract(i.basis,'$.category') category_by, i.basis, i.status, i.approx, i.held_for, json_extract(r.data,'$.date') doc_date, COALESCE(json_extract(r.data,'$.posted'), json_extract(r.data,'$.date')) counted, "
                  "json_extract(r.data,'$.amount') doc_amount, json_extract(r.data,'$.merchant') doc_merchant, json_extract(r.data,'$.direction_guessed') unsure, json_extract(r.locator,'$.line') line, "
-                 "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.page') page, json_extract(r.locator,'$.added') added, json_extract(r.locator,'$.section') section, r.role, r.confidence, "
+                 "COALESCE(json_extract(r.locator,'$.part'),0) part, json_extract(r.locator,'$.page') page, json_extract(r.locator,'$.added') added, json_extract(r.locator,'$.box') box, json_extract(r.locator,'$.section') section, r.role, r.confidence, "
                  "(SELECT GROUP_CONCAT(DISTINCT s2.name) FROM link l2 JOIN record r2 ON r2.id=l2.record_id JOIN source s2 ON s2.id=r2.source_id WHERE l2.item_id=i.id AND l2.status!='rejected' AND r2.source_id!=r.source_id) also "
                  "FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND i.status!='merged' ORDER BY doc_date, r.id", source_id)
     why = reasons(conn)
     for i in found:
+        i["box"] = json.loads(i["box"]) if i["box"] else None
         i["accepted"], i["why"] = fine.get(i["id"]), why(i.pop("basis"))
         i["written"] = re.sub(r"\s+", " ", text[i["line"] - 1]).strip()[:240] if i["line"] and i["line"] <= len(text) else None
     ruled = json.loads((one(conn, "SELECT applied FROM analysis WHERE source_id=? ORDER BY id DESC LIMIT 1", source_id) or {"applied": "[]"})["applied"])
@@ -502,14 +497,20 @@ def document(conn, settings, source_id):
     single = not parts
     if single:
         parts = [{"key": None, "label": None, "account_id": src["account_id"], "expected": src["expected"]}]
-    sections = []
+    from . import investments
+    from .criteria import judge
+    inside = {x["section"]: x for x in investments.within(conn, source_id)}
+    sections, ending = [], closing.suggestions(conn)
     for p in parts:
-        account = one(conn, "SELECT id, name, type, currency FROM account WHERE id=?", p["account_id"]) or {}
+        account = one(conn, "SELECT id, name, type, currency, closed_on FROM account WHERE id=?", p["account_id"]) or {}
         mine = found if single else [i for i in found if i["section"] == p["key"]]
         stated = every if single else [b for b in every if b["section"] == p["key"] or (b["section"] is None and b["account_id"] and b["account_id"] == p["account_id"])]
-        out = {**{k: p[k] for k in ("key", "label", "account_id", "expected")}, "account": account.get("name"), "account_type": account.get("type"), "currency": account.get("currency"),
-               "new_name": p["label"], "items": mine, "stated": stated, "check": None, "elsewhere": [], "clues": []}
-        if len(stated) >= 2:
+        out = {**{k: p[k] for k in ("key", "label", "account_id", "expected")}, "account": account.get("name"), "account_type": account.get("type"), "currency": account.get("currency"), "closed_on": account.get("closed_on"),
+               "closing": next((c for c in ending if c["account_id"] == p["account_id"] and c["source_id"] == source_id), None),
+               "new_name": p["label"], "investing": inside.get(p["key"]), "items": mine, "stated": stated, "check": None, "elsewhere": [], "clues": [], "beside": {"before": None, "after": None}}
+        if stated and p["account_id"] and src["kind"] == "statement":
+            out["beside"] = beside(conn, p["account_id"], source_id, stated[0] if len(stated) > 1 else None, stated[-1])
+        if len(stated) >= 2 and not out["investing"]:          # what investments are worth also moves by itself
             start, end = stated[0], stated[-1]
             total = sum(i["doc_amount"] for i in mine if start["as_of"] < i["counted"] <= end["as_of"])
             out["check"] = {"from": start["as_of"], "to": end["as_of"], "opening": start["amount"], "closing": end["amount"], "rows": total, "off": end["amount"] - start["amount"] - total}
@@ -527,17 +528,56 @@ def document(conn, settings, source_id):
             pages = page_count(str(path), src["sha256"])
         except Exception:
             pages = 0
-    from .ingest.structure import in_text
     figures = rows(conn, "SELECT * FROM detail WHERE source_id=? ORDER BY line, id", source_id)
     for out in sections:
         out["details"] = [f for f in figures if single or f["section"] == out["key"]]
-    tables = [{k: t[k] for k in ("title", "kind", "kind_name", "why", "first", "last")} | {"columns": [c["name"] or "(no name)" for c in t["columns"]], "rows": len(t["lines"])}
-              for t in in_text([src["text"]])[0]]
-    return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution", "read_as")}, "official": official(src), "sections": sections, "pages": pages,
+    tables, judged = _judged(conn, src, sections, found)
+    if not judged and (inside or any(i["role"] == "copy" for i in found)):      # exports have no page to show, but do say what proves them
+        from .ingest import judged as kept
+        proof = kept(conn, source_id).get("checks", [])
+    else:
+        proof = []
+    return {"source": {k: src[k] for k in ("id", "name", "kind", "mime", "note", "status", "trusted", "kept", "occurred_at", "institution", "read_as")}, "judged": judged, "proof": proof, "reading": judge(conn, source_id).get(source_id), "official": official(src), "sections": sections, "pages": pages,
             "details": [f for f in figures if not single and f["section"] not in {p["key"] for p in parts}], "tables": tables,
             "left_out": [a for a in ruled if a["does"] == "skip"], "identified": [a for a in ruled if a["does"] == "belongs"],
             "page_map": json.loads(src["page_map"] or "{}"), "pictures": src["mime"] == "application/pdf" or src["mime"].startswith("image/"),
-            "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"]}
+            "corrections": one(conn, "SELECT COUNT(*) n FROM correction WHERE source_id=?", source_id)["n"], "boxes": len(regions.load(conn, source_id)),
+            "could_follow": [s["id"] for s in patterns.siblings(conn, src["institution_id"], source_id)[2]] if judged and judged["proven"] and src["kind"] == "statement" else []}
+
+
+def _judged(conn, src, sections, found):
+    """The tables in the text, and what the document was taken for: {kind, name, why, by, others, checks, proven}."""
+    from .ingest import judged, reader_for, what
+    from .ingest.structure import in_text
+    if reader_for(src["name"]) not in ("pdf", "text", "photo"):
+        return [], None
+    kept, every = judged(conn, src["id"]), in_text([src["text"]])[0]
+    tables = [{k: t[k] for k in ("title", "kind", "kind_name", "why", "first", "last", "checks")} | {"columns": [{k: c.get(k) for k in ("name", "role", "why")} for c in t["columns"]], "rows": len(t["lines"])} for t in every]
+    wrong = json.loads(src["not_as"] or "[]")
+    guesses = kept.get("guesses") or what.guess(src["text"], every, wrong=wrong)
+    checks = kept["checks"] if "checks" in kept else [c for t in every if t["kind"] == "transactions" for c in t["checks"]]
+    if src["kind"] == "statement":                          # worked out from what stands now, since rows may have been corrected or balances typed in
+        ends = [{"ok": not x["check"]["off"], "says": (f"{x['label']}: " if x["label"] and len(sections) > 1 else "") + ("The rows lead from the opening to the closing balance" if not x["check"]["off"] else f"The rows miss the closing balance by {abs(x['check']['off']) / 100:,.2f}")} for x in sections if x["check"]]
+        if ends and all(c["ok"] for c in ends):
+            checks = [c for c in checks if c["ok"] or not c.get("table")]
+        for x in sections:
+            for side, mine, theirs in (("before", "opening", "closed"), ("after", "closing", "opened")):
+                if (b := x["beside"][side]) and b["agrees"] is not None:
+                    ends.append({"ok": b["agrees"], "says": (f"{x['label']}: " if x["label"] and len(sections) > 1 else "") + (f"Its {mine} balance is what {b['name']} {theirs} with" if b["agrees"] else
+                                 f"{b['name']} {theirs} with {abs(b['amount']) / 100:,.2f}, not with the {mine} balance stated here")})
+        checks = ends + [c for c in checks if "closing balance" not in c["says"] or (c["ok"] is None and not ends)]
+    elif src["kind"] == "paystub" and (net := (kept.get("pay") or {}).get("net")):
+        when = kept["pay"].get("date")
+        paid = when and one(conn, "SELECT i.id, i.date, i.merchant, a.name account FROM item i LEFT JOIN account a ON a.id=i.account_id WHERE i.amount=? AND i.status IN ('confirmed','unconfirmed') "
+                            "AND ABS(julianday(i.date)-julianday(?))<=7 ORDER BY ABS(julianday(i.date)-julianday(?)) LIMIT 1", net, when, when)
+        checks = checks + [{"ok": True, "says": f"{paid['merchant']} brought in exactly the net pay on {paid['date']}" + (f", in {paid['account']}" if paid["account"] else ""), "item_id": paid["id"]} if paid else
+                           {"ok": None, "says": f"No deposit of {net / 100:,.2f} near that date is among your items yet"}]
+    checks = list({c["says"]: c for c in checks}.values())
+    mine = next((g for g in guesses if g["kind"] == src["kind"]), None)
+    said = bool(src["read_as"])
+    return tables, {"kind": src["kind"], "name": what.KINDS.get(src["kind"], src["kind"].capitalize()), "why": ["you said so"] if said else mine["why"] if mine else [], "by": "you" if said else "app",
+                    "others": [g for g in guesses if g["kind"] != src["kind"] and (g["score"] > 1 or g["kind"] == "document" or g["wrong"])], "ruled_out": wrong, "checks": checks,
+                    "proven": False if any(c["ok"] is False for c in checks) else True if any(c["ok"] for c in checks) else None}
 
 
 def _clues(text, off, found, elsewhere, read_lines, left_out=()):
@@ -583,13 +623,65 @@ def correct(conn, settings, source_id, line, part, data):
 
 
 def read_as(conn, settings, source_id, kind):
-    """The user says what a document is: statement, receipt or other. None lets the print decide again."""
+    """The user says what a document is. None lets the print decide again, and forgets what was ruled out."""
     from .ingest import reread
-    src = one(conn, "SELECT name, read_as FROM source WHERE id=?", source_id)
-    if src["read_as"] != kind:
-        with decide(conn, "edit", f"Said {src['name']} is {'read by the app' if kind is None else 'a ' + kind if kind != 'document' else 'nothing to count'}") as d:
-            d.update("source", source_id, read_as=kind)
+    from .ingest.what import KINDS
+    src = one(conn, "SELECT name, read_as, not_as FROM source WHERE id=?", source_id)
+    if src["read_as"] != kind or src["not_as"]:
+        with decide(conn, "edit", f"Said {src['name']} is {'read by the app' if kind is None else 'nothing to count' if kind == 'document' else 'a ' + KINDS[kind].lower()}") as d:
+            d.update("source", source_id, read_as=kind, not_as=None)
     return reread(conn, settings, source_id)
+
+
+def not_that(conn, settings, source_id):
+    """The user says the present guess is wrong, without saying what it is: rule it out and guess again."""
+    from .ingest import reread
+    from .ingest.what import KINDS
+    src = one(conn, "SELECT name, kind, not_as FROM source WHERE id=?", source_id)
+    kind = src["kind"] if src["kind"] in KINDS else "document"
+    wrong = [*json.loads(src["not_as"] or "[]"), kind]
+    if not set(KINDS) - {"document"} - set(wrong):
+        raise Conflict("Every kind has been ruled out. Choose one from the list, or let the app decide again.")
+    with decide(conn, "edit", f"Said {src['name']} isn't a {KINDS[kind].lower()}") as d:
+        d.update("source", source_id, read_as=None, not_as=json.dumps(sorted(set(wrong))))
+    return reread(conn, settings, source_id)
+
+
+def draw(conn, settings, source_id, values, region_id=None):
+    """Keep a box the user drew or corrected, and read the document again with it. It takes the place of any box that was there."""
+    from .ingest import reread
+    from .regions import same_place
+    there = [r for r in rows(conn, "SELECT * FROM region WHERE source_id=? AND page=? ORDER BY id", source_id, values["page"]) if r["id"] != region_id and same_place({**r, "box": json.loads(r["box"])}, values)]
+    name = one(conn, "SELECT name FROM source WHERE id=?", source_id)["name"]
+    values = values | {"box": json.dumps(values["box"]), "columns": json.dumps(values["columns"]) if values["columns"] else None, "at": now()}
+    with decide(conn, "edit", f"Marked a table on page {values['page']} of {name}") as d:
+        if not region_id and there:
+            region_id = there.pop()["id"]
+        for r in there:
+            d.touch("region", r["id"])
+            conn.execute("DELETE FROM region WHERE id=?", (r["id"],))
+        if region_id:
+            d.update("region", region_id, **values)
+        else:
+            region_id = d.insert("region", source_id=source_id, **values)
+    try:
+        return reread(conn, settings, source_id) | {"id": region_id}
+    except Conflict:
+        undo(conn, d.id)
+        raise
+
+
+def undraw(conn, settings, region):
+    """Go back to what the app makes of that place."""
+    from .ingest import reread
+    from .regions import same_place
+    boxed = {**region, "box": json.loads(region["box"])}
+    with decide(conn, "edit", f"Took back a marked table on page {region['page']}") as d:
+        for r in rows(conn, "SELECT * FROM region WHERE source_id=? AND page=?", region["source_id"], region["page"]):
+            if r["id"] == region["id"] or same_place({**r, "box": json.loads(r["box"])}, boxed):      # copies under it go too
+                d.touch("region", r["id"])
+                conn.execute("DELETE FROM region WHERE id=?", (r["id"],))
+    return reread(conn, settings, region["source_id"])
 
 
 def account_details(conn, account_id):

@@ -10,6 +10,7 @@ from .continuity import LIVE, POSTED, anchors
 from .db import one, rows
 from .ledger import _items, accounts, detail_rows
 from .plan import month_after
+from .transfers import put_aside
 from .trust import accepted
 
 ACCESS = {"now": "Use right away", "days": "A few days away", "term": "Locked until a date", "invested": "Invested", "locked": "Retirement and long term", "owed": "Owed"}
@@ -55,8 +56,10 @@ def overview(conn, months=12, currency="USD", today=None):
     days = [d for d in month_ends(today, months) if d < today] + [today]
     table = []
     for a in now_:
+        if a["closed_on"] and a["closed_on"] < days[0]:
+            continue
         h = History(conn, a["id"], today, fine)
-        table.append({"id": a["id"], "name": a["name"], "institution": a["institution"], "type": a["type"], "access": access[a["id"]], "values": [v and {"amount": v[0], "sure": v[1]} for v in map(h.at, days)]})
+        table.append({"id": a["id"], "name": a["name"], "institution": a["institution"], "type": a["type"], "access": access[a["id"]], "values": [v and {"amount": v[0], "sure": v[1]} for v in ((0, True) if a["closed_on"] and d >= a["closed_on"] else h.at(d) for d in days)]})
     things = []
     for s in rows(conn, "SELECT * FROM asset ORDER BY name"):
         told = rows(conn, "SELECT * FROM asset_value WHERE asset_id=? ORDER BY as_of, id", s["id"])
@@ -71,7 +74,7 @@ def overview(conn, months=12, currency="USD", today=None):
         owned = sum(t["values"][n]["amount"] for t in things if t["values"][n])
         sums.append({"day": d, "tiers": tiers, "things": owned, "total": sum(tiers.values()) + owned, "missing": [a["name"] for a in table if not a["values"][n]],
                      "sure": all(a["values"][n] and a["values"][n]["sure"] for a in table) and not owned})
-    return {"days": days, "accounts": table, "things": things, "sums": sums, "access": ACCESS, "measures": measures(conn, table, currency, today), "crypto": crypto(conn), "other_currencies": sorted({a["currency"] for a in accounts(conn, today)} - {currency})}
+    return {"days": days, "accounts": table, "things": things, "sums": sums, "access": ACCESS, "measures": measures(conn, table, currency, today), "aside": put_aside(conn, sorted({d[:7] for d in days}), currency), "crypto": crypto(conn), "other_currencies": sorted({a["currency"] for a in accounts(conn, today)} - {currency})}
 
 
 def crypto(conn):
