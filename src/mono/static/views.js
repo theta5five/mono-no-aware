@@ -165,6 +165,7 @@ function path(points) {
 }
 
 let fTrust = 'all'
+let fEven = false
 export async function forecastView(app) {
   const f = await api(`/forecast?months=6&trust=${fTrust}`), cur = app.status.currency
   const head = h('div', { class: 'head' }, h('h1', {}, 'Forecast'), seg([['all', 'Learn from everything'], ['confirmed', 'Confirmed only']], fTrust, t => { fTrust = t; app.redraw() }, 'What to learn from'))
@@ -173,9 +174,10 @@ export async function forecastView(app) {
   const name = m => m.partial ? `rest of ${m.month}` : m.month
   return [head, h('p', { class: 'sub' }, notes),
     f.opening != null ? h('section', {}, h('h2', {}, 'Cash after cards, month by month'), chart(f, cur)) : h('p', {}, 'Add a balance to an account to see where your cash is heading.'),
-    h('section', {}, h('h2', {}, 'Each month'), table(['Month', '>Repeating', '>Expected net', '>Worst seen', '>Best seen', '>Balance'], f.months.map(m => h('tr', {}, h('td', {}, name(m)), [m.fixed, m.expected, m.low, m.high, m.balance].map(v => h('td', { class: 'r' }, amt(v, cur, 'guess'))))))),
+    h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Each month'), seg([[false, 'As bills fall'], [true, 'Evened out']], fEven, v => { fEven = v; app.redraw() }, 'Bills that come less often')), table(['Month', '>Repeating', fEven ? '>Less often, evened out' : '>Less often', '>Everything else', '>Expected net', '>In a bad month', '>In a good month', '>Balance'], f.months.map(m => h('tr', {}, h('td', {}, name(m), !fEven && (m.bills || []).map(b => h('div', { class: 'sub small' }, `${b.due.slice(8)} ${b.name.slice(0, 28)}`))), [m.fixed, fEven ? m.even : m.seldom, m.usual, fEven ? m.expected_even : m.expected, fEven ? m.low_even : m.low, fEven ? m.high_even : m.high, m.balance].map(v => h('td', { class: 'r' }, v ? amt(v, cur, 'guess') : '–'))))),
+      h('p', { class: 'sub' }, f.seldom?.length ? `Bills that come less often than monthly cost ${plain(Math.abs(f.seldom_per_month), cur)} a month when evened out. ${fEven ? 'Each month carries that part here' : 'Here each one is in the month it falls'}; the balance always counts them on their day. ` : 'No bills that come less often than monthly are known. ', h('button', { class: 'link', onclick: () => app.go('ahead') }, 'See them in Coming up'), '. A bad or good month is your worst or best whole month so far, without them.')),
     h('section', {}, h('h2', {}, 'Repeating'), f.recurring.length ? table(['Who', 'How often', 'Next', '>Amount', '>Seen'], f.recurring.map(r => h('tr', {}, h('td', {}, r.merchant), h('td', {}, r.cadence), h('td', {}, r.next), h('td', { class: 'r' }, amt(r.amount, cur, r.confirmed ? 'ink' : 'pencil')), h('td', { class: 'r' }, r.seen)))) : h('p', {}, 'Nothing else repeats. What you expect is in ', h('button', { class: 'link', onclick: () => app.go('ahead') }, 'Coming up'), ' and is counted here too.')),
-    h('section', {}, h('h2', {}, 'Everything else, per month'), table(['Category', '>Average', '>Worst month', '>Best month'], f.categories.map(c => h('tr', {}, h('td', {}, c.category), [c.expected, c.worst, c.best].map(v => h('td', { class: 'r' }, amt(v, cur, 'guess')))))))]
+    h('section', {}, h('h2', {}, 'Everything else, per month'), h('p', { class: 'sub' }, 'Bills that come less often are not in here.'), table(['Category', '>Average', '>Worst month', '>Best month'], f.categories.map(c => h('tr', {}, h('td', {}, c.category), [c.expected, c.worst, c.best].map(v => h('td', { class: 'r' }, amt(v, cur, 'guess')))))))]
 }
 function chart(f, cur) {
   const W = 760, H = 240, L = 84, pts = [{ month: 'now', balance: f.opening, balance_low: f.opening, balance_high: f.opening }, ...f.months]
@@ -195,7 +197,7 @@ function chart(f, cur) {
     ...ticks.flatMap(v => { const t = svg('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = short(v); return [svg('line', { x1: L, x2: W - 12, y1: y(v), y2: y(v), stroke: 'var(--rule)' }), t] }),
     svg('path', { d: `M${line('balance_high').join('L')}L${line('balance_low').reverse().join('L')}Z`, fill: 'var(--band)', opacity: .18 }), svg('path', { d: 'M' + line('balance').join('L'), fill: 'none', stroke: 'var(--band)', 'stroke-width': 2 }),
     ...pts.map((p, i) => { const t = svg('text', { x: x(i), y: H - 8, 'text-anchor': i ? i === pts.length - 1 ? 'end' : 'middle' : 'start' }); t.textContent = p.month; return t }), cross, dot)
-  return h('div', { class: 'chart' }, pic, tip, h('p', { class: 'sub' }, 'Line: average month. Shaded: if every month were your best or worst so far.'))
+  return h('div', { class: 'chart' }, pic, tip, h('p', { class: 'sub' }, 'Line: average months, with each known bill on its day. Shaded: as bad or as good as your worst or best months in a row so far.'))
 }
 
 let docFilter = ''

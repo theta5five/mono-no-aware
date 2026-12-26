@@ -15,11 +15,11 @@ def month_after(month, n=1):
     return f"{y}-{m + 1:02}"
 
 
-def _spent(conn, start, end, currency):
+def _spent(conn, start, end, currency, leave=()):
     """{month: {category: {spent, sure}}} down to receipt lines and split parts."""
     table, out = kinds(conn), {}
     for i in _items(conn, start + "-01", end + "-31", by_month=True):
-        if i["currency"] != currency:
+        if i["currency"] != currency or i["id"] in leave:
             continue
         for r in detail_rows(conn, i, table):
             if r["kind"] in ("expense", "debt", "saving"):
@@ -41,6 +41,10 @@ def overview(conn, month=None, currency="USD", today=None):
     starts = [h[0]["month"] for h in history.values()]
     first = min([month_after(month, -6), *[max(s, month_after(month, -24)) for s in starts]])
     spent = _spent(conn, first, month, currency)
+    from .rare import shares
+    leave, spread = shares(conn, currency, today)
+    evened = _spent(conn, first, month, currency, leave) if leave else spent      # what is usual counts a part of each rare bill, whenever it was paid
+    part = lambda test: -sum(a for c, _, a in spread if test(c))
     inside = lambda category, name: category == name or groups.get(category) == name
     total = lambda m, name, key="spent": sum(v[key] for c, v in spent.get(m, {}).items() if inside(c, name))
     at = lambda name, m: next((b for b in reversed(history.get(name, [])) if b["month"] <= m), None)
@@ -48,7 +52,7 @@ def overview(conn, month=None, currency="USD", today=None):
     ahead = [x for x in coming(conn, month + "-01", last_day, currency, today) if x[1] < last_day]
     earliest = (one(conn, "SELECT MIN(date) d FROM item WHERE status IN ('confirmed','unconfirmed')") or {}).get("d") or today
     full = [m for m in (month_after(month, -n) for n in range(1, 7)) if m > earliest[:7] or (m == earliest[:7] and earliest[8:] <= "07")]
-    usual = lambda name: round(sum(total(m, name) for m in full) / len(full)) if full else None
+    usual = lambda name: round(sum(v["spent"] for m in full for c, v in evened.get(m, {}).items() if inside(c, name)) / len(full) + part(lambda c: inside(c, name))) if full else None
 
     lines = []
     for name in history:
@@ -69,8 +73,8 @@ def overview(conn, month=None, currency="USD", today=None):
                       "to_come": to_come, "left": b["amount"] + carried - used - to_come, "usual": usual(name), "since": b["month"]})
     planned = {x["category"] for x in lines}
     covered = lambda c: c in planned or groups.get(c) in planned
-    loose = {c for m in [month, *full] for c in spent.get(m, {}) if not covered(c)}
-    unplanned = sorted(({"category": c, "group": groups.get(c), "need": needs.get(c, ""), "spent": total_one(spent, month, c), "usual": round(sum(total_one(spent, m, c) for m in full) / len(full)) if full else None, "seen": sum(total_one(spent, m, c) != 0 for m in full)} for c in loose), key=lambda r: -(r["usual"] or r["spent"]))
+    loose = {c for m in [month, *full] for c in spent.get(m, {}) if not covered(c)} | {c for c, _, _ in spread if not covered(c)}
+    unplanned = sorted(({"category": c, "group": groups.get(c), "need": needs.get(c, ""), "spent": total_one(spent, month, c), "usual": round(sum(total_one(evened, m, c) for m in full) / len(full) + part(lambda x: x == c)) if full else None, "rare": round(part(lambda x: x == c)), "seen": sum(total_one(spent, m, c) != 0 for m in full)} for c in loose), key=lambda r: -(r["usual"] or r["spent"]))
     top = [x for x in lines if x["group"] not in planned or x["group"] == x["category"]]      # a category inside a planned group is part of that plan
     income = [i for i in _items(conn, month_after(month, -6) + "-01", month + "-31", by_month=True) if i["kind"] == "income" and i["currency"] == currency]
     return {"month": month, "lines": sorted(lines, key=lambda x: (x["group"] or x["category"], x["category"] != (x["group"] or x["category"]), x["category"])), "unplanned": [u for u in unplanned if u["spent"] or u["usual"]],

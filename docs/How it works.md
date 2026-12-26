@@ -290,9 +290,21 @@ In the ledger by month or category:
 
 - **As it happened**: on the day of each purchase
 - **When cash moved**: card purchases don't count, paying the card does
-- **Spread out**: an amount is shared over the months it is for, going by what you say on the item or by a quarterly, half-yearly or yearly expectation
+- **Spread out**: an amount is shared over the months it is for, for the bills described below
 
 None of these change an item.
+
+### Bills that don't come every month
+
+A yearly insurance or registration belongs to all the months it pays for. So every average counts an equal part of it each month, while the calendar and your cash balance keep the day it falls. Coming up lists these bills, what they come to per month, which of the next 12 months each falls in, and what you would have set aside by now.
+
+A bill is one of these when you expect it every 3, 6 or 12 months, when you said on a payment how many months it pays for ("This pays for", from 2 months on), or when it came at least three times in a row on such a schedule at a similar amount. Yearly ones may wander by some weeks. Seen only twice, it is suggested and nothing more. "Doesn't repeat" makes it an ordinary payment again.
+
+For something that is just starting, open its first payment and choose "This comes again", or use "Add one" in Coming up before anything was paid. It can come every 2, 3 or 6 months or every 1, 2 or 3 years. Shorten the name to what stays the same, such as Geico, and leave the account open: then it is recognized on any card. When part of a bill comes back, give the refund the bill's category and the same number of months, and the bill counts as lower. If you expect the bill yourself, the amount you wrote stays.
+
+- **Forecast** shows each month as the bills fall, or evened out. A bad or good month is your worst or best whole month so far without these bills, and the shaded range takes your worst or best months in a row. It no longer adds up every category's worst month.
+- **Where it stands** and what **Plan** calls usual count the monthly part, whichever month the bill was paid in. A plan for such a category is best carried over from month to month.
+- **As it happened** in the ledger, and every balance, keep the real day and the whole amount.
 
 ### Documents over time
 

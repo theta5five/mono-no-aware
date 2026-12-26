@@ -18,10 +18,10 @@ from .correlate import merchant_key, similar
 from .db import insert, now, one, rows, update
 
 EVERY = {"once": ("once", 0, 0, 30), "weekly": ("every week", 7, 0, 2), "2weeks": ("every 2 weeks", 14, 0, 4),
-         "twice": ("twice a month", 0, 0, 7), "monthly": ("every month", 0, 1, 10), "quarterly": ("every 3 months", 0, 3, 15), "halfyear": ("every 6 months", 0, 6, 20), "yearly": ("every year", 0, 12, 30)}      # says, days, months, how far off still counts
+         "twice": ("twice a month", 0, 0, 7), "monthly": ("every month", 0, 1, 10), "2months": ("every 2 months", 0, 2, 12), "quarterly": ("every 3 months", 0, 3, 15), "halfyear": ("every 6 months", 0, 6, 20), "yearly": ("every year", 0, 12, 45), "2years": ("every 2 years", 0, 24, 45), "3years": ("every 3 years", 0, 36, 45)}      # says, days, months, how far off still counts
 FROM_PATTERN = {"weekly": "weekly", "every 2 weeks": "2weeks", "monthly": "monthly", "quarterly": "quarterly", "every 6 months": "halfyear", "yearly": "yearly"}
 AHEAD = 45                                                      # days for which predictions are written down
-COVERS = {"quarterly": 3, "halfyear": 6, "yearly": 12}
+COVERS = {"2months": 2, "quarterly": 3, "halfyear": 6, "yearly": 12, "2years": 24, "3years": 36}
 
 
 def _workday(when, shift):
@@ -222,8 +222,6 @@ def suggestions(conn, today=None):
     from .ledger import _items as books
     today = date.fromisoformat(today) if today else date.today()
     found = [i for i in books(conn, (today - timedelta(days=800)).isoformat(), today.isoformat()) if i["kind"] != "transfer"]
-    if not found:
-        return []
     by_id, mine, out = {i["id"]: i for i in found}, load(conn), []
     no = {r["key"] for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'repeat:%'")}
     for currency in {i["currency"] for i in found}:
@@ -237,7 +235,9 @@ def suggestions(conn, today=None):
             steady = max(amounts) - min(amounts) <= max(abs(r["amount"]) * .02, 1)
             out.append({"key": key, "name": r["merchant"], "amount": last["amount"] if steady or amounts[-1] == amounts[-2] else r["amount"], "every": FROM_PATTERN[r["cadence"]], "first": last["date"], "seen": r["seen"], "next": r["next"],
                         "category": r["category"], "account_id": last["account_id"], "account": last["account"], "currency": currency, "steady": steady, "low": None if steady else min(amounts), "high": None if steady else max(amounts)})
-    return out
+    from . import rare
+    have = {s["key"] for s in out}
+    return out + [s for s in rare.suggestions(conn, today.isoformat()) if s["key"] not in have]
 
 
 def coming(conn, start, end, currency, today=None, followed=None):
@@ -251,8 +251,9 @@ def coming(conn, start, end, currency, today=None, followed=None):
 
 
 def covers(conn, items=None):
-    """{item id: months} for what quarterly and yearly expectations were paid by."""
-    return {x["item"]["id"]: COVERS[e["every"]] for e, series in follow(conn, items=items) if e["every"] in COVERS and e["spread"] for x in series if x["item"]}
+    """{item id: months} for what quarterly and yearly expectations were paid by, and other bills that come as rarely."""
+    from . import rare
+    return {i: b["months"] for b in rare.bills(conn, None) if b["spread"] for i in b["item_ids"]} | {x["item"]["id"]: COVERS[e["every"]] for e, series in follow(conn, items=items) if e["every"] in COVERS and e["spread"] for x in series if x["item"]}
 
 
 def day_by_day(conn, days=90, currency="USD", today=None):
@@ -281,6 +282,10 @@ def day_by_day(conn, days=90, currency="USD", today=None):
     for e, due, amount in ahead:
         if table.get(e["category"]) != "transfer":
             flows[due] = flows.get(due, 0) + amount
+    from . import rare
+    for b in rare.bills(conn, currency, start.isoformat()):         # not in what is usual, so on the day it falls
+        for due in rare.falls(b, start.isoformat(), (end + timedelta(days=1)).isoformat(), start.isoformat()) if b["source"] != "expected" else ():
+            flows[due] = flows.get(due, 0) + b["amount"]
     for n in range(days + 1):
         day = (start + timedelta(days=n)).isoformat()
         total += flows.get(day, 0)

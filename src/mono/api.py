@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, regular, review, rules, standing, time_api, transfers
+from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, rare, reading, regions, regular, review, rules, standing, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -300,7 +300,7 @@ class Expect(BaseModel):
     amount: int = CENTS
     low: int | None = None
     high: int | None = None
-    every: Literal["once", "weekly", "2weeks", "monthly", "quarterly", "halfyear", "yearly"]
+    every: Literal["once", "weekly", "2weeks", "monthly", "2months", "quarterly", "halfyear", "yearly", "2years", "3years"]
     first: str = Field(pattern=DAY)
     until: str | None = Field(None, pattern=DAY)
     category: str | None = Field(None, max_length=60)
@@ -1294,7 +1294,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/items/{item_id}")
     def item(item_id: int, conn=Db):
         known(conn, "item", item_id)
-        return review.bundle(conn, item_id)
+        i = one(conn, "SELECT * FROM item WHERE id=?", item_id)
+        return review.bundle(conn, item_id) | {"expected": next(({"id": e["id"], "name": e["name"], "every": e["every"]} for e in expect.load(conn) if expect.answers(e, i)), None)}
 
     @app.get("/api/items/{item_id}/graph")
     def item_graph(item_id: int, conn=Db):
@@ -1518,6 +1519,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return forecast.project(conn, max(1, min(months, 24)), trust, settings.currency, asset_id=asset_id)
 
     # What is expected, and what is meant
+    @app.get("/api/rare")
+    def rare_bills(conn=Db):
+        """Bills that come less often than every month, when they fall and what they cost per month."""
+        return rare.overview(conn, settings.currency)
+
     @app.get("/api/expectations")
     def expectations(conn=Db):
         return expect.overview(conn)

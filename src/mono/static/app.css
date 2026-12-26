@@ -211,7 +211,7 @@ button.right { width: 2.1rem; height: 2.1rem; padding: 0; margin-left: .5rem; bo
 
 /* Regular payments */
 .proposal { margin: 1rem 0; } .proposal .head { margin-bottom: .3rem; } p.needs { max-width: none; } .preview h3 { margin: 1.2rem 0 .3rem; } .fields .pair { align-items: center; } .preview td .pair { flex-wrap: wrap; gap: .3rem; }
-.fields .pair select { min-width: 0; flex: 1 1 0; width: 0; } .preview td.nowrap .link { white-space: nowrap; } @media (max-width: 1000px) { .ruleedit { grid-template-columns: minmax(0, 1fr); } }
+.fields .pair select { min-width: 0; flex: 1 1 0; width: 0; } .preview td.nowrap .link { white-space: nowrap; } @media (max-width: 1000px) { .ruleedit { grid-template-columns: minmax(0, 1fr); } } dialog .fields .pair input:not([type=checkbox]) { min-width: 0; flex: 1 1 0; width: 0; }
 
 /* Time */
 :root { --place: color-mix(in srgb, var(--pencil) 50%, var(--ground)); } .needs + .needs { margin-top: .8rem; }

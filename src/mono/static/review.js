@@ -1,5 +1,6 @@
 // What needs a look: something doesn't add up, may be double, or isn't proven yet. And one item with everything about it.
 // The list of categories to check is in check.js.
+import { expectAgain } from './ahead.js'
 import { regularPart } from './regular.js'
 import { activityPick } from './time.js'
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
@@ -182,7 +183,9 @@ async function itemDesk(app, q, _, id) {
   if (!ro) {
     const months = pick([[1, 'Only its own month'], [2, '2 months'], [3, '3 months'], [6, '6 months'], [12, 'A year'], [24, '2 years'], [36, '3 years']].map(([id_, name]) => ({ id: id_, name })), i.covers, 'Not said'); months.setAttribute('aria-label', 'How long this is for')
     months.onchange = () => app.act(() => post(`/items/${id}/covers`, { months: +months.value || null }), 'Saved', null, { kind: 'item', id })
-    out.push(h('p', {}, h('label', {}, 'This pays for ', months), h('span', { class: 'sub' }, ' Used only in the ledger’s “Spread out” view.')))
+    out.push(h('p', {}, h('label', {}, 'This pays for ', months), i.amount > 0 ? h('span', { class: 'sub' }, ' Money back on a bill that comes less often? Give it that bill’s category and the same number of months, and the bill counts as lower.') : h('span', { class: 'sub' }, ' From 2 months on, each month carries a part of it in averages, plans and forecasts, and the next one is expected when this one runs out.')))
+    out.push(b.expected ? h('p', {}, h('b', { class: 'ink' }, 'Comes again: '), `expected as ${b.expected.name}. `, h('button', { class: 'link', onclick: () => app.go('ahead') }, 'See it in Coming up'))
+      : h('p', {}, h('button', { onclick: () => expectAgain(app, i) }, 'This comes again'), h('span', { class: 'sub' }, ' Say how often, even if this is the first one, such as a new yearly subscription.')))
   }
   if (!ro) out.push(activityPick(app, b))
   if (!ro) out.push(assessed(b.assessment))

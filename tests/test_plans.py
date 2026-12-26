@@ -283,3 +283,115 @@ def test_pay_twice_a_month_is_two_series_and_half_yearly_bills_are_seen(app, che
 def test_after_a_price_change_the_new_price_is_expected(app, checking):
     app.send_file("a.csv", csv(*[(month(-n, 4), "STREAM CO", a) for n, a in ((5, "-15.49"), (4, "-15.49"), (3, "-15.49"), (2, "-17.99"), (1, "-17.99"))]), account_id=checking)
     assert app.get("/api/expectations").json()["suggestions"][0]["amount"] == -1799
+
+
+# Bills that come less often than every month
+
+YEARS = [(month(-28, 12), "ST DMV RENEWAL", "-324.00"), (month(-15, 20), "ST DMV RENEWAL", "-315.00"), (month(-4, 9), "ST DMV RENEWAL", "-300.00")]
+
+
+def rare(app):
+    return app.get("/api/rare").json()
+
+
+def test_a_yearly_bill_whose_day_wanders_is_seen_and_shared(app, checking):
+    app.send_file("a.csv", csv(*YEARS, *[(month(-n, 3), "GROCER", "-100.00") for n in range(1, 13)]), account_id=checking)
+    r = rare(app)
+    (b,) = r["bills"]
+    assert (b["months"], b["source"], b["amount"], b["per_month"], b["next"]) == (12, "seen", -30000, -2500, month(8, 9)) and r["per_month"] == -2500
+    assert 9000 < b["put_by"] < 13500                                         # about four or five of twelve months
+    assert [m["month"] for m in r["months"] if m["bills"]] == [month(8)[:7]] and all(m["pot"] >= 0 for m in r["months"])
+    (s,) = [s for s in app.get("/api/expectations").json()["suggestions"] if "DMV" in s["name"]]
+    assert (s["every"], s["seen"]) == ("yearly", 3)
+    f = app.get("/api/forecast?months=9").json()
+    by = {m["month"]: m for m in f["months"]}
+    falls, other = by[month(8)[:7]], by[month(3)[:7]]
+    assert (falls["expected"], other["expected"]) == (-40000, -10000)          # clear when it comes
+    assert falls["expected_even"] == other["expected_even"] == -12500          # and no month carries it alone
+    assert (other["low"], other["low_even"]) == (-10000, -12500)               # the worst month doesn't have it either
+    assert "Registration and DMV" not in {c["category"] for c in f["categories"]}
+    spread = by_month(app, "spread")
+    assert spread[month(-1)[:7]] == 12500 and by_month(app, "exact")[month(-4)[:7]] == 40000
+
+
+def test_no_longer_counting_it_as_a_yearly_bill(app, checking):
+    app.send_file("a.csv", csv(*YEARS), account_id=checking)
+    app.ok("/api/findings/dismiss", {"key": rare(app)["bills"][0]["key"]})
+    assert rare(app)["bills"] == []
+
+
+def test_expecting_one_replaces_the_guess_and_knows_the_earlier_ones(app, checking):
+    app.send_file("a.csv", csv(*YEARS), account_id=checking)
+    b = rare(app)["bills"][0]
+    e = expecting(app, b["name"], b["amount"], every="yearly", first=b["last"]["date"])
+    (b,) = rare(app)["bills"]
+    assert (b["source"], b["seen"], b["next"], b["per_month"]) == ("expected", 3, month(8, 9), -2500)
+    assert not [s for s in app.get("/api/expectations").json()["suggestions"] if "DMV" in s["name"]]
+    f = {m["month"]: m["seldom"] for m in app.get("/api/forecast?months=9").json()["months"]}
+    assert [m for m, v in f.items() if v] == [month(8)[:7]] and f[month(8)[:7]] == -30000       # once, not twice
+    body = {"name": b["name"], "amount": b["amount"], "every": "yearly", "first": b["last"]["date"], "spread": False}
+    assert app.put(f"/api/expectations/{e}", json=body).status_code == 200
+    assert rare(app)["per_month"] == 0 and rare(app)["bills"][0]["spread"] is False
+
+
+def test_saying_how_long_one_payment_lasts_is_enough(app, checking):
+    app.send_file("a.csv", csv((month(-2, 25), "AUTO COVER", "-772.28"), *[(month(-n, 3), "GROCER", "-100.00") for n in range(1, 13)]), account_id=checking)
+    assert rare(app)["bills"] == [] and app.get("/api/forecast?months=2").json()["months"][1]["low"] == -87228
+    item = next(i["id"] for i in app.items() if i["merchant"] == "AUTO COVER")
+    app.ok(f"/api/items/{item}/covers", {"months": 6})
+    (b,) = rare(app)["bills"]
+    assert (b["source"], b["next"], b["per_month"]) == ("said", month(4, 25), -12871)
+    assert app.get("/api/forecast?months=2").json()["months"][1]["low"] == -10000
+    app.ok(f"/api/items/{item}/covers", {"months": 1})
+    assert rare(app)["bills"] == []
+
+
+def test_two_alike_are_only_suggested_and_a_shop_is_no_bill(app, checking):
+    app.send_file("a.csv", csv((month(-14, 6), "CLOUD DRIVE", "-119.88"), (month(-2, 8), "CLOUD DRIVE", "-119.88"), *[(month(-n, 4), "SHOE SHOP", a) for n, a in ((13, "-90.00"), (7, "-31.00"), (1, "-60.00"))]), account_id=checking)
+    assert rare(app)["bills"] == []
+    assert [(s["name"], s["every"], s["seen"]) for s in app.get("/api/expectations").json()["suggestions"]] == [("CLOUD DRIVE", "yearly", 2)]
+
+
+def test_averages_and_plans_carry_a_part_whichever_month_it_was_paid(app, checking):
+    app.send_file("a.csv", csv(*[(d if n < 2 else month(-2, 9), w, a) for n, (d, w, a) in enumerate(YEARS)], *[(month(-n, 3), "GROCER", "-100.00") for n in range(1, 8)]), account_id=checking)
+    app.ok("/api/check", {"ids": [i["id"] for i in app.items() if "DMV" in i["merchant"]], "category": "Registration and DMV"})
+    m = app.get("/api/standing").json()["measures"]
+    assert m["seldom"] == 2500 and m["spending"] == 12500
+    u = {x["category"]: x for x in app.get("/api/plan").json()["unplanned"]}["Registration and DMV"]
+    assert (u["usual"], u["rare"], u["spent"]) == (2500, 2500, 0)
+
+
+def test_the_worst_months_in_a_row_not_the_worst_one_again_and_again():
+    from mono.forecast import _stretch
+    whole = [-100, -500, -100, -100, 200]
+    assert (_stretch(whole, 1, min), _stretch(whole, 2, min), _stretch(whole, 2, max), _stretch(whole, 10, min)) == (-500, -600, 100, -1200)
+
+
+def test_money_back_on_a_bill_lowers_it(app, checking):
+    app.send_file("a.csv", csv((month(-2, 5), "AUTO COVER", "-772.28"), (month(-2, 8), "MERCHANDISE RETURN", "56.37")), account_id=checking)
+    paid, back = (next(i["id"] for i in app.items() if i["merchant"] == m) for m in ("AUTO COVER", "MERCHANDISE RETURN"))
+    app.ok("/api/check", {"ids": [paid, back], "category": "Car insurance"})
+    app.ok(f"/api/items/{paid}/covers", {"months": 6})
+    assert rare(app)["bills"][0]["amount"] == -77228                         # not said to belong to it yet
+    app.ok(f"/api/items/{back}/covers", {"months": 6})
+    (b,) = rare(app)["bills"]
+    assert (b["amount"], b["returned"], b["seen"], b["per_month"]) == (-71591, 5637, 1, -11932)
+    expecting(app, "Auto cover", -71591, every="halfyear", first=month(-2, 5), category="Car insurance")
+    (b,) = rare(app)["bills"]
+    assert (b["source"], b["amount"], set(b["item_ids"])) == ("expected", -71591, {paid, back})
+
+
+def test_a_new_subscription_from_its_first_payment_on_any_card(app, checking):
+    app.send_file("a.csv", csv((month(-1, 5), "AIHELPER* PLAN SAN FRANCISCO", "-200.00")), account_id=checking)
+    (i,) = app.items()
+    assert app.get(f"/api/items/{i['id']}").json()["expected"] is None
+    expecting(app, "Aihelper", -20000, every="yearly", first=month(-1, 5))
+    assert app.get(f"/api/items/{i['id']}").json()["expected"]["name"] == "Aihelper"
+    (b,) = rare(app)["bills"]
+    assert (b["seen"], b["next"], b["per_month"]) == (1, month(11, 5), -1667)
+
+
+def test_longer_and_shorter_schedules(app, checking):
+    for every, months in (("2months", 2), ("2years", 24), ("3years", 36)):
+        expecting(app, every, -36000, every=every, first=month(-1, 5))
+    assert {(b["name"], b["months"], b["next"]) for b in rare(app)["bills"]} == {("2months", 2, month(1, 5)), ("2years", 24, month(23, 5)), ("3years", 36, month(35, 5))}

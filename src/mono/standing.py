@@ -97,18 +97,24 @@ def measures(conn, table, currency, today):
     out = {"months": full, "liquid": liquid, "owed": owed, "set_aside": aside, "buffer_months": buffer, "missing": [a["name"] for a in table if not a["values"][-1]]}
     if not full:
         return out | {"ready": False}
+    from .rare import shares
+    leave, spread = shares(conn, currency, today)
     kind, parts, rough, n = kinds(conn), {"fixed": 0, "variable": 0, "choice": 0, "unsorted": 0, "debt": 0, "income": 0, "saved": 0}, 0, 0
     for i in _items(conn, full[-1] + "-01", full[0] + "-31", by_month=True):
         if i["currency"] != currency or i["counts"][:7] not in full:
             continue
         n, rough = n + 1, rough + (not i["true"])
+        if i["id"] in leave:                           # a bill that comes less often: each month carries its part, below
+            continue
         for r in detail_rows(conn, i, kind):
             where = {"income": "income", "debt": "debt", "saving": "saved"}.get(r["kind"]) or (need.get(r["category"]) or "unsorted" if r["kind"] == "expense" else None)
             if where:
                 parts[where] += r["amount"] if where == "income" else -r["amount"]
+    for category, of, amount in spread:
+        parts[{"debt": "debt", "saving": "saved"}.get(of) or need.get(category) or "unsorted"] -= amount * len(full)
     each = {k: round(v / len(full)) for k, v in parts.items()}
     necessary = each["fixed"] + each["variable"] + each["debt"]
     spending = necessary + each["choice"] + each["unsorted"]
     keep = round(necessary * buffer)
-    return out | {"ready": True, "each": each, "necessary": necessary, "spending": spending, "free": each["income"] - spending, "keep": keep, "spare": liquid - owed - keep - aside,
+    return out | {"ready": True, "each": each, "seldom": round(-sum(a for _, _, a in spread)), "necessary": necessary, "spending": spending, "free": each["income"] - spending, "keep": keep, "spare": liquid - owed - keep - aside,
                   "lasts_necessary": round((liquid - owed) / necessary, 1) if necessary > 0 else None, "lasts_usual": round((liquid - owed) / spending, 1) if spending > 0 else None, "unconfirmed_share": round(rough / n, 2) if n else 0}
