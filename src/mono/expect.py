@@ -11,22 +11,50 @@ from calendar import monthrange
 from datetime import date, timedelta
 from statistics import median
 
+from . import regular
 from .categories import kinds
 from .continuity import LIVE
 from .correlate import merchant_key, similar
 from .db import insert, now, one, rows, update
 
 EVERY = {"once": ("once", 0, 0, 30), "weekly": ("every week", 7, 0, 2), "2weeks": ("every 2 weeks", 14, 0, 4),
-         "monthly": ("every month", 0, 1, 10), "quarterly": ("every 3 months", 0, 3, 15), "halfyear": ("every 6 months", 0, 6, 20), "yearly": ("every year", 0, 12, 30)}      # says, days, months, how far off still counts
+         "twice": ("twice a month", 0, 0, 7), "monthly": ("every month", 0, 1, 10), "quarterly": ("every 3 months", 0, 3, 15), "halfyear": ("every 6 months", 0, 6, 20), "yearly": ("every year", 0, 12, 30)}      # says, days, months, how far off still counts
 FROM_PATTERN = {"weekly": "weekly", "every 2 weeks": "2weeks", "monthly": "monthly", "quarterly": "quarterly", "every 6 months": "halfyear", "yearly": "yearly"}
 AHEAD = 45                                                      # days for which predictions are written down
 COVERS = {"quarterly": 3, "halfyear": 6, "yearly": 12}
+
+
+def _workday(when, shift):
+    """A day on a weekend moves to the Friday before or the Monday after, when the user says so."""
+    if shift == "before" and when.weekday() > 4:
+        return when - timedelta(days=when.weekday() - 4)
+    if shift == "after" and when.weekday() > 4:
+        return when + timedelta(days=7 - when.weekday())
+    return when
+
+
+def _twice(e, start, end):
+    first, out = date.fromisoformat(e["first"]), []
+    n = first.year * 12 + first.month - 1
+    if start > e["first"]:
+        n = max(n, int(start[:4]) * 12 + int(start[5:7]) - 2)
+    while True:
+        y, m = divmod(n, 12)
+        if date(y, m + 1, 1).isoformat() > (date.fromisoformat(end) + timedelta(days=3)).isoformat():
+            return sorted(set(out))
+        for day in (e.get("days") or "15,31").split(","):
+            when = _workday(date(y, m + 1, min(int(day), monthrange(y, m + 1)[1])), e.get("shift")).isoformat()
+            if max(start, e["first"]) <= when <= end:
+                out.append(when)
+        n += 1
 
 
 def due_dates(e, start, end):
     """Every date from start to end (both counted) on which it is due."""
     _, days, months, _ = EVERY[e["every"]]
     first, end = date.fromisoformat(e["first"]), min(end, e["until"] or end)
+    if e["every"] == "twice":
+        return _twice(e, start, end) if end <= "9000" else _twice(e, start, (max(first, date.fromisoformat(max(start, "2000-01-01"))) + timedelta(days=400)).isoformat())
     out, n = [], 0
     while True:
         if months:
@@ -34,9 +62,10 @@ def due_dates(e, start, end):
             when = date(y, m + 1, min(first.day, monthrange(y, m + 1)[1]))
         else:
             when = first + timedelta(days=days * n)
-        if when.isoformat() > end:
+        plain, when = when, _workday(when, e.get("shift"))
+        if when.isoformat() > end and plain.isoformat() > end:
             return out
-        if when.isoformat() >= start:
+        if start <= when.isoformat() <= end:
             out.append(when.isoformat())
         if not days and not months:
             return out
@@ -44,11 +73,15 @@ def due_dates(e, start, end):
 
 
 def load(conn, expectation_id=None):
-    return rows(conn, "SELECT e.*, a.name account FROM expectation e LEFT JOIN account a ON a.id=e.account_id WHERE e.id=? OR ? IS NULL ORDER BY e.id", expectation_id, expectation_id)
+    """Those with a rule beside them also carry what the rule looks for. A rule that is off expects nothing."""
+    return rows(conn, "SELECT e.*, a.name account, r.id rule_id, r.words, r.early, r.late, r.employer_id, p.name employer FROM expectation e LEFT JOIN account a ON a.id=e.account_id LEFT JOIN regular r ON r.expectation_id=e.id "
+                "LEFT JOIN employer p ON p.id=r.employer_id WHERE e.id=? OR (? IS NULL AND COALESCE(r.enabled,1)=1) ORDER BY e.id", expectation_id, expectation_id)
 
 
 def fits(e, item):
-    """Could this item be what was expected? Going by name, direction and account."""
+    """Could this item be what was expected? Going by name, direction and account, or by its rule."""
+    if e.get("rule_id"):
+        return regular.could(e, item)
     if item["currency"] != e["currency"] or (item["amount"] > 0) != (e["amount"] > 0):
         return False
     if e["account_id"] and item["account_id"] and e["account_id"] != item["account_id"]:
@@ -60,7 +93,7 @@ def answers(e, item):
     """Like fits, and near one of its dates. Pay on the 1st doesn't speak for pay on the 15th."""
     if not fits(e, item):
         return False
-    window, day = EVERY[e["every"]][3], date.fromisoformat(item["date"])
+    window, day = max(e["early"], e["late"]) if e.get("rule_id") else EVERY[e["every"]][3], date.fromisoformat(item["date"])
     if item["date"] < e["first"]:                               # going back from the first date by whole steps
         e = e | {"first": _earlier(e, item["date"])}
     return bool(due_dates(e | {"until": None}, (day - timedelta(days=window)).isoformat(), (day + timedelta(days=window)).isoformat()))
@@ -69,6 +102,8 @@ def answers(e, item):
 def _earlier(e, before):
     _, days, months, _ = EVERY[e["every"]]
     first = date.fromisoformat(e["first"])
+    if e["every"] == "twice":
+        return (date.fromisoformat(before) - timedelta(days=40)).isoformat()
     if days:
         return (first - timedelta(days=days * ((first - date.fromisoformat(before)).days // days + 2))).isoformat()
     if months:
@@ -103,13 +138,14 @@ def follow(conn, today=None, ahead=AHEAD, items=None):
     for p in rows(conn, "SELECT * FROM prediction"):
         said[p["expectation_id"], p["due"]] = p
     for e in load(conn):
-        window, mine = EVERY[e["every"]][3], [i for i in items if fits(e, i) and _near_enough(e, i["amount"])]
+        ruled = {k: v["item"] for k, v in regular.run(conn, e, items, today)[0].items()} if e["rule_id"] else None      # one finder, so every page agrees
+        window, mine = e["late"] if e["rule_id"] else EVERY[e["every"]][3], [] if e["rule_id"] else [i for i in items if fits(e, i) and _near_enough(e, i["amount"])]
         seen_to = newest.get(e["account_id"], "") if e["account_id"] else max(newest.values(), default="")
         series = []
         for due in due_dates(e, "0000", end):
             p = said.get((e["id"], due))
             off = lambda i: abs((date.fromisoformat(i["date"]) - date.fromisoformat(due)).days)
-            near = [i for i in mine if i["id"] not in used and off(i) <= window and i["date"] <= today]
+            near = [i for i in mine if i["id"] not in used and off(i) <= window and i["date"] <= today] if ruled is None else [ruled[due]] if due in ruled and ruled[due]["id"] not in used else []
             x = {"due": due, "amount": p["amount"] if p else e["amount"], "predicted": bool(p), "prediction_id": p and p["id"], "item": None, "off": None, "days": None}
             if p and p["skipped"]:
                 x["state"] = "skipped"
@@ -167,7 +203,7 @@ def overview(conn, today=None):
         ahead = [x for x in series if x["state"] == "coming"]
         out.append({**e, "says": EVERY[e["every"]][0], "kind": table.get(e["category"]) or ("income" if e["amount"] > 0 else "expense"), "ended": ended, "next": ahead[0]["due"] if ahead else next(iter(due_dates(e, (date.fromisoformat(today) + timedelta(days=1)).isoformat(), "9999-12-31" if e["every"] == "once" else (date.fromisoformat(today) + timedelta(days=370)).isoformat())), None),
                     "last": met[-1]["item"] if met else None, "change": change, "well": how_well(series), "seen": len(met),
-                    "year": round(abs(e["amount"]) * {"once": 1, "weekly": 365 / 7, "2weeks": 365 / 14, "monthly": 12, "quarterly": 4, "halfyear": 2, "yearly": 1}[e["every"]])})
+                    "year": round(abs(e["amount"]) * {"once": 1, "weekly": 365 / 7, "2weeks": 365 / 14, "twice": 24, "monthly": 12, "quarterly": 4, "halfyear": 2, "yearly": 1}[e["every"]])})
         if not ended:
             coming += [{"id": e["id"], "name": e["name"], "account": e["account"], "account_id": e["account_id"], "category": e["category"], "kind": out[-1]["kind"], **{k: x[k] for k in ("due", "amount", "state")}}
                        for x in series if x["state"] in ("coming", "late", "no data", "skipped") and (x["state"] != "skipped" or x["due"] > today)]

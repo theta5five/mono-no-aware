@@ -13,6 +13,7 @@
 | `institutions.py` | recognising the institution and the likely account |
 | `locate.py` | finding and cropping a row on the printed page |
 | `rules.py` | the user's rules, expected amounts, refining, drafting from a selection |
+| `regular.py` | paychecks and other regular payments: one per day due, extras, stubs as proof, proposals |
 | `starters.py` | turns those patterns into readable rules, once |
 | `coins.py` | crypto: quantities, counts, cost, prices (`ingest/coinbase.py` reads the file) |
 | `investments.py` | what brokerage accounts hold, what happened in them, and each year (`ingest/schwab.py` reads the files) |

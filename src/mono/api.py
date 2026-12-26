@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, review, rules, standing, transfers
+from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, regular, review, rules, standing, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -308,6 +308,32 @@ class Expect(BaseModel):
     origin: Literal["user", "pattern"] = "user"
 
 
+class Regular(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    words: str = Field(min_length=1, max_length=300)
+    amount: int | None = None
+    low: int = CENTS
+    high: int = CENTS
+    every: Literal["weekly", "2weeks", "twice", "monthly", "quarterly", "halfyear", "yearly"] = "monthly"
+    days: str | None = Field(None, pattern=r"^([1-9]|[12]\d|3[01]),([1-9]|[12]\d|3[01])$")
+    shift: Literal["before", "after"] | None = None
+    early: int = Field(4, ge=0, le=15)
+    late: int = Field(10, ge=0, le=31)
+    first: str = Field(pattern=DAY)
+    until: str | None = Field(None, pattern=DAY)
+    category: str = Field(min_length=1, max_length=60)
+    account_id: int | None = None
+    employer: str | None = Field(None, max_length=120)
+    decides: bool = False
+    enabled: bool = True
+    origin: Literal["user", "pattern"] = "user"
+
+
+class RegularAnswer(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=2000)
+    said: Literal["yes", "no", "bonus", "correction"] | None
+
+
 class Skip(BaseModel):
     due: str = Field(pattern=DAY)
     skip: bool
@@ -466,7 +492,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def status(conn=Db):
         q = review.queue(conn)
         return {"owner": settings.owner, "currency": settings.currency,
-                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "access": standing.ACCESS,
+                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "proposed": [{k: x[k] for k in ("key", "says", "name")} for x in regular.propose(conn)], "access": standing.ACCESS,
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
                 "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,a.closed_on,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
@@ -1108,7 +1134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with decide(conn, "edit", f"Changed category {old['name']}") as d:
             d.update("category", category_id, name=name, kind=body.kind, need=body.need, access=body.access)
             if name != old["name"]:
-                for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("transfer_rule", "category"), ("tracker_name", "category"), ("shop_choice", "category"), ("category", "parent")):
+                for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("transfer_rule", "category"), ("tracker_name", "category"), ("expectation", "category"), ("shop_choice", "category"), ("category", "parent")):
                     for r in rows(conn, f"SELECT id FROM {table} WHERE {column}=?", old["name"]):
                         d.update(table, r["id"], **{column: name})
         return {"ok": True}
@@ -1515,6 +1541,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/expectations/{expectation_id}")
     def edit_expectation(expectation_id: int, body: Expect, conn=Db):
         known(conn, "expectation", expectation_id)
+        if one(conn, "SELECT 1 x FROM regular WHERE expectation_id=?", expectation_id):
+            raise Conflict("A regular rule looks after this one. Change it there.")
         with decide(conn, "plan", f"Changed what to expect from {body.name}") as d:
             d.update("expectation", expectation_id, **expected_values(conn, body))
             expect.changed(conn, expectation_id)
@@ -1525,10 +1553,90 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         known(conn, "expectation", expectation_id)
         with decide(conn, "plan", f"No longer expecting {expect.load(conn, expectation_id)[0]['name']}") as d:
             d.touch("expectation", expectation_id)
+            regular.drop(conn, d, expectation_id)
             for p in rows(conn, "SELECT id FROM prediction WHERE expectation_id=?", expectation_id):
                 d.touch("prediction", p["id"])
             conn.execute("DELETE FROM expectation WHERE id=?", (expectation_id,))
+            rules.recategorise(conn, d)
         return {"ok": True}
+
+    # Regular payments and paychecks
+    def regular_values(conn, body):
+        """(what is due, what recognizes it)"""
+        known(conn, "account", body.account_id)
+        low, high = sorted((body.low, body.high))
+        if not low or not high or (low < 0) != (high < 0):
+            raise Conflict("Write the lowest and the highest usual amount.")
+        if body.amount is not None and not low <= body.amount <= high:
+            raise Conflict("The expected amount has to lie between the lowest and the highest.")
+        if not regular.words_of(body.words):
+            raise Conflict("Write a word the bank uses for it.")
+        if not one(conn, "SELECT id FROM category WHERE name=?", body.category):
+            raise Conflict("Choose a category.")
+        first, until = real_day(body.first), real_day(body.until) if body.until else None
+        if until and until < first:
+            raise Conflict("It can't end before it starts.")
+        days = ",".join(map(str, sorted({int(n) for n in (body.days or "15,31").split(",")}))) if body.every == "twice" else None
+        if days and "," not in days:
+            raise Conflict("Choose two different days.")
+        currency = one(conn, "SELECT currency FROM account WHERE id=?", body.account_id)["currency"] if body.account_id else settings.currency
+        return ({"name": body.name.strip(), "amount": body.amount or round((low + high) / 2), "low": low, "high": high, "every": body.every, "days": days, "shift": body.shift, "first": first, "until": until, "category": body.category, "account_id": body.account_id, "currency": currency},
+                {"words": ", ".join(regular.words_of(body.words)), "early": body.early, "late": body.late, "decides": int(body.decides), "enabled": int(body.enabled)})
+
+    def one_regular(conn, rule_id):
+        if not (e := next(iter(regular.load(conn, rule_id)), None)):
+            raise HTTPException(404, "That rule is gone.")
+        return e
+
+    @app.get("/api/regular")
+    def regular_rules(conn=Db):
+        return regular.overview(conn)
+
+    @app.get("/api/regular/{rule_id}")
+    def regular_rule(rule_id: int, conn=Db):
+        e = one_regular(conn, rule_id)
+        return {"rule": {**e, "says": regular.says(e)}, **regular.detail(conn, e)}
+
+    @app.post("/api/regular/preview")
+    def try_regular(body: Regular, rule_id: int | None = None, conn=Db):
+        """What it would find, without saving anything."""
+        due, finds = regular_values(conn, body)
+        e = {**due, **finds, "rule_id": rule_id, "employer": body.employer, "employer_id": one_regular(conn, rule_id)["employer_id"] if rule_id else None}
+        return {"says": regular.says(e), **regular.detail(conn, e)}
+
+    @app.post("/api/regular")
+    def add_regular(body: Regular, conn=Db):
+        due, finds = regular_values(conn, body)
+        with decide(conn, "rule", f"Added regular rule {due['name']}") as d:
+            e = d.insert("expectation", **due, spread=1, origin=body.origin, created_at=now())
+            new = d.insert("regular", expectation_id=e, **finds, employer_id=regular.employer(conn, d, body.employer))
+            rules.recategorise(conn, d)
+            expect.record(conn)
+        return {"id": new}
+
+    @app.put("/api/regular/{rule_id}")
+    def edit_regular(rule_id: int, body: Regular, conn=Db):
+        old, (due, finds) = one_regular(conn, rule_id), regular_values(conn, body)
+        with decide(conn, "rule", f"Changed regular rule {due['name']}") as d:
+            d.update("expectation", old["id"], **due)
+            d.update("regular", rule_id, **finds, employer_id=regular.employer(conn, d, body.employer, old["employer_id"]))
+            rules.recategorise(conn, d)
+            expect.changed(conn, old["id"])
+        return {"ok": True}
+
+    @app.post("/api/regular/{rule_id}/answer")
+    def answer_regular(rule_id: int, body: RegularAnswer, conn=Db):
+        """Which of these it was: the regular one, a bonus, a correction, or nothing to do with it. None takes the answer back."""
+        e, items = one_regular(conn, rule_id), [review.get_item(conn, i) for i in dict.fromkeys(body.ids)]
+        said = {"yes": "is the regular one", "no": "isn't part of it", "bonus": "is a bonus", "correction": "is a correction", None: "to be asked again"}[body.said]
+        with decide(conn, "rule", f"{e['name']}: {items[0]['date'] if len(items) == 1 else f'{len(items)} items'} {said}") as d:
+            regular.answer(conn, d, rule_id, [i["id"] for i in items], body.said)
+            rules.recategorise(conn, d)
+        return {"ok": True}
+
+    @app.delete("/api/regular/{rule_id}")
+    def drop_regular(rule_id: int, conn=Db):
+        return drop_expectation(one_regular(conn, rule_id)["id"], conn)
 
     @app.post("/api/expectations/{expectation_id}/skip")
     def skip_expected(expectation_id: int, body: Skip, conn=Db):

@@ -116,6 +116,7 @@ export async function checkView(app, arg) {
         bar([[a.statement, 'ok', 'proven by statements'], [a.you, 'mine', 'confirmed by you'], [a.left, 'left', 'not proven yet']], a.total), h('p', { class: 'sub small' }, 'Statements settle these, not you. ', h('button', { class: 'link', onclick: () => app.go('documents', { criteria: true }) }, 'How a statement counts as read correctly'))),
       h('div', {}, h('p', {}, h('b', { class: 'ink' }, 'Categories: '), `${(c.you + c.rule).toLocaleString()} of ${c.total.toLocaleString()} settled`, c.left ? `. ${(c.left - c.none).toLocaleString()} suggested, ${c.none.toLocaleString()} without one` : '. All done.'),
         bar([[c.you, 'mine', 'checked by you'], [c.rule, 'ok', 'settled by your rules'], [c.left - c.none, 'maybe', 'suggested'], [c.none, 'left', 'without a category']], c.total), h('p', { class: 'sub small' }, 'These are yours to judge. ', h('button', { class: 'link', onclick: () => app.go('rules', { tab: 'category' }) }, 'The rules behind the suggestions'))))]
+  for (const p of app.status.proposed) head.push(h('p', { class: 'needs' }, h('b', { class: 'ink' }, `A rule is proposed: ${p.name}. `), `${p.says}. `, h('button', { class: 'link', onclick: () => app.go('rules', { tab: 'regular' }) }, 'Look it over')))
   if (state.tab === 'look') return [...head, ...await deskView(app, arg?.kind ? arg : null)]
   clearDesk()
   const body = { new: newTab, older: olderTab, transfers: transferTab }[state.tab](app, d)

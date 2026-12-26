@@ -267,7 +267,7 @@ def state_of(rule, history, c):
 def recategorise(conn, writer=None):
     """Work out every category the user didn't choose, and note why.
 
-    In order: the user's rules, transfers, what they chose for that shop before, the starter rules, the bank's own name for it.
+    In order: rules for one regular payment, the user's other rules, transfers, what they chose for that shop before, the starter rules, the bank's own name for it.
     """
     every, active = contexts(conn), [r for r in load(conn) if r["enabled"]]
     chosen, taken = _chosen(conn), {}
@@ -289,6 +289,8 @@ def recategorise(conn, writer=None):
     paired = {q[k]: q for q in rows(conn, "SELECT q.a_id, q.b_id, q.rule_id, t.decides, t.category FROM question q LEFT JOIN transfer_rule t ON t.id=q.rule_id WHERE q.kind='transfer' AND q.status IN ('open','yes')") for k in ("a_id", "b_id")}
     from .coins import CATEGORY as COINS, paid
     bought = paid(conn)
+    from .regular import found
+    regular = found(conn)
     told = {}
     for r in rows(conn, "SELECT l.item_id, r.data FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' ORDER BY json_extract(r.data,'$.category') IS NOT NULL"):
         told[r["item_id"]] = r["data"]
@@ -302,9 +304,13 @@ def recategorise(conn, writer=None):
         basis = json.loads(item["basis"])
         if basis.get("category") not in ("suggested", "rule"):
             continue
-        rule, new, values = taken.get(i), {k: v for k, v in basis.items() if k not in ("rule", "why", "found_by")}, {}
+        rule, new, values = taken.get(i), {k: v for k, v in basis.items() if k not in ("rule", "why", "found_by", "how")}, {}
         new["category"] = "suggested"
-        if not rule and i in paired:
+        if i in regular:                                        # the most specific: this very payday
+            rule, is_ = None, regular[i]
+            category = is_["category"]
+            new |= {"category": "rule" if is_["settled"] else "suggested", "why": "regular", "found_by": is_["rule"], "how": is_["how"]}
+        elif not rule and i in paired:
             pair = paired[i]
             category, new["why"], new["found_by"] = pair["category"] or item["category"], "transfer", pair["rule_id"]
             if pair["decides"]:
@@ -338,6 +344,7 @@ def reasons(conn):
     """A function that says where an item's category came from, as {"says", "rule"}."""
     known = {r["id"]: r for r in rows(conn, "SELECT id, name, starter FROM rule")}
     pairs = {r["id"]: r["name"] for r in rows(conn, "SELECT id, name FROM transfer_rule")}
+    regular = {r["id"]: r["name"] for r in rows(conn, "SELECT r.id, e.name FROM regular r JOIN expectation e ON e.id=r.expectation_id")}
 
     def why(basis):
         basis = json.loads(basis) if isinstance(basis, str) else basis
@@ -345,6 +352,9 @@ def reasons(conn):
             return {"says": "You chose it", "rule": None}
         if r := known.get(basis.get("rule")):
             return {"says": f"{'Starter' if r['starter'] else 'Your'} rule “{r['name']}”", "rule": r["id"]}
+        if basis.get("why") == "regular" and basis.get("found_by") in regular:
+            more = {"unusual": ", though not its usual amount", "stub": ", proven by a paycheck stub", "bonus": ": you said it’s a bonus", "correction": ": you said it’s a correction"}.get(basis.get("how"), "")
+            return {"says": f"Regular rule “{regular[basis['found_by']]}”{more}", "rule": None, "regular": basis["found_by"]}
         if basis.get("why") == "transfer" and basis.get("found_by") in pairs:
             return {"says": f"Transfer rule “{pairs[basis['found_by']]}”", "rule": None, "transfer": True}
         if basis.get("why") == "shop":
@@ -369,6 +379,15 @@ def say(conn, d, rule_id, item_ids, belongs):
 
 def learn(conn, d, item, category):
     """Choosing a category for an item a rule was used on is an answer about that rule."""
+    if item["basis"].get("why") == "regular" and one(conn, "SELECT id FROM regular WHERE id=?", item["basis"].get("found_by")):
+        from .regular import answer
+        from .categories import kinds
+        table = kinds(conn)
+        if table.get(category) != table.get(item["category"]):        # another name for income is still that paycheck
+            answer(conn, d, item["basis"]["found_by"], [item["id"]], "no")
+        elif item["basis"].get("how") == "unusual":
+            answer(conn, d, item["basis"]["found_by"], [item["id"]], "yes")
+        return
     rule_id = item["basis"].get("rule")
     if rule_id and (rule := one(conn, "SELECT category FROM rule WHERE id=?", rule_id)):
         say(conn, d, rule_id, [item["id"]], rule["category"] == category)

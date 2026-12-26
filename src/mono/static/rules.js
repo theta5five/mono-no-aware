@@ -1,5 +1,6 @@
 // The user's own rules for categories: the list, the editor with its live preview, and refining.
 import { readingView } from './reading.js'
+import { regularTab } from './regular.js'
 import { conditionEditor, gaps, IS, leafOf, pickOf, RANGE, strip, TEXTS as T } from './conditions.js'
 import { amt, api, ask, categorySelect, field, fromCents, h, pick, post, toast, toCents } from './lib.js'
 
@@ -15,12 +16,13 @@ export const badge = (state, text) => h('span', { class: `badge ${state}` }, { p
 
 let tab = 'category'
 export const openTab = t => { tab = t }
-const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['transfers', 'Transfers'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
+const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['regular', 'Regular'], ['transfers', 'Transfers'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
 export async function rulesView(app, arg) {
   if (arg?.tab) { tab = arg.tab; shopWord = arg.find || ''; delete arg.tab }
   if (tab === 'reading') return readingView(app, tabs(app))
   if (tab === 'shops') return shopsView(app, tabs(app))
   if (tab === 'transfers') return transfersView(app)
+  if (tab === 'regular') return regularTab(app, tabs(app))
   const every = await api('/rules'), list = every.filter(r => !r.starter), starters = every.filter(r => r.starter)
   const act = (path, body, said) => app.act(() => post(`/rules/${path}`, body), said)
   return [h('div', { class: 'head' }, h('h1', {}, 'Rules'), tabs(app), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => app.go('rule', { fresh: true }) }, 'New rule')),

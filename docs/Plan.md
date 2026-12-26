@@ -41,6 +41,7 @@ Adds the sixth kind of statement. A scenario is a named set of changes on top of
 - [x] Stocks and funds from Schwab statements and exports. *Done 22 December. Other brokers are open*
 - [x] Old records from Mint. *Done 22 December*
 - [ ] Excel, Google Timeline
+- [x] Pay stubs as proof of a paycheck, linked to the employer. *Done 25 December*
 - [ ] Pay stubs, for income before tax and what was taken off
 
 ## Phase 5: the planner

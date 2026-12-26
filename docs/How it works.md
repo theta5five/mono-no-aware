@@ -84,6 +84,17 @@ When the other side isn't an account here, such as a retirement plan, a category
 
 **Put aside from everyday money**, in Where it stands, adds up what moved out of checking per month and by how soon it could be used again. Between two accounts here, the account's level counts. Otherwise the category's does, set in Categories ("Money put aside"). Transfers that left without arriving anywhere known are shown apart, so you can give them a category.
 
+## Regular payments and paychecks
+
+Rules > Regular holds rules for one payment or paycheck that keeps coming back. Each says which words the bank writes, the usual amounts, how often, on which days, and what happens on a weekend. It can also name the employer or payee.
+
+- **One for each day it is due.** The rule picks the transaction that fits best. Anything beyond that isn't counted along: you say whether it is regular, a bonus, a correction or neither.
+- **Another amount than usual** is still found near a payday, but you are asked, even when the rule settles the usual ones.
+- **Paycheck stubs prove it.** When a stub's net pay is exactly the deposit, up to 5 days before or 14 days after its pay date, that settles the question. A stub that names another employer you've entered isn't used. If the amounts differ, both are shown.
+- **Employers** are listed below the rules, with paychecks, bonuses and corrections for each year.
+
+Pay that comes twice a month is proposed by itself after about eight months of it. Nothing changes until you accept. What is due next shows under Coming up, and the forecast uses it.
+
 ## Does it add up?
 
 Between two stated balances, the items should explain the change exactly.
@@ -125,7 +136,7 @@ Picking a category teaches the app: other items from that shop get it as a sugge
 
 A rule sets a category, and optionally what the purchase was for, on every transaction that fits, including files added later. It never says that a transaction happened, and never changes a category you picked. Rules are tried from top to bottom and the first that fits wins.
 
-**Where a suggestion comes from** is shown under the category. The order is: your rules, transfers between your accounts, what you chose for that shop before, starter rules, and what your bank called it.
+**Where a suggestion comes from** is shown under the category. The order is: regular rules, your other rules, transfers between your accounts, what you chose for that shop before, starter rules, and what your bank called it.
 
 **Starter rules** came with the app, about 90 of them, such as Chevron meaning Fuel. They are listed at the bottom of the Rules page. Each can be changed, switched off or deleted, and they only suggest.
 

@@ -94,7 +94,7 @@ Each has a number so it can be referred to. The last column names tests that fai
 
 Testing finance features against the principles showed gaps. These are **proposals that the app now follows**. Say if you disagree with one.
 
-**R1. Intent isn't knowledge.** Budgets and goals are neither observed nor predicted: they are what you mean to do. The August design had no place for them. They are kept apart, compared with knowledge, and can never create or change an item, a category or a balance. Checked by `test_plans_expectations_and_goals_never_touch_what_is_known`.
+**R1. Intent isn't knowledge.** Budgets and goals are neither observed nor predicted: they are what you mean to do. The August design had no place for them. They are kept apart, compared with knowledge, and can never create or change an item, a category or a balance. Checked by `test_plans_expectations_and_goals_never_touch_what_is_known`. A rule beside an expectation may suggest a category, like any other rule; the expectation itself never does.
 
 **R2. An expectation is written down before the date.** You wanted to see how accurate predictions were over time (10 June 2025, and predictions as a source on 5 August). That only works if changing a bill later doesn't rewrite what was expected earlier. Checked by `test_changing_an_expectation_leaves_what_was_said_about_the_past`.
 

@@ -123,6 +123,7 @@ def bundle(conn, item_id):
     key = merchant_key(item["merchant"])
     history = [r for r in rows(conn, "SELECT id,date,amount,currency,merchant,category,status FROM item WHERE id!=? AND status IN "
                                "('confirmed','unconfirmed') ORDER BY date DESC LIMIT 3000", item_id) if merchant_key(r["merchant"]) == key][:6]
+    from .regular import about
     judged = assess(conn, item, held)
     if rule := item["basis"].get("rule"):
         item["rule"] = one(conn, "SELECT id, name FROM rule WHERE id=?", rule)
@@ -130,7 +131,7 @@ def bundle(conn, item_id):
     item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
              "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
-        "item": item, "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "divided": bool(hand_split(conn, item_id)), "history": history,
+        "item": item, "regular": about(conn, item_id), "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "divided": bool(hand_split(conn, item_id)), "history": history,
         "related": [s for s in rows(conn, "SELECT id,name,kind,mime,occurred_at,lat,lon FROM source WHERE occurred_at>=? AND occurred_at<? "
                                     "AND kind NOT IN ('statement','typed') ORDER BY occurred_at LIMIT 20", *near) if s["id"] not in mine],
         "trips": rows(conn, "SELECT t.id,t.started_at,t.distance_m,t.status,a.name asset FROM trip t LEFT JOIN asset a ON a.id=t.asset_id "
@@ -572,6 +573,9 @@ def _judged(conn, src, sections, found):
                             "AND ABS(julianday(i.date)-julianday(?))<=7 ORDER BY ABS(julianday(i.date)-julianday(?)) LIMIT 1", net, when, when)
         checks = checks + [{"ok": True, "says": f"{paid['merchant']} brought in exactly the net pay on {paid['date']}" + (f", in {paid['account']}" if paid["account"] else ""), "item_id": paid["id"]} if paid else
                            {"ok": None, "says": f"No deposit of {net / 100:,.2f} near that date is among your items yet"}]
+        from .regular import about
+        if paid and (pay := about(conn, paid["id"])) and pay["due"]:
+            checks.append({"ok": True, "says": f"It proves the paycheck due {pay['due']}" + (f" from {pay['employer']}" if pay["employer"] else "") + f", found by the rule “{pay['rule']}”", "item_id": paid["id"]})
     checks = list({c["says"]: c for c in checks}.values())
     mine = next((g for g in guesses if g["kind"] == src["kind"]), None)
     said = bool(src["read_as"])
