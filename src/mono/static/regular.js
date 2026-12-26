@@ -26,13 +26,19 @@ export async function regularTab(app, tabs) {
       h('td', { class: 'r' }, y.bonus ? plain(y.bonus, app.status.currency) : '–'), h('td', { class: 'r' }, y.correction ? plain(y.correction, app.status.currency) : '–'), h('td', { class: 'r' }, plain(y.total, app.status.currency)))))))]
 }
 
-const bodyOf = r => ({ ...Object.fromEntries(['name', 'words', 'amount', 'low', 'high', 'every', 'days', 'shift', 'early', 'late', 'first', 'until', 'category', 'account_id', 'employer'].map(k => [k, r[k] ?? null])), decides: !!r.decides, enabled: r.enabled !== 0 })
+const bodyOf = r => ({ ...Object.fromEntries(['name', 'words', 'amount', 'low', 'high', 'every', 'days', 'shift', 'early', 'late', 'first', 'until', 'category', 'account_id', 'employer'].map(k => [k, r[k] ?? null])), decides: !!r.decides, learns: !!r.learns, enabled: r.enabled !== 0 })
 
 let draft = null                // kept while the editor is open, so an answer doesn't lose edits
 export async function regularView(app, arg) {
   if (arg?.id || arg?.draft || arg?.fresh) {
     draft = arg.id ? (await api(`/regular/${arg.id}`)).rule : arg.draft ? { ...arg.draft } : { name: '', words: '', low: null, high: null, every: 'monthly', shift: null, early: 4, late: 10, first: today(), category: '', decides: 0, enabled: 1 }
     delete arg.id; delete arg.draft; delete arg.fresh
+    draft.base = { ...draft }
+  } else if (draft?.rule_id) {
+    // Something was changed or undone while the editor is open: take that over, and keep what isn't saved yet.
+    const now = (await api(`/regular/${draft.rule_id}`)).rule
+    for (const k in now) if (JSON.stringify(now[k]) !== JSON.stringify(draft.base?.[k])) draft[k] = now[k]
+    draft.base = now
   }
   if (!draft) return [h('p', {}, 'That rule is gone.')]
   const id = draft.rule_id, people = (await api('/regular')).employers.map(p => p.name), abs = v => v == null ? '' : fromCents(Math.abs(v)), money = v => h('input', { class: 'short', inputmode: 'decimal', required: true, value: abs(v) })
@@ -40,14 +46,14 @@ export async function regularView(app, arg) {
   const f = { name: h('input', { required: true, maxlength: 120, value: draft.name, placeholder: 'Paycheck' }), way: pick([{ id: 'in', name: 'Money in' }, { id: 'out', name: 'Money out' }], (draft.low ?? 1) < 0 ? 'out' : 'in'), words: h('input', { required: true, maxlength: 300, value: draft.words, placeholder: 'mobile deposit' }),
     low: money(lowest), high: money(highest), every: pick(EVERY, draft.every), a: pick(DAYS, a), b: pick(DAYS, b), shift: pick([{ id: 'before', name: 'The workday before' }, { id: 'after', name: 'The workday after' }], draft.shift || '', 'The same day'),
     early: h('input', { type: 'number', class: 'short', min: 0, max: 15, value: draft.early }), late: h('input', { type: 'number', class: 'short', min: 0, max: 31, value: draft.late }), first: h('input', { type: 'date', required: true, value: draft.first }), until: h('input', { type: 'date', value: draft.until || '' }),
-    account: pick(app.status.accounts, draft.account_id, 'Any account'), category: categorySelect(app, draft.category || '', 'Choose'), employer: h('input', { list: 'employers', maxlength: 120, value: draft.employer || '', placeholder: 'As it is printed on your paycheck stub' }), decides: h('input', { type: 'checkbox', checked: !!draft.decides }) }
+    account: pick(app.status.accounts, draft.account_id, 'Any account'), category: categorySelect(app, draft.category || '', 'Choose'), employer: h('input', { list: 'employers', maxlength: 120, value: draft.employer || '', placeholder: 'As it is printed on your paycheck stub' }), decides: h('input', { type: 'checkbox', checked: !!draft.decides }), learns: h('input', { type: 'checkbox', checked: !!draft.learns }) }
   const problem = h('p', { class: 'warn', role: 'alert' }), side = h('div', { class: 'preview' }), pair = h('div', { class: 'pair' }, f.a, 'and', f.b)
   const read = () => {
     const sign = f.way.value === 'out' ? -1 : 1, l = toCents(f.low.value), x = toCents(f.high.value)
     if (!f.words.value.trim() || !l || !x) return null
     const ends = [sign * Math.abs(l), sign * Math.abs(x)].sort((p, q) => p - q)
     return { name: f.name.value.trim() || 'Regular', words: f.words.value, low: ends[0], high: ends[1], amount: draft.amount >= ends[0] && draft.amount <= ends[1] ? draft.amount : null, every: f.every.value, days: f.every.value === 'twice' ? `${f.a.value},${f.b.value}` : null, shift: f.shift.value || null, early: +f.early.value, late: +f.late.value,
-      first: f.first.value, until: f.until.value || null, category: f.category.value || 'Income', account_id: +f.account.value || null, employer: f.employer.value.trim() || null, decides: f.decides.checked, enabled: draft.enabled !== 0 }
+      first: f.first.value, until: f.until.value || null, category: f.category.value || 'Income', account_id: +f.account.value || null, employer: f.employer.value.trim() || null, decides: f.decides.checked, learns: f.learns.checked, enabled: draft.enabled !== 0 }
   }
   const say = (ids, said, words, due = null) => app.act(() => post(`/regular/${id}/answer`, { ids, said, due }), words)
   let paydays = []
@@ -61,6 +67,7 @@ export async function regularView(app, arg) {
     pair.hidden = f.every.value !== 'twice'; problem.textContent = ''
     if (!body) return side.replaceChildren(h('p', { class: 'sub' }, 'Fill in the words and the usual amounts to see what it finds.'))
     let d
+    if (body) Object.assign(draft, body, { category: f.category.value })
     try { d = await api(`/regular/preview${id ? `?rule_id=${id}` : ''}`, { method: 'POST', body }) } catch (e) { problem.textContent = e.message; return }
     if (mine !== turn) return
     paydays = d.dues.map(x => ({ due: x.due, taken: x.item?.date }))
@@ -70,13 +77,19 @@ export async function regularView(app, arg) {
       h('div', { class: 'head' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Which days' }, [[false, look.length ? `To look at ${look.length}` : 'Latest'], [true, `All ${d.dues.length}`]].map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(every === v), onclick: () => { every = v; show() } }, t))),
         id && odd.length > 1 && h('button', { type: 'button', title: 'They stay part of this rule, whatever the amount', onclick: () => say(odd.map(x => x.item.id), 'yes', `${odd.length} are regular`) }, `All ${odd.length} unusual ones are regular`)),
       table(['Due', 'Came', '>Amount', ''], list.map(x => h('tr', {}, h('td', { class: 'nowrap' }, x.due), h('td', { class: 'nowrap' }, x.item ? link(x.item) : '–', x.days > 0 && h('div', { class: 'sub small' }, `${x.days} day${x.days > 1 ? 's' : ''} later`), x.days < 0 && h('div', { class: 'sub small' }, `${-x.days} day${x.days < -1 ? 's' : ''} early`)),
-        h('td', { class: 'r' }, x.item ? amt(x.item.amount, cur, trustOf(x.item)) : ''), h('td', {}, h('span', { class: HOW[x.how][0] }, HOW[x.how][1]), h('div', {}, stub(x.stub)), x.how === 'unusual' ? acts(x.item, x.due) : x.how === 'yes' && id && h('button', { class: 'link small', onclick: () => say([x.item.id], null, 'Asked again') }, 'Ask again'))))),
+        h('td', { class: 'r' }, x.item ? amt(x.item.amount, cur, trustOf(x.item)) : '', x.want && x.how === 'unusual' && h('div', { class: 'sub small' }, `usual then: ${plain(x.want, cur)}${x.workdays ? ` for ${x.workdays} workdays` : ''}`)), h('td', {}, h('span', { class: HOW[x.how][0] }, HOW[x.how][1]), h('div', {}, stub(x.stub)), x.how === 'unusual' ? acts(x.item, x.due) : x.how === 'yes' && id && h('button', { class: 'link small', onclick: () => say([x.item.id], null, 'Asked again') }, 'Ask again'))))),
+      payOverTime(d.pay, cur),
       d.extras.length > 0 && h('section', {}, h('h3', {}, `More than were due (${d.extras.length})`), h('p', { class: 'sub' }, 'Similar ones beyond the days it was due. They aren’t part of it until you say so.'), table(['Came', '>Amount', ''], d.extras.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, acts(i)))))),
       d.more.length > 0 && h('section', {}, h('h3', {}, 'What you said about others'), table(['Came', '>Amount', '', ''], d.more.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, SAID[i.said], i.due && h('div', { class: 'sub small' }, `for ${i.due}`)), h('td', {}, h('button', { class: 'link small', onclick: () => say([i.id], null, 'Asked again') }, 'Ask again')))))),
       d.others?.length > 0 && h('details', { open: d.others.length < 12 }, h('summary', {}, `Other deposits with these words (${d.others.length})`), h('p', { class: 'sub' }, id ? 'Too far from the usual amount to be a paycheck. Say which were bonuses or corrections; the rest can stay as they are.' : 'Too far from the usual amount to be a paycheck. Save the rule first, then you can say which were bonuses or corrections.'),
         table(['Came', '>Amount', ''], d.others.map(i => h('tr', {}, h('td', { class: 'nowrap' }, link(i)), h('td', { class: 'r' }, amt(i.amount, cur, trustOf(i))), h('td', {}, acts(i, null, true)))))),
       d.stubs.length > 0 && h('section', {}, h('h3', {}, 'Stubs without a deposit'), table(['Pay date', '>Net pay', ''], d.stubs.map(s => h('tr', {}, h('td', {}, s.date), h('td', { class: 'r' }, plain(s.net, cur)), h('td', {}, h('button', { class: 'link', onclick: () => app.go('document', s.source_id) }, s.name))))))].filter(Boolean))
   }
+  const payOverTime = (p, cur) => p && (p.steps.length > 1 || p.earlier) && h('section', {}, h('h3', {}, 'Pay over time'),
+    p.earlier && h('div', { class: 'needs' }, h('p', {}, `${p.earlier.count} earlier deposits, from ${p.earlier.first} to ${p.earlier.last}, look like the same pay at the rates of that time.`), id ? h('button', { type: 'button', class: 'primary', onclick: () => app.act(() => post(`/regular/${id}/earlier`), 'Earlier paychecks are part of it', null, { id }) }, 'Include them') : h('p', { class: 'sub' }, 'Save the rule first, then you can include them.')),
+    table(['When', '>Usual', '>Change'], [...(p.earlier ? p.earlier.steps : p.steps)].reverse().flatMap(s => { const n = Object.entries(s.levels); return [h('tr', { class: n.length > 1 && 'joined' }, h('td', {}, `${s.first} to ${s.last}`, h('div', { class: 'sub small' }, `${s.count} paychecks`)), h('td', { class: 'r' }, plain(s.usual, cur)), h('td', { class: 'r' }, s.change == null ? '' : `${s.change > 0 ? '+' : ''}${(s.change * 100).toFixed(1)}%`)),
+      n.length > 1 && h('tr', {}, h('td', { colspan: 3, class: 'sub small' }, 'By workdays: ', n.map(([d, v]) => `${d} days ${plain(v, cur)}`).join(', ')))].filter(Boolean) })),
+    h('p', { class: 'sub' }, 'Take-home pay, found in the deposits. A step can be a raise, other hours, or a change in taxes or deductions. A paycheck stub tells which.'))
   const changed = () => { clearTimeout(timer); timer = setTimeout(show, 250) }
   const save = async e => {
     e.preventDefault()
@@ -90,7 +103,7 @@ export async function regularView(app, arg) {
   }
   const form = h('form', { onsubmit: save, oninput: changed, onchange: changed }, h('div', { class: 'fields' }, field('Name', 'g-n', f.name), field('Employer or payee', 'g-e', f.employer), field('Direction', 'g-w', f.way), field('The bank writes', 'g-t', f.words), field('Usually from', 'g-l', f.low), field('Usually to', 'g-h', f.high), field('How often', 'g-o', f.every),
     h('span', {}, ''), pair, field('On a weekend', 'g-s', f.shift), field('Days early', 'g-b', f.early), field('Days late', 'g-a', f.late), field('Since', 'g-f', f.first), field('Until', 'g-u', f.until), field('Account', 'g-c', f.account), field('Category', 'g-k', f.category)), h('datalist', { id: 'employers' }, people.map(n => h('option', { value: n }))),
-    h('p', {}, h('label', {}, f.decides, ' Settle the usual ones without asking')), h('p', { class: 'sub' }, 'Another amount than usual is still found if it’s near a payday, but you are asked about it, unless a paycheck stub with exactly that net pay proves it. Separate several words with commas; one is enough.'), problem,
+    h('p', {}, h('label', {}, f.decides, ' Settle the usual ones without asking')), h('p', {}, h('label', {}, f.learns, ' Judge each paycheck by its workdays and the pay of its time')), h('p', { class: 'sub' }, 'Another amount than usual is still found if it’s near a payday, but you are asked about it, unless a paycheck stub with exactly that net pay proves it. Separate several words with commas; one is enough.'), problem,
     h('div', { class: 'row' }, h('button', { class: 'primary' }, id ? 'Save' : 'Start using it'), h('button', { type: 'button', onclick: () => app.go('rules', { tab: 'regular' }) }, 'Back to the list')))
   show()
   return [h('div', { class: 'head' }, h('h1', {}, id ? draft.name : draft.key ? `Proposed: ${draft.name}` : 'New regular rule')), h('div', { class: 'ruleedit' }, form, side)]

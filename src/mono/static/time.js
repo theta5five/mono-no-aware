@@ -115,7 +115,7 @@ async function hoursTab(app, d, head, go) {
 // Pay
 async function payTab(app, d, head, go) {
   const x = await api('/time/pay'), cur = app.status.currency, none = d.activities.filter(a => ['work', 'self'].includes(a.kind) && !a.pay), STATE = { paid: ['pass', 'Paid'], open: ['review', 'Being earned'], owed: ['review', 'Owed to you'], missing: ['fail', 'Not seen'], coming: ['', 'To come'] }
-  const BY = { same: 'like earlier paychecks of the same length', learned: 'learned from your earlier paychecks', rate: 'rate, less tax and deductions', gross: 'before tax', rule: 'the usual paycheck' }
+  const BY = { same: 'like earlier paychecks of the same length', learned: 'learned from your earlier paychecks', level: 'its workdays at your current pay', rate: 'rate, less tax and deductions', gross: 'before tax', rule: 'the usual paycheck' }
   return [head(), h('p', { class: 'sub' }, 'What your hours should bring in, before it arrives. These are estimates, so they never count as money you have. The paycheck itself still comes from your bank’s files.'),
     x.pay.length > 0 && h('p', { class: 'big' }, h('span', { class: 'guess' }, plain(x.owed, cur)), h('span', { class: 'sub' }, ' earned and not paid yet')),
     x.pay.map(p => h('section', {}, h('div', { class: 'head' }, h('h2', {}, p.activity), p.schedule && h('span', { class: 'sub' }, p.schedule.rule.employer || p.schedule.rule.name), h('button', { class: 'link', onclick: () => payForm(app, d, d.activities.find(a => a.id === p.activity_id)) }, 'How it is paid')),

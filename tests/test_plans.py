@@ -335,6 +335,7 @@ def test_expecting_one_replaces_the_guess_and_knows_the_earlier_ones(app, checki
 
 
 def test_saying_how_long_one_payment_lasts_is_enough(app, checking):
+    app.ok("/api/prices/choice", {"inflation": "off"})       # only the bill is looked at here
     app.send_file("a.csv", csv((month(-2, 25), "AUTO COVER", "-772.28"), *[(month(-n, 3), "GROCER", "-100.00") for n in range(1, 13)]), account_id=checking)
     assert rare(app)["bills"] == [] and app.get("/api/forecast?months=2").json()["months"][1]["low"] == -87228
     item = next(i["id"] for i in app.items() if i["merchant"] == "AUTO COVER")

@@ -89,7 +89,7 @@ RULES = [
     ("Trash and recycling", r"waste management|republic services|\btrash\b|recycling"), ("Internet", r"comcast|xfinity|spectrum|cox comm|centurylink|internet|starlink|frontier comm"),
     ("Mobile phone", r"verizon|t-?mobile|at&t|\batt\b|mint mobile|google fi|cricket|visible"),
     ("Streaming video", r"netflix|hulu|disney ?plus|disney\+|\bhbo\b|paramount|peacock|youtube ?(premium|tv)|prime video|crunchyroll"), ("Music", r"spotify|pandora|tidal|apple music"),
-    ("Cloud storage", r"icloud|dropbox|google (one|storage)|backblaze"), ("Software and apps", r"adobe|microsoft|github|openai|anthropic|claude\.ai|jetbrains|apple\.com/bill|google \*|notion|1password"),
+    ("Cloud storage", r"icloud|dropbox|google (one|storage)|backblaze"), ("Software and apps", r"adobe|microsoft|github|openai|anthropic|claude\.ai|jetbrains|apple\.com/bill|google \*|notion|1password|godaddy|namecheap|porkbun|cloudflare|squarespace|digitalocean|hetzner|linode|dreamhost|bluehost|netlify|vercel|web ?hosting|domain (name|regist)"),
     ("News and magazines", r"nytimes|new york times|washington post|wsj|economist|patreon|substack"), ("Memberships", r"amazon prime|prime member|costco.*member|\baaa\b"),
     ("Home improvement", r"home depot|lowe'?s|ace hardware|hardware|menards|lumber"), ("Furniture", r"\bikea\b|wayfair|furniture|mattress"), ("Home repairs", r"plumb|roofing|hvac|electrician|handyman"),
     ("Storage unit", r"public storage|extra space|self storage|cubesmart"), ("Garden and yard", r"nursery|garden|landscap"),

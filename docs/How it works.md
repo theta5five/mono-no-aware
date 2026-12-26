@@ -96,6 +96,7 @@ Rules > Regular holds rules for one payment or paycheck that keeps coming back. 
 - **A check cashed late.** Choose the payday it was for, on the deposit's own page or in the rule. Its date stays the day it arrived, so don't change the date for this.
 - **The month it counts for.** A paycheck counts for the month most workdays of its pay period are in, as set under Time. Without a pay period, the month of its payday counts. The ledger, Plan and Where it stands go by that month, and the ledger notes "for 2024-12" beside the date. Balances, and the ledger's cash view, keep the day the money arrived.
 - **Bonuses and corrections.** The rule asks only about amounts near the usual ones. Any other deposit with the same words is listed below the paydays, where you can say it was a bonus or a correction. Its own page offers the same. A correction can be given a payday too.
+- **Pay that changed over the years.** With “Judge each paycheck by its workdays and the pay of its time”, the rule learns from the deposits themselves what one workday paid, and when that changed. A new level needs at least 4 paychecks. Each paycheck is then compared with its own time: fewer workdays in its pay period, less expected; more workdays, more. “Pay over time” lists every level with its raise. Paychecks from before the rule began, at lower pay, are offered there; “Include them” takes them in, and undo takes them out. What is unusual for its time, such as overtime, is still asked about.
 - **Employers** are listed below the rules, with paychecks, bonuses and corrections for each year.
 
 Pay that comes twice a month is proposed by itself after about eight months of it. Nothing changes until you accept. What is due next shows under Coming up, and the forecast uses it.
@@ -305,6 +306,33 @@ For something that is just starting, open its first payment and choose "This com
 - **Forecast** shows each month as the bills fall, or evened out. A bad or good month is your worst or best whole month so far without these bills, and the shaded range takes your worst or best months in a row. It no longer adds up every category's worst month.
 - **Where it stands** and what **Plan** calls usual count the monthly part, whichever month the bill was paid in. A plan for such a category is best carried over from month to month.
 - **As it happened** in the ledger, and every balance, keep the real day and the whole amount.
+
+### Prices, sales tax and inflation
+
+**Prices and tax** looks below categories, so there can be few of them. It compares the same line on receipts from the same shop (by the piece when the receipt says how many), bills that keep coming at a price that sometimes changes, and fuel per gallon. A year is compared with the country's prices once at least 3 things can be.
+
+**Sales tax** comes from the receipt when one shows it. Otherwise it is worked out for categories sold in shops: the payment names a city, and the city's rate on that day is taken out of the whole amount. That is an estimate, a little high when there was a tip or something untaxed. Groceries, fuel, repairs and services are left out. The rates start with San Diego County from April 2019 (CDTFA); others can be added.
+
+**Inflation in the forecast.** Everyday spending without a fixed amount moves by one rate over the next 12 months and then stays there. The rate is halfway between the last 12 months of consumer prices (CPI-U) and the long-run rate forecasters expect (2.5%), and stays between −2% and 6%. Unusual inflation is taken to fade, as central banks and forecasters do, so it is never carried on for years. Falling prices lower the rate. You can choose your own rate or none. Fixed bills keep their amounts. New index figures are typed in; the app fetches nothing.
+
+### What a car costs
+
+Under **Car and house**, say which categories and loans belong to a car. Costs then come together by year and per mile, without marking each payment.
+- **Loan:** each payment is split into principal, interest and other charges from the loan's own statements, and checked against their balances. Payments to a loan without statements are shown as “split not known”. When a loan's first statement here is not its beginning, write words your bank used for the older payments: they are worked out backwards from the first balance at the same interest rate, as an estimate, until the older statements are added.
+- **Photos:** a photo of the odometer or a gas receipt waits there with the numbers that could be read, for you to check. A fill-up finds its payment by amount and date, up to 6 days later.
+- **Miles per gallon** counts from one full tank to the next, with part tanks in between. **Per mile** needs two odometer readings; a bill for several months counts only for the days in between them.
+
+### Projects
+
+A project brings payments together for one purpose, such as brewing, over all categories. Each payment, or one line of its receipt, is equipment, ingredients, packaging or other. Names with your words in them are proposed; nothing joins by itself. A **batch** takes a part of what was bought, which gives the cost of one bottle, with and without a share of all the equipment.
+
+### Retirement
+
+How much to save follows from your income, your age and what the investment accounts are worth now. It rises after a fall in the accounts or a raise in pay, and drops after a gain. The goal is a share of your last income, divided by the part of the savings used in the first year. Two guides fill in the assumptions, and each can be changed:
+- **The Money Guy Show:** 80% of income, 4% used a year, prices and pay up 3% a year, and a return that goes by age: 10% at 20 and 0.1 less for each year. These give the savings rates the show publishes to within one point.
+- **Fidelity:** savings replace 45% of income and Social Security the rest, ten times income at 67. It doesn't publish its return; 6.2% fits its published savings rates.
+
+Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
 
 ### Documents over time
 

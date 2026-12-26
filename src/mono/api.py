@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, rare, reading, regions, regular, review, rules, standing, time_api, transfers
+from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -326,6 +326,7 @@ class Regular(BaseModel):
     account_id: int | None = None
     employer: str | None = Field(None, max_length=120)
     decides: bool = False
+    learns: bool = False
     enabled: bool = True
     origin: Literal["user", "pattern"] = "user"
 
@@ -1140,6 +1141,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for table, column in (("item", "category"), ("line", "category"), ("rule", "category"), ("transfer_rule", "category"), ("tracker_name", "category"), ("expectation", "category"), ("shop_choice", "category"), ("category", "parent")):
                     for r in rows(conn, f"SELECT id FROM {table} WHERE {column}=?", old["name"]):
                         d.update(table, r["id"], **{column: name})
+                for a in rows(conn, "SELECT id, takes FROM asset WHERE '|'||takes||'|' LIKE '%|'||?||'|%'", old["name"]):
+                    d.update("asset", a["id"], takes="|".join(name if c == old["name"] else c for c in a["takes"].split("|")))
         return {"ok": True}
 
     @app.post("/api/bulk")
@@ -1516,7 +1519,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/forecast")
     def predict(months: int = 6, trust: str = "all", asset_id: int | None = None, conn=Db):
-        return forecast.project(conn, max(1, min(months, 24)), trust, settings.currency, asset_id=asset_id)
+        own = prices.ahead(conn)
+        return forecast.project(conn, max(1, min(months, 24)), trust, settings.currency, asset_id=asset_id, inflation=own["rate"]) | {"prices": own}
 
     # What is expected, and what is meant
     @app.get("/api/rare")
@@ -1590,7 +1594,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise Conflict("Choose two different days.")
         currency = one(conn, "SELECT currency FROM account WHERE id=?", body.account_id)["currency"] if body.account_id else settings.currency
         return ({"name": body.name.strip(), "amount": body.amount or round((low + high) / 2), "low": low, "high": high, "every": body.every, "days": days, "shift": body.shift, "first": first, "until": until, "category": body.category, "account_id": body.account_id, "currency": currency},
-                {"words": ", ".join(regular.words_of(body.words)), "early": body.early, "late": body.late, "decides": int(body.decides), "enabled": int(body.enabled)})
+                {"words": ", ".join(regular.words_of(body.words)), "early": body.early, "late": body.late, "decides": int(body.decides), "learns": int(body.learns), "enabled": int(body.enabled)})
 
     def one_regular(conn, rule_id):
         if not (e := next(iter(regular.load(conn, rule_id)), None)):
@@ -1610,7 +1614,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def try_regular(body: Regular, rule_id: int | None = None, conn=Db):
         """What it would find, without saving anything."""
         due, finds = regular_values(conn, body)
-        e = {**due, **finds, "rule_id": rule_id, "employer": body.employer, "employer_id": one_regular(conn, rule_id)["employer_id"] if rule_id else None}
+        old = one_regular(conn, rule_id) if rule_id else {}
+        e = {**due, **finds, "rule_id": rule_id, "employer": body.employer, **{k: old.get(k) for k in ("employer_id", "cutoffs", "lag")}}
         return {"says": regular.says(e), **regular.detail(conn, e)}
 
     @app.post("/api/regular")
@@ -1632,6 +1637,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rules.recategorise(conn, d)
             expect.changed(conn, old["id"])
         return {"ok": True}
+
+    @app.post("/api/regular/{rule_id}/earlier")
+    def earlier_pay(rule_id: int, conn=Db):
+        """Let the rule begin where the same pay first shows up, judged by the pay of its time."""
+        e = one_regular(conn, rule_id)
+        found = regular.raises(conn, e, expect._items(conn))
+        if not found or not found["earlier"]:
+            raise Conflict("No earlier paychecks were found.")
+        with decide(conn, "rule", f"{e['name']}: {found['earlier']['count']} earlier paychecks since {found['earlier']['first']}") as d:
+            d.update("expectation", e["id"], first=found["earlier"]["first"])
+            d.update("regular", rule_id, learns=1)
+            rules.recategorise(conn, d)
+            expect.changed(conn, e["id"])
+        return {"count": found["earlier"]["count"]}
 
     @app.post("/api/regular/{rule_id}/answer")
     def answer_regular(rule_id: int, body: RegularAnswer, conn=Db):
@@ -1786,6 +1805,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="shared-{date.today()}.json"'})
 
     time_api.add(app, Db, settings)
+    things_api.add(app, Db, settings, real_day)
 
     @app.get("/static/{stamp}/{name}")
     def screen(stamp: str, name: str):

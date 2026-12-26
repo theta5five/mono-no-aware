@@ -249,3 +249,64 @@ def test_a_deposit_far_from_the_usual_can_be_a_bonus(app, checking):
     assert app.get(f"/api/items/{item['id']}").json()["regular"]["how"] == "no"
     app.ok("/api/regular/1/answer", {"ids": [item["id"]], "said": "correction", "due": a.isoformat()})
     assert opened(app)["more"][0]["due"] == a.isoformat() and opened(app)["dues"][-1]["item"]["id"] != item["id"]
+
+
+# Pay that changed over the years
+
+def spans_for(days):
+    """Workdays of each pay period: the 11th to the 25th, or the 26th to the 10th."""
+    from mono.wages import spans
+    e = {"every": "twice", "days": "15,31", "shift": "before", "first": days[0].isoformat(), "until": None, "cutoffs": "10,25", "lag": 5}
+    return {k: v[2] for k, v in spans(e, days[0].isoformat(), days[-1].isoformat()).items()}
+
+
+def raised(app, account, odd=None):
+    """Two years of pay by the workday, with a raise halfway, and the rule for today's pay."""
+    days = paydays(48)
+    n = spans_for(days)
+    cents = lambda k, d: round((150 if k < 24 else 200) * n[d.isoformat()], 2)
+    send(app, account, *[(d, f"MOBILE DEPOSIT : REF NUMBER :{7000 + k}", f"{(odd or {}).get(k, cents(k, d)):.2f}") for k, d in enumerate(days)])
+    r = app.ok("/api/regular", rule(days[24], low=170000, high=250000, account_id=account))["id"]
+    return days, n, r
+
+
+def test_earlier_pay_at_a_lower_rate_is_offered_and_joins(app, checking):
+    days, n, r = raised(app, checking)
+    d = app.get(f"/api/regular/{r}").json()
+    assert d["count"]["came"] == 24 and d["pay"]["earlier"]["count"] == 24 and d["pay"]["earlier"]["first"] == days[0].isoformat()
+    assert app.ok(f"/api/regular/{r}/earlier", {})["count"] == 24
+    d = app.get(f"/api/regular/{r}").json()
+    assert (d["count"]["came"], d["pay"]["earlier"], len(d["pay"]["steps"])) == (48, None, 2)
+    old, new = d["pay"]["steps"]
+    assert old["count"] == 24 and new["first"] == days[24].isoformat() and .25 < new["change"] < .42
+    assert sum(i["category"] == "Income" for i in app.items()) == 48
+    undo = app.get("/api/decisions").json()
+    undo = (undo["decisions"] if isinstance(undo, dict) else undo)[0]["id"]
+    app.ok(f"/api/decisions/{undo}/undo", {})
+    assert app.get(f"/api/regular/{r}").json()["count"]["came"] == 24
+
+
+def test_an_old_paycheck_is_held_against_the_pay_of_its_time():
+    from mono import wages
+    from mono.regular import match
+    days = paydays(48)
+    n = spans_for(days)
+    e = {"name": "Paycheck", "words": "deposit", "amount": 200000, "low": 170000, "high": 250000, "every": "twice", "days": "15,31", "shift": "before", "first": days[0].isoformat(), "until": None, "early": 4, "late": 10, "account_id": None, "currency": "USD", "learns": 1, "cutoffs": "10,25", "lag": 5}
+    given = [{"id": k, "date": d.isoformat(), "amount": (15000 if k < 24 else 20000) * n[d.isoformat()], "merchant": "DEPOSIT", "currency": "USD", "account_id": 1} for k, d in enumerate(days)]
+    given[5]["amount"] = round(given[5]["amount"] * 1.3)                      # overtime then; an ordinary amount today
+    slots, extras, _ = match(e, given)
+    assert {k for k, x in ((x["item"]["id"], x) for x in slots.values()) if x["how"] == "unusual"} == {5} and len(slots) == 48 and not extras
+    assert slots[days[5].isoformat()]["want"] == 15000 * n[days[5].isoformat()]
+    found = wages.learn(e, given, earlier=False)
+    ahead = next(d for d in sorted(found["span"]) if d > TODAY.isoformat())
+    assert wages.expected(found, ahead)[0] == pytest.approx(20000 * found["span"][ahead][2], rel=.01)
+    assert wages.expected(found, ahead, 8)[0] < wages.expected(found, ahead, 10)[0] < wages.expected(found, ahead, 12)[0]
+
+
+def test_only_what_was_said_changes_the_workdays_of_a_paycheck():
+    from mono.hours import _worked
+    d = lambda day, how="usual", count=480, off_id=None, paid=0, usual=480: {"day": day, "how": how, "count": count, "off_id": off_id, "paid_off": paid, "usual": usual}
+    week = [d(f"2026-06-0{n}") for n in range(1, 6)]
+    assert _worked(week, 480) == 5
+    assert _worked(week[:3] + [d("2026-06-04", "away", 0), d("2026-06-05", "off", 0, 7)], 480) == 4      # the phone elsewhere doesn't count, an unpaid day off does
+    assert _worked(week + [d("2026-06-06", "said", 240, usual=0)], 480) == 5.5

@@ -1,6 +1,7 @@
 // What needs a look: something doesn't add up, may be double, or isn't proven yet. And one item with everything about it.
 // The list of categories to check is in check.js.
 import { expectAgain } from './ahead.js'
+import { projectPick } from './things.js'
 import { regularPart } from './regular.js'
 import { activityPick } from './time.js'
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
@@ -188,6 +189,7 @@ async function itemDesk(app, q, _, id) {
       : h('p', {}, h('button', { onclick: () => expectAgain(app, i) }, 'This comes again'), h('span', { class: 'sub' }, ' Say how often, even if this is the first one, such as a new yearly subscription.')))
   }
   if (!ro) out.push(activityPick(app, b))
+  if (!ro && i.amount < 0) out.push(h('p', {}, h('button', { onclick: () => projectPick(app, id, b.divided ? [] : b.lines).catch(app.fail) }, 'Part of a project'), h('span', { class: 'sub' }, ' Such as brewing. Its category stays as it is.')))
   if (!ro) out.push(assessed(b.assessment))
   if (held.length) out.push(worked(id))
   if (b.observations.length) out.push(h('section', {}, h('h2', {}, 'Your notes'), h('ul', { class: 'notes' }, b.observations.map(o => h('li', {}, o.text)))))

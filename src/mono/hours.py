@@ -8,7 +8,7 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta
 from statistics import median
 
-from . import regular, timeline
+from . import regular, timeline, wages
 from .db import one, rows
 from .timeline import next_day, stamp
 
@@ -247,12 +247,18 @@ def pay(conn, plan, today=None, now=None, items=None, back=6, ahead=2):
         p["came"] = x and {k: x["item"][k] for k in ("id", "date", "amount")}
         if x:
             learned.append((p["units"], x["item"]["amount"]))
+    said = {a["item_id"] for a in rows(conn, "SELECT item_id FROM regular_answer WHERE regular_id=? AND said!='yes'", e["rule_id"])}
+    steps = wages.learn(e, [i for i in items if regular.named(e, i) and i["id"] not in said], today, earlier=False) if e["learns"] else wages.NOTHING
+    usual_day = max((d["usual"] for d in found), default=0)
     newest = max((i["date"] for i in items if not e["account_id"] or i["account_id"] == e["account_id"]), default="")
     for p in every:
         before = [(q["units"], q["came"]["amount"]) for q in every if q["came"] and q["payday"] < p["payday"]] if p["came"] else learned
+        level = None if plan["rate"] or not steps["steps"] else wages.expected(steps, p["payday"], _worked(p["days"], usual_day))
         gross = round(plan["rate"] * p["units"] / 60) if plan["rate"] else None
         if gross is not None and keep:
             p["amount"], p["by"] = round(gross * keep / 1000), "rate"
+        elif level:
+            (p["amount"], p["low"], p["high"]), p["by"] = level, "level"
         else:
             p["amount"], p["by"] = worth(before, p["units"])
             if p["amount"] is None and p["units"] and gross is not None:
@@ -270,6 +276,19 @@ def pay(conn, plan, today=None, now=None, items=None, back=6, ahead=2):
     past, ahead_ = [p for p in every if p["first"] <= today], [p for p in every if p["first"] > today]
     return {"rule": e, "keep": keep, "learned": len(learned[-LEARN:]), "periods": (past[-back:] + ahead_[:ahead])[::-1], "every": every,
             "owed": sum(p["so_far"] for p in past if p["state"] in ("open", "owed")), "closed": sum(p["so_far"] for p in past if p["state"] == "owed")}
+
+
+def _worked(found, usual_day):
+    """Workdays a paycheck covers. Only what the user said about a day changes the count: pay went on when the phone was elsewhere."""
+    n = 0
+    for d in found:
+        plain = date.fromisoformat(d["day"]).weekday() < 5
+        full = d["usual"] or usual_day
+        if full and (d["how"] == "said" or d["off_id"]):
+            n += round((d["count"] + d["paid_off"]) / full * 4) / 4
+        else:
+            n += plain
+    return n
 
 
 def _span(first, last):

@@ -1,4 +1,6 @@
 // Every screen except the review desk.
+import { inflationLine } from './outlook.js'
+import { carsPart } from './things.js'
 import { holdingsTable, tradesTable } from './investments.js'
 import { badge } from './rules.js'
 import { again } from './reading.js'
@@ -138,15 +140,16 @@ export function assetForm(app) {
   ask('Track costs for', h('div', { class: 'fields' }, field('Kind', 's-k', f.kind), field('Name', 's-n', f.name), field('Distance', 's-u', f.unit)), 'Add', async () => { await post('/assets', { kind: f.kind.value, name: f.name.value.trim(), distance_unit: f.unit.value }); await app.refresh() })
 }
 export async function assetsView(app) {
-  const list = await api('/assets'), cur = app.status.currency
+  const [list, own] = await Promise.all([api('/assets'), api('/cars').catch(() => null)]), cur = app.status.currency
   const odo = a => { const f = { at: h('input', { type: 'date', value: today() }), value: h('input', { inputmode: 'decimal', required: true }) }; ask(`Odometer for ${a.name}`, h('div', { class: 'fields' }, field('Date', 'o-d', f.at), field(`Reading (${a.distance_unit})`, 'o-v', f.value)), 'Add reading', async () => { await post(`/assets/${a.id}/odometer`, { at: f.at.value, value: Number(f.value.value.replace(/,/g, '')) }); await app.refresh() }) }
   const worth = a => { const f = { v: h('input', { inputmode: 'decimal', required: true, value: a.values[0] ? fromCents(a.values[0].amount) : '' }), on: h('input', { type: 'date', value: today(), max: today() }), n: h('input', { placeholder: 'Where the figure comes from', maxlength: 300 }) }; ask(`What ${a.name} is worth`, [h('p', {}, 'An estimate of yours, used in Where it stands from that day on.'), h('div', { class: 'fields' }, field('Worth', 'w-v', f.v), field('On', 'w-d', f.on), field('Note', 'w-n', f.n))], 'Save', async () => { const c = toCents(f.v.value); if (c == null || c < 0) throw new Error('Write the amount like 8000.00.'); await post(`/assets/${a.id}/value`, { amount: c, as_of: f.on.value, note: f.n.value.trim() || null }); await app.refresh() }) }
   const ahead = await Promise.all(list.map(a => api(`/forecast?months=3&asset_id=${a.id}`)))
   return [h('div', { class: 'head' }, h('h1', {}, 'Car, house and other'), h('span', { class: 'grow' }), h('button', { onclick: () => assetForm(app) }, 'Add one')),
-    list.length ? list.map((a, n) => h('section', {}, h('div', { class: 'head' }, h('h2', {}, a.name), h('span', {}, 'Spent ', amt(a.summary.out, cur, groupTrust(a.summary))),
+    own && carsPart(app, own),
+    list.length ? list.map((a, n) => own && a.kind === 'car' && !a.trips.length ? null : h('section', {}, h('div', { class: 'head' }, h('h2', {}, a.name), h('span', {}, 'Spent ', amt(a.summary.out, cur, groupTrust(a.summary))),
         a.cost_per_distance && h('span', {}, `${plain(a.cost_per_distance.cents, cur)} per ${a.distance_unit} over ${a.cost_per_distance.distance.toLocaleString()} ${a.distance_unit}${a.cost_per_distance.confirmed ? '' : ', not all confirmed'}`),
         a.values[0] && h('span', {}, 'Worth ', amt(a.values[0].amount, cur, 'guess'), ` on ${a.values[0].as_of}`), ahead[n].ready && h('span', {}, 'Next full month ', amt(-ahead[n].months[1].expected, cur, 'guess')), h('span', { class: 'grow' }), h('button', { onclick: () => worth(a) }, 'Say what it’s worth'), a.kind === 'car' && h('button', { onclick: () => odo(a) }, 'Add odometer reading')),
-      a.categories.length ? table(['Category', '>Total', '>Items', 'Confirmed'], a.categories.map(c => h('tr', {}, h('td', {}, c.category), h('td', { class: 'r' }, amt(c.total, cur, groupTrust(c))), h('td', { class: 'r' }, c.count), h('td', {}, meter(c))))) : h('p', {}, `No costs yet. In Review, set “For” to ${a.name} on anything that belongs to it.`),
+      own && a.kind === 'car' ? null : a.categories.length ? table(['Category', '>Total', '>Items', 'Confirmed'], a.categories.map(c => h('tr', {}, h('td', {}, c.category), h('td', { class: 'r' }, amt(c.total, cur, groupTrust(c))), h('td', { class: 'r' }, c.count), h('td', {}, meter(c))))) : h('p', {}, `No costs yet. In Review, set “For” to ${a.name} on anything that belongs to it.`),
       a.trips.length > 0 && table(['Trip', '>Distance', '>Top speed', '>Peak coolant', 'Fault codes'], a.trips.slice(0, 15).map(t => h('tr', {}, h('td', {}, when(t.started_at)), h('td', { class: 'r' }, h('span', { class: trustOf(t) }, distance(t.distance_m, a.distance_unit))), h('td', { class: 'r' }, t.data.max_kmh != null ? distance(t.data.max_kmh * 1000, a.distance_unit) + '/h' : ''), h('td', { class: 'r' }, t.data.max_coolant_c != null ? `${Math.round(t.data.max_coolant_c)} °C` : ''), h('td', { class: 'warn' }, (t.data.codes || []).join(' ')))))))
       : empty('Nothing tracked yet', 'Add your car or house, then point purchases, OBD2 logs and odometer readings at it to see what it really costs.')]
 }
@@ -172,7 +175,7 @@ export async function forecastView(app) {
   if (!f.ready) return [head, empty('Not enough to go on', f.why)]
   const notes = [`Learned from ${f.learned_from.length} full month(s), ${f.learned_from[0]} to ${f.learned_from.at(-1)}.`, f.unconfirmed_share && `${Math.round(f.unconfirmed_share * 100)}% of those items aren't confirmed.`, f.estimated_accounts.length && `Starting balance isn't fully confirmed for ${f.estimated_accounts.join(', ')}.`, f.missing_accounts.length && `${f.missing_accounts.join(', ')} left out: no balance.`].filter(Boolean).join(' ')
   const name = m => m.partial ? `rest of ${m.month}` : m.month
-  return [head, h('p', { class: 'sub' }, notes),
+  return [head, h('p', { class: 'sub' }, notes), f.prices && inflationLine(app, f.prices),
     f.opening != null ? h('section', {}, h('h2', {}, 'Cash after cards, month by month'), chart(f, cur)) : h('p', {}, 'Add a balance to an account to see where your cash is heading.'),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Each month'), seg([[false, 'As bills fall'], [true, 'Evened out']], fEven, v => { fEven = v; app.redraw() }, 'Bills that come less often')), table(['Month', '>Repeating', fEven ? '>Less often, evened out' : '>Less often', '>Everything else', '>Expected net', '>In a bad month', '>In a good month', '>Balance'], f.months.map(m => h('tr', {}, h('td', {}, name(m), !fEven && (m.bills || []).map(b => h('div', { class: 'sub small' }, `${b.due.slice(8)} ${b.name.slice(0, 28)}`))), [m.fixed, fEven ? m.even : m.seldom, m.usual, fEven ? m.expected_even : m.expected, fEven ? m.low_even : m.low, fEven ? m.high_even : m.high, m.balance].map(v => h('td', { class: 'r' }, v ? amt(v, cur, 'guess') : '–'))))),
       h('p', { class: 'sub' }, f.seldom?.length ? `Bills that come less often than monthly cost ${plain(Math.abs(f.seldom_per_month), cur)} a month when evened out. ${fEven ? 'Each month carries that part here' : 'Here each one is in the month it falls'}; the balance always counts them on their day. ` : 'No bills that come less often than monthly are known. ', h('button', { class: 'link', onclick: () => app.go('ahead') }, 'See them in Coming up'), '. A bad or good month is your worst or best whole month so far, without them.')),

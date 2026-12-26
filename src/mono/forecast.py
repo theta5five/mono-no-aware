@@ -69,7 +69,8 @@ def _stretch(whole, months, pick):
     return round(pick(runs) * months / n)
 
 
-def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=None):
+def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=None, inflation=0):
+    """inflation: percent a year. It moves only everyday spending without a fixed amount, and only for the next twelve months."""
     today = today or date.today()
     start = date(*_add_months(today, -12), 1)
     items = [i for i in _items(conn, start.isoformat(), today.isoformat(), trust, asset_id=asset_id)
@@ -110,6 +111,8 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
         typical.append({"category": cat, "expected": round(sum(totals) / len(totals)), "best": max(totals), "worst": min(totals), "months": len(totals)})
     typical.sort(key=lambda c: c["expected"])
     usual, whole = sum(c["expected"] for c in typical), [sum(a for by_month in cats.values() for a in by_month.get(m, [])) for m in history]
+    spend, middle = sum(c["expected"] for c in typical if c["expected"] < 0 and table.get(c["category"], "expense") == "expense"), len(history) / 2
+    dearer = lambda n: round(spend * ((1 + inflation / 100) ** ((min(n, 12) + middle) / 12) - 1)) if inflation else 0      # the average is from the middle of what was learned
     cash = [a for a in accounts(conn, today.isoformat()) if a["type"] in ("checking", "savings", "cash", "credit") and a["currency"] == currency]
     known = [a for a in cash if a["estimate"] is not None]
     opening = sum(a["estimate"] for a in known) if known and not asset_id else None
@@ -132,16 +135,16 @@ def project(conn, months=6, trust="all", currency="USD", today=None, asset_id=No
         due = sorted(({"name": b["name"], "due": d, "amount": b["amount"], "spread": b["spread"]} for b in seldom for d in rare.falls(b, begin.isoformat(), end.isoformat(), today.isoformat())), key=lambda x: x["due"])
         falls = sum(x["amount"] for x in due)
         even = round(share * evenly) + sum(x["amount"] for x in due if not x["spread"])
-        exp, lo, hi = (fixed_total + round(share * v) for v in (usual, min(whole, default=0), max(whole, default=0)))
-        begun, sure = begun + share, sure + fixed_total + falls
+        exp, lo, hi = (fixed_total + round(share * (v + dearer(n))) for v in (usual, min(whole, default=0), max(whole, default=0)))
+        begun, sure = begun + share, sure + fixed_total + falls + round(share * dearer(n))
         if opening is not None:
             mid += exp + falls
-        out.append({"month": f"{y}-{m:02}", "partial": n == 0, "fixed": fixed_total, "bills": due, "seldom": falls, "even": even, "usual": round(share * usual),
+        out.append({"month": f"{y}-{m:02}", "partial": n == 0, "fixed": fixed_total, "bills": due, "seldom": falls, "even": even, "usual": round(share * (usual + dearer(n))), "dearer": round(share * dearer(n)),
                     "expected": exp + falls, "low": lo + falls, "high": hi + falls, "expected_even": exp + even, "low_even": lo + even, "high_even": hi + even,
                     "balance": mid, "balance_low": None if opening is None else min(mid, sure + _stretch(whole, begun, min)), "balance_high": None if opening is None else max(mid, sure + _stretch(whole, begun, max))})
     for r in repeats:
         del r["steps"]
-    return {"ready": bool(history), "why": None if history else "Needs at least one full calendar month of items.",
+    return {"inflation": inflation, "ready": bool(history), "why": None if history else "Needs at least one full calendar month of items.",
             "recurring": repeats, "seldom": seldom, "seldom_per_month": round(evenly), "categories": typical, "months": out, "opening": opening, "learned_from": history, "since": first,
             "missing_accounts": [a["name"] for a in cash if a["estimate"] is None],
             "estimated_accounts": [a["name"] for a in known if a["trust"] != "confirmed"],

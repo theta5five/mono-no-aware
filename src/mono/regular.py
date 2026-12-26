@@ -9,6 +9,7 @@ import re
 from datetime import date, timedelta
 from statistics import median
 
+from . import wages
 from .db import Conflict, one, rows
 
 SAID = ("yes", "no", "bonus", "correction")
@@ -21,7 +22,7 @@ def words_of(text):
 
 
 def load(conn, rule_id=None):
-    return rows(conn, "SELECT r.id rule_id, r.words, r.early, r.late, r.employer_id, r.decides, r.enabled, p.name employer, e.*, a.name account FROM regular r JOIN expectation e ON e.id=r.expectation_id "
+    return rows(conn, "SELECT r.id rule_id, r.words, r.early, r.late, r.employer_id, r.decides, r.enabled, r.learns, p.name employer, (SELECT cutoffs FROM pay_plan WHERE regular_id=r.id) cutoffs, (SELECT lag FROM pay_plan WHERE regular_id=r.id) lag, e.*, a.name account FROM regular r JOIN expectation e ON e.id=r.expectation_id "
                 "LEFT JOIN employer p ON p.id=r.employer_id LEFT JOIN account a ON a.id=e.account_id WHERE r.id=? OR ? IS NULL ORDER BY r.id", rule_id, rule_id)
 
 
@@ -85,6 +86,9 @@ def match(e, items, answers=None, papers=(), today=None, others=(), placed=None)
     mine = [i for i in items if named(e, i) and i["date"] <= today]
     income = e["amount"] > 0
     proof, left = _proofs(e, mine, papers, others) if income and papers else ({}, [])
+    pay = wages.learn(e, [i for i in mine if answers.get(i["id"]) in (None, "yes")], today, earlier=False) if income and e.get("learns") else None
+    if pay and pay["steps"]:
+        return _by_level(e, mine, answers, proof, left, placed or {}, pay, today)
     can = [i for i in mine if answers.get(i["id"]) == "yes" or (i["id"] not in answers and (i["id"] in proof or could(e, i)))]
     dues = due_dates(e, "0000", (date.fromisoformat(today) + timedelta(days=e["early"])).isoformat())
     sure = lambda i: answers.get(i["id"]) == "yes" or i["id"] in proof
@@ -120,6 +124,59 @@ def match(e, items, answers=None, papers=(), today=None, others=(), placed=None)
     start = (date.fromisoformat(e["first"]) - timedelta(days=e["early"])).isoformat()
     extras = [i for i in can if i["id"] not in used and i["id"] not in answers and start <= i["date"] <= ((e["until"] and (date.fromisoformat(e["until"]) + timedelta(days=e["late"])).isoformat()) or today)]
     return slots, extras, left
+
+
+def _by_level(e, mine, answers, proof, left, placed, pay, today):
+    """Like match, but each payday has its own usual amount: what its workdays brought at the pay of that time."""
+    from .expect import due_dates
+    dues, by_day, slots, used, pairs, near = due_dates(e, "0000", (date.fromisoformat(today) + timedelta(days=e["early"])).isoformat()), {}, {}, set(), [], set()
+    want = {d: wages.expected(pay, d) for d in dues}
+    sure = lambda i: answers.get(i["id"]) == "yes" or i["id"] in proof
+    how = lambda i: "yes" if answers.get(i["id"]) == "yes" else "stub" if i["id"] in proof else None
+    can = [i for i in mine if i["id"] not in answers or answers[i["id"]] == "yes"]
+    for i in can:
+        by_day.setdefault(i["date"], []).append(i)
+        due = placed.get(i["id"])
+        if answers.get(i["id"]) == "yes" and due in want and due not in slots:
+            used.add(i["id"])
+            slots[due] = {"item": i, "days": _off(i["date"], due), "stub": proof.get(i["id"]), "how": "yes"}
+    for due in dues:
+        amount, low, high = want[due]
+        for n in range(-e["early"], e["late"] + 1):
+            for i in by_day.get((date.fromisoformat(due) + timedelta(days=n)).isoformat(), []):
+                if sure(i) or wages.REACH[0] * amount <= i["amount"] <= wages.REACH[1] * amount:
+                    near.add(i["id"])
+                    pairs.append((not sure(i) and not low <= i["amount"] <= high, abs(n) > 5, abs(i["amount"] - amount), abs(n), due, i["id"], n, i))
+    for odd, _, _, _, due, item_id, n, i in sorted(pairs, key=lambda p: p[:6]):
+        if due not in slots and item_id not in used:
+            used.add(item_id)
+            slots[due] = {"item": i, "days": n, "stub": proof.get(item_id), "how": how(i) or ("unusual" if odd else "usual")}
+    for i in (i for i in can if answers.get(i["id"]) == "yes" and i["id"] not in used):
+        free = min((d for d in dues if d not in slots and abs(_off(i["date"], d)) <= 31), key=lambda d: abs(_off(i["date"], d)), default=None)
+        if free:
+            used.add(i["id"])
+            slots[free] = {"item": i, "days": _off(i["date"], free), "stub": proof.get(i["id"]), "how": "yes"}
+    for s in list(left):
+        close = min((d for d in slots if not slots[d]["stub"] and abs(_off(d, s["date"])) <= 4), key=lambda d: abs(_off(d, s["date"])), default=None)
+        if close:
+            slots[close]["stub"] = s
+            left.remove(s)
+    for due, x in slots.items():
+        x["want"], x["low"], x["high"] = want[due]
+        x["workdays"] = pay["span"][due][2] if due in pay["span"] else None
+    return slots, [i for i in can if i["id"] in near and i["id"] not in used and i["id"] not in answers], left
+
+
+def raises(conn, e, items, today=None):
+    """The pay steps of a rule, and the paychecks from before it begins that look like the same pay."""
+    answers = _answers(conn, e["rule_id"]) if e.get("rule_id") else {}
+    mine = [i for i in items if named(e, i) and answers.get(i["id"]) in (None, "yes")]
+    if e["amount"] <= 0:
+        return None
+    all_ = wages.learn(e, mine, today)
+    before = [d for d in all_["checks"] if d < e["first"]]
+    now_ = wages.learn(e, mine, today, earlier=False) if e.get("learns") else all_
+    return {"steps": now_["steps"], "earlier": {"count": len(before), "first": min(before), "last": max(before), "steps": all_["steps"]} if len(before) >= 2 else None}
 
 
 def _answers(conn, rule_id):
@@ -211,7 +268,7 @@ def detail(conn, e, today=None, items=None, papers=None, fine=None):
     for due in due_dates(e, "0000", today):
         x = slots.get(due)
         waiting = (date.fromisoformat(due) + timedelta(days=e["late"])).isoformat() >= min(today, newest or today)
-        dues.append({"due": due, "how": x["how"] if x else "waiting" if waiting else "missing", "days": x["days"] if x else None, "item": _slim(x["item"]) if x else None, "stub": x["stub"] if x else None})
+        dues.append({"due": due, "how": x["how"] if x else "waiting" if waiting else "missing", "days": x["days"] if x else None, "item": _slim(x["item"]) if x else None, "stub": x["stub"] if x else None, **({k: x[k] for k in ("want", "low", "high", "workdays")} if x and "want" in x else {})})
     said = _answers(conn, e["rule_id"]) if e.get("rule_id") else {}
     placed = {x["item"]["id"] for x in slots.values()}
     where = _placed(conn, e["rule_id"]) if e.get("rule_id") else {}
@@ -219,7 +276,7 @@ def detail(conn, e, today=None, items=None, papers=None, fine=None):
     start = (date.fromisoformat(e["first"]) - timedelta(days=e["early"])).isoformat()
     others = [_slim(i) for i in items if e["amount"] > 0 and i["id"] not in said and i["id"] not in placed and i["id"] not in asked and named(e, i) and start <= i["date"] <= min(today, e["until"] or today)]
     more = [_slim(i) | {"said": said[i["id"]], "due": where.get(i["id"])} for i in items if said.get(i["id"]) in ("yes", "bonus", "correction") and i["id"] not in placed]
-    return {"dues": dues[::-1], "extras": [_slim(i) for i in extras][::-1], "more": more[::-1], "others": others[::-1], "stubs": left,
+    return {"dues": dues[::-1], "extras": [_slim(i) for i in extras][::-1], "more": more[::-1], "others": others[::-1], "stubs": left, "pay": raises(conn, e, items, today),
             "count": {"due": len(dues), "came": len(slots), "proven": sum(bool(x["stub"] and x["stub"]["agrees"]) for x in slots.values()), "missing": sum(d["how"] == "missing" for d in dues), "ask": sum(x["how"] == "unusual" for x in slots.values()) + len(extras)}}
 
 
@@ -388,7 +445,7 @@ def propose(conn, today=None, items=None):
             if (i["category"] or "Uncategorised") != "Uncategorised":
                 named_so[i["category"]] = named_so.get(i["category"], 0) + 1
         account = one(conn, "SELECT name FROM account WHERE id=?", account_id) if account_id else None
-        e |= {"category": max(named_so, key=named_so.get) if named_so else "Pay", "decides": 0, "enabled": 1, "account": account and account["name"], "key": f"regular:{key}"}
+        e |= {"category": max(named_so, key=named_so.get) if named_so else "Pay", "decides": 0, "enabled": 1, "learns": 1, "account": account and account["name"], "key": f"regular:{key}"}
         slots, extras, _ = match(e, some, today=newest)
         out.append(e | {"says": says(e), "count": {"due": len(due_dates(e, "0000", newest)), "came": len(slots), "ask": sum(x["how"] == "unusual" for x in slots.values()) + len(extras)}})
     return out

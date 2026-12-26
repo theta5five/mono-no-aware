@@ -24,7 +24,7 @@ export function lines(points, series, cur, about) {
   const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': about, onpointermove: move, onpointerleave: hide },
     ...ticks.flatMap(v => [svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--rule)' }), word(short(v), { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' })]),
     ...series.map(s => svg('path', { d: path(s), fill: 'none', stroke: s[2], 'stroke-width': 2, ...(s[3] ? { 'stroke-dasharray': '5 4' } : {}) })),
-    ...points.flatMap((p, i) => i % every === 0 && (i === 0 || i < points.length - every * .6) || i === points.length - 1 ? [word(p.label, { x: x(i), y: H - 8, 'text-anchor': i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle' })] : []), cross, ...dots)
+    ...points.flatMap((p, i) => i % every === 0 && (i === 0 || points.length - 1 - i >= every * .8) || i === points.length - 1 ? [word(p.label, { x: x(i), y: H - 8, 'text-anchor': i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle' })] : []), cross, ...dots)
   const key = series.length > 1 && h('div', { class: 'legend' }, series.map(([, name, colour, dashed]) => { const s = svg('svg', { width: 22, height: 8, 'aria-hidden': 'true' }, svg('line', { x1: 0, x2: 22, y1: 4, y2: 4, stroke: colour, 'stroke-width': 2, ...(dashed ? { 'stroke-dasharray': '5 4' } : {}) })); return h('span', {}, s, ' ', name) }))
   return h('div', {}, key, h('div', { class: 'chart' }, pic, tip))
 }
