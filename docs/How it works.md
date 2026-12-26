@@ -95,6 +95,41 @@ Rules > Regular holds rules for one payment or paycheck that keeps coming back. 
 
 Pay that comes twice a month is proposed by itself after about eight months of it. Nothing changes until you accept. What is due next shows under Coming up, and the forecast uses it.
 
+## Time
+
+**Time** shows where your hours go and what they should bring in. It works without a phone, with one, or with both.
+
+**The phone.** OwnTracks (iPhone and Android, free) sends your position straight to this app. Under Time > Phone, make a key for it and copy the settings shown there. The key can only add positions. It can't open the app or read anything. No map service is contacted.
+
+**Visits.** Phones report little while they lie still, so silence counts as staying where you were, less the time the way to the next place takes. More than 14 hours of silence between two places stays unknown. Under Places you name the spots you keep going to and say which activity time there is for. That also names every earlier visit.
+
+**The past.** Under Time > Past, give the folder with exports of Life Cycle (CSV), Moves (the export zip) or Arc (daily GPX files). They are read where they are and never changed. Reading a newer export later replaces the days it covers.
+
+- No hour counts twice. Within one app, the shortest of what overlaps counts, so sleep comes out of time at home. Between them, what your phone sent here comes first, then Life Cycle, Arc and Moves. Gaps shorter than ten minutes stay open.
+- Names such as Work can each stand for an activity, and for different ones by place, so two jobs both called Work can be told apart. Arc and Moves also know positions, so places you name here name their visits too.
+- Arc saves a day many times and no copy holds everything, so every point of every copy counts once. More than 12 hours without a point stays unknown.
+
+**Hours.** For each day and activity, the first of these that is known counts:
+
+1. What you said or confirmed. It stays, whatever changes later.
+2. A day off: the holidays you chose, vacation or sickness, paid or not.
+3. What the phone or another tracker saw, less the unpaid break. Within 20 minutes of your usual hours it counts as those.
+4. Your usual days and hours.
+
+A usual day on which the phone was elsewhere counts as nothing and is put to you. So is a day more than an hour off. Extra time can always be added on top.
+
+**Pay.** Tie a job to its paycheck rule and say up to which day each paycheck covers your work, such as the 10th and the 25th. The app then shows each pay period: hours, what they should bring, what came. Finished periods without a deposit are owed to you, and the running one counts for the days so far.
+
+- Without a rate, the amount is learned from your last 12 paychecks: ones of the same length first, otherwise the line through all of them.
+- With a rate, it is rate times hours, less tax and deductions as on your stubs or as you say. Overtime counts as time and a half.
+- Work without a fixed payday needs a rate. What you worked for, minus the income tied to it, is still owed.
+
+These are estimates. They never become items and never count in your balances. Coming up and the forecast use them for the paychecks ahead.
+
+**Money for an activity.** Any item can belong to one activity, on its own page or by searching under Time > Activities. Its category and amount stay the same. Paychecks found by a job's rule belong to it by themselves.
+
+Days and clock times follow this computer's time zone. Sleep isn't measured: with usual hours for it, that part of a night at home counts as sleep.
+
 ## Does it add up?
 
 Between two stated balances, the items should explain the change exactly.

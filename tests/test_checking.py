@@ -171,7 +171,7 @@ def test_an_upgrade_brings_the_rules_and_keeps_open_questions(tmp_path):
                        "INSERT INTO item (id,date,merchant,amount,currency,category,account_id,status,basis,created_at) VALUES (1,'2026-01-02','TRANSFER TO',-500,'USD','Between my accounts',1,'unconfirmed','{}','2026-01-02'),(2,'2026-01-03','X',500,'USD','Between my accounts',2,'unconfirmed','{}','2026-01-02');"
                        "INSERT INTO question (kind,a_id,b_id,status,reason) VALUES ('transfer',1,2,'open','same');"
                        "DELETE FROM rule WHERE name LIKE '%more names'; DELETE FROM category WHERE name='Short-term savings';"
-                       "DROP TABLE transfer_rule; DROP TABLE regular_answer; DROP TABLE regular; DROP TABLE employer; ALTER TABLE expectation DROP COLUMN days; ALTER TABLE expectation DROP COLUMN shift; ALTER TABLE question DROP COLUMN rule_id; ALTER TABLE category DROP COLUMN access; PRAGMA user_version=15;")
+                       "DROP TABLE transfer_rule; DROP TABLE past_name; DROP TABLE past; DROP TABLE history; DROP TABLE item_activity; DROP TABLE pay_plan; DROP TABLE stretch; DROP TABLE day_off; DROP TABLE usual; DROP TABLE spot; DROP TABLE activity; DROP TABLE fix; DROP TABLE phone; DROP TABLE regular_answer; DROP TABLE regular; DROP TABLE employer; ALTER TABLE expectation DROP COLUMN days; ALTER TABLE expectation DROP COLUMN shift; ALTER TABLE question DROP COLUMN rule_id; ALTER TABLE category DROP COLUMN access; PRAGMA user_version=15;")
     db.migrate(conn, backups=tmp_path / "b")
     assert [tuple(r) for r in conn.execute("SELECT status, rule_id FROM question")] == [("open", 2)]
     assert conn.execute("SELECT COUNT(*) FROM rule WHERE name LIKE '%more names'").fetchone()[0] == 5

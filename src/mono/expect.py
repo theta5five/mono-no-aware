@@ -137,6 +137,8 @@ def follow(conn, today=None, ahead=AHEAD, items=None):
     said = {}
     for p in rows(conn, "SELECT * FROM prediction"):
         said[p["expectation_id"], p["due"]] = p
+    from . import hours
+    worked = hours.expected(conn, items, today)                 # pay that hours point to, instead of the usual amount
     for e in load(conn):
         ruled = {k: v["item"] for k, v in regular.run(conn, e, items, today)[0].items()} if e["rule_id"] else None      # one finder, so every page agrees
         window, mine = e["late"] if e["rule_id"] else EVERY[e["every"]][3], [] if e["rule_id"] else [i for i in items if fits(e, i) and _near_enough(e, i["amount"])]
@@ -160,6 +162,8 @@ def follow(conn, today=None, ahead=AHEAD, items=None):
             else:
                 last = (date.fromisoformat(due) + timedelta(days=window)).isoformat()
                 x["state"] = "late" if seen_to > last else "no data"
+            if x["state"] != "met" and (e["rule_id"], due) in worked:
+                x |= {"amount": worked[e["rule_id"], due], "worked": True}
             series.append(x)
         out.append((e, series))
     return out
@@ -168,12 +172,13 @@ def follow(conn, today=None, ahead=AHEAD, items=None):
 def record(conn, today=None):
     """Write down what is expected for the coming weeks, once. Past predictions are never rewritten."""
     today = today or date.today().isoformat()
-    end, n = (date.fromisoformat(today) + timedelta(days=AHEAD)).isoformat(), 0
+    from . import hours
+    end, n, worked = (date.fromisoformat(today) + timedelta(days=AHEAD)).isoformat(), 0, hours.expected(conn, today=today)
     for e in load(conn):
         have = {p["due"] for p in rows(conn, "SELECT due FROM prediction WHERE expectation_id=?", e["id"])}
         for due in due_dates(e, (date.fromisoformat(today) + timedelta(days=1)).isoformat(), end):
             if due not in have:
-                insert(conn, "prediction", expectation_id=e["id"], due=due, amount=e["amount"], made_at=now())
+                insert(conn, "prediction", expectation_id=e["id"], due=due, amount=worked.get((e["rule_id"], due), e["amount"]), made_at=now())
                 n += 1
     return n
 
@@ -205,7 +210,7 @@ def overview(conn, today=None):
                     "last": met[-1]["item"] if met else None, "change": change, "well": how_well(series), "seen": len(met),
                     "year": round(abs(e["amount"]) * {"once": 1, "weekly": 365 / 7, "2weeks": 365 / 14, "twice": 24, "monthly": 12, "quarterly": 4, "halfyear": 2, "yearly": 1}[e["every"]])})
         if not ended:
-            coming += [{"id": e["id"], "name": e["name"], "account": e["account"], "account_id": e["account_id"], "category": e["category"], "kind": out[-1]["kind"], **{k: x[k] for k in ("due", "amount", "state")}}
+            coming += [{"id": e["id"], "name": e["name"], "account": e["account"], "account_id": e["account_id"], "category": e["category"], "kind": out[-1]["kind"], **{k: x[k] for k in ("due", "amount", "state")}, "worked": x.get("worked", False)}
                        for x in series if x["state"] in ("coming", "late", "no data", "skipped") and (x["state"] != "skipped" or x["due"] > today)]
     return {"expectations": out, "coming": sorted(coming, key=lambda x: (x["due"], x["name"])), "suggestions": suggestions(conn, today), "every": {k: v[0] for k, v in EVERY.items()}}
 

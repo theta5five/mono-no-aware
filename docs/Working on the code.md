@@ -14,6 +14,11 @@
 | `locate.py` | finding and cropping a row on the printed page |
 | `rules.py` | the user's rules, expected amounts, refining, drafting from a selection |
 | `regular.py` | paychecks and other regular payments: one per day due, extras, stubs as proof, proposals |
+| `phone.py` | what OwnTracks sends: keys, positions, regions, Recorder files |
+| `timeline.py` | positions to visits, trips and the segments of a day |
+| `past.py` | exports of Life Cycle, Moves and Arc: reading, keeping, filling what the phone left open |
+| `hours.py` | usual hours, holidays, hours that count, pay periods, what they should bring |
+| `time_api.py` | everything under `/api/time`, and `/api/owntracks` |
 | `starters.py` | turns those patterns into readable rules, once |
 | `coins.py` | crypto: quantities, counts, cost, prices (`ingest/coinbase.py` reads the file) |
 | `investments.py` | what brokerage accounts hold, what happened in them, and each year (`ingest/schwab.py` reads the files) |

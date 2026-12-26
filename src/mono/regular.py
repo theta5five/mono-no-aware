@@ -235,6 +235,8 @@ def answer(conn, d, rule_id, item_ids, said):
 def drop(conn, d, expectation_id):
     """Takes the rule beside an expectation away, with its answers. The expectation itself is the caller's."""
     for r in rows(conn, "SELECT id FROM regular WHERE expectation_id=?", expectation_id):
+        for p in rows(conn, "SELECT id FROM pay_plan WHERE regular_id=?", r["id"]):
+            d.update("pay_plan", p["id"], regular_id=None)
         d.touch("regular", r["id"])
         for a in rows(conn, "SELECT id FROM regular_answer WHERE regular_id=?", r["id"]):
             d.touch("regular_answer", a["id"])

@@ -2,6 +2,7 @@
 import { $, api, h, post, toast } from './lib.js'
 import { rulesView, ruleView } from './rules.js'
 import { regularView } from './regular.js'
+import { timeView } from './time.js'
 import { addToQueue, addView, dropped, uploading } from './upload.js'
 import { readRuleView } from './reading.js'
 import { cryptoView } from './crypto.js'
@@ -14,7 +15,7 @@ import { move, nextUp, openItem } from './review.js'
 import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', checkView], standing: ['Where it stands', standingView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
-  forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], places: ['Places', placesView],
+  forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], time: ['Time', timeView], places: [null, placesView],
   documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], regular: [null, regularView], readrule: [null, readRuleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 
@@ -55,9 +56,8 @@ const app = {
 }
 
 function drawNav() {
-  const hidden = k => k === 'places' && !app.status.prefs.location
   $('#owner').textContent = app.status.owner; $('#add').textContent = uploading() ? `Adding ${uploading()}` : 'Add files'
-  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([k, v]) => v[0] && !hidden(k)).map(([k, [label]]) => h('button', { 'aria-current': k === view && 'page', onclick: () => app.go(k) }, label, k === 'review' && app.status.new + app.status.look > 0 && h('span', { class: 'n', title: `${app.status.new} new to check, ${app.status.look} need a look` }, app.status.new + app.status.look))))
+  $('#nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => v[0]).map(([k, [label]]) => h('button', { 'aria-current': k === view && 'page', onclick: () => app.go(k) }, label, k === 'review' && app.status.new + app.status.look > 0 && h('span', { class: 'n', title: `${app.status.new} new to check, ${app.status.look} need a look` }, app.status.new + app.status.look))))
 }
 
 // Uploads

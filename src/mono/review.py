@@ -131,7 +131,7 @@ def bundle(conn, item_id):
     item |= {"accepted": judged["accepted"], "true": item["status"] == "confirmed" or bool(judged["accepted"]),
              "kind": kind_of(kinds(conn), item["category"], item["amount"])}
     return {
-        "item": item, "regular": about(conn, item_id), "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "divided": bool(hand_split(conn, item_id)), "history": history,
+        "item": item, "regular": about(conn, item_id), "activity": one(conn, "SELECT a.id, a.name FROM item_activity x JOIN activity a ON a.id=x.activity_id WHERE x.item_id=?", item_id), "activities": rows(conn, "SELECT id, name FROM activity WHERE kind NOT IN ('home','sleep') ORDER BY position, id"), "evidence": held, "assessment": judged, "differs": differs, "lines": lines_for(conn, item_id), "divided": bool(hand_split(conn, item_id)), "history": history,
         "related": [s for s in rows(conn, "SELECT id,name,kind,mime,occurred_at,lat,lon FROM source WHERE occurred_at>=? AND occurred_at<? "
                                     "AND kind NOT IN ('statement','typed') ORDER BY occurred_at LIMIT 20", *near) if s["id"] not in mine],
         "trips": rows(conn, "SELECT t.id,t.started_at,t.distance_m,t.status,a.name asset FROM trip t LEFT JOIN asset a ON a.id=t.asset_id "

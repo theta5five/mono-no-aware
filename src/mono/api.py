@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, regular, review, rules, standing, transfers
+from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, reading, regions, regular, review, rules, standing, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -436,7 +436,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        if settings.password and request.url.path != "/api/health":
+        phone = request.url.path == time_api.INTAKE and request.method == "POST"      # it has a key of its own, which opens nothing else
+        if settings.password and not phone and request.url.path != "/api/health":
             given = ""
             try:
                 scheme, _, value = request.headers.get("authorization", "").partition(" ")
@@ -447,7 +448,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not secrets.compare_digest(given.encode(), settings.password.encode()):
                 return Response("Password needed", 401, {"WWW-Authenticate": 'Basic realm="mono-no-aware"'})
         # Other sites can't set this header without permission, which blocks forged requests.
-        if request.method not in ("GET", "HEAD") and request.headers.get("x-mono") != "1":
+        if request.method not in ("GET", "HEAD") and not phone and request.headers.get("x-mono") != "1":
             return JSONResponse({"detail": "Missing X-Mono header."}, 403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1775,6 +1776,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "lines": [{"description": n["description"], "amount": n["amount"]} for n in review.lines_for(conn, i)] if body.include_lines else []})
         return Response(json.dumps({"format": FORMAT, "from": settings.owner, "items": items}, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="shared-{date.today()}.json"'})
+
+    time_api.add(app, Db, settings)
 
     @app.get("/static/{stamp}/{name}")
     def screen(stamp: str, name: str):

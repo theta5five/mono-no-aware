@@ -1,6 +1,7 @@
 // What needs a look: something doesn't add up, may be double, or isn't proven yet. And one item with everything about it.
 // The list of categories to check is in check.js.
 import { regularPart } from './regular.js'
+import { activityPick } from './time.js'
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
 import { selectionBar } from './select.js'
 import { closingButtons } from './views.js'
@@ -183,6 +184,7 @@ async function itemDesk(app, q, _, id) {
     months.onchange = () => app.act(() => post(`/items/${id}/covers`, { months: +months.value || null }), 'Saved', null, { kind: 'item', id })
     out.push(h('p', {}, h('label', {}, 'This pays for ', months), h('span', { class: 'sub' }, ' Used only in the ledger’s “Spread out” view.')))
   }
+  if (!ro) out.push(activityPick(app, b))
   if (!ro) out.push(assessed(b.assessment))
   if (held.length) out.push(worked(id))
   if (b.observations.length) out.push(h('section', {}, h('h2', {}, 'Your notes'), h('ul', { class: 'notes' }, b.observations.map(o => h('li', {}, o.text)))))

@@ -40,7 +40,9 @@ Adds the sixth kind of statement. A scenario is a named set of changes on top of
 - [ ] Bank connection through SimpleFIN, off unless you turn it on. It costs $15 a year plus tax and sees your transactions, so you decide
 - [x] Stocks and funds from Schwab statements and exports. *Done 22 December. Other brokers are open*
 - [x] Old records from Mint. *Done 22 December*
+- [x] Old location history from Life Cycle, Moves and Arc. *Done 26 December*
 - [ ] Excel, Google Timeline
+- [x] Time: locations from OwnTracks, activities, hours and expected pay. *Done 25 December*
 - [x] Pay stubs as proof of a paycheck, linked to the employer. *Done 25 December*
 - [ ] Pay stubs, for income before tax and what was taken off
 
