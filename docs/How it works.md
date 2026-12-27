@@ -159,6 +159,8 @@ Choose or drop any number of files, or whole folders. They are read one at a tim
 
 When adding files you give the institution, not the account. The account is worked out from the last 4 digits, from rows already known from another document, or from the type if only one fits. It is shown as "expected" until you choose one yourself.
 
+A purchase made just before a statement's first day is often printed on that statement, not on the one before. It keeps its own date, but counts on the day it was posted, and always within the statement that prints it. The document's page then says "counted" with that day. Each statement is also compared with its neighbours: its opening balance with what the one before closed with, and its closing balance with the next one's opening.
+
 A statement that covers several accounts is split where each opening balance starts, and each part is checked separately. If that fails, choose the account for each page under "What was pulled from where", at "Accounts by page". A single row can also be moved to the other account, and so can a whole table: at "Belongs to" on its card, choose the account. The rest of the statement is then read without it.
 
 ### Closing an account

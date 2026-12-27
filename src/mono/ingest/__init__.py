@@ -14,7 +14,7 @@ from ..db import Conflict, insert, now, one, rows, transaction, update
 from ..prefs import prefs
 from .base import Claim, Parsed
 from .ofx import read_ofx
-from .paper import _describe, fit_opening, pdf_text, prove, read_document
+from .paper import _describe, fit_opening, page_starts, pdf_text, prove, read_document
 from .what import KINDS
 from .photo import read_photo
 from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, student
@@ -62,7 +62,11 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             pages = pages or pdf_text(data)
             broker = next((b for b in (schwab, lpl, lpl_older, student, coinbase, coinbase_stocks, cards) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
             if broker:
-                return broker.read_statement("\n".join(p.rstrip() for p in pages))
+                found = broker.read_statement("\n".join(p.rstrip() for p in pages))
+                starts = page_starts([p.rstrip() for p in pages])
+                for c in found.claims:                          # so each row can be shown as it is printed
+                    c.page = c.page or (c.line_no and sum(s <= c.line_no for s in starts))
+                return found
             return _redrawn(read_document(pages, order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, drawn=theirs([p.rstrip() for p in pages]), **about), drawn, places, order, account_type, rules)
         if b"\0" in data[:2000]:
             return Parsed("document", status="unread", note="This file type can't be read yet. The original is kept.")

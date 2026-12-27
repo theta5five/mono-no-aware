@@ -48,6 +48,16 @@ def _dated(text, end):
             continue
 
 
+def _counted(day, printed, start, end):
+    """The day a printed row counts: when it was posted, and always within the statement it stands on.
+
+    Something bought on the last day of one period, or before, is often printed on the next statement."""
+    posted = _dated(printed, end) if printed else day
+    if not posted or posted < day:                              # posted just after the last day, so it seemed a year earlier
+        posted = day if posted is None else end.isoformat()
+    return max(posted, start.isoformat()) if start else posted
+
+
 def money(text):
     size = cents(re.sub(r"[-$\s]", "", text))
     return -size if "-" in text else size
@@ -63,12 +73,12 @@ def _citi(lines):
             near = lambda way: next((x[:90].strip() for x in way if x[:90].strip()), "")
             above, below = near(reversed(lines[max(0, n - 60):n])), near(lines[n + 1:n + 60])
             what = " ".join(w for w in (above, below) if w and not re.search(r"\$|\d\d/\d\d", w)) or "No description printed"
-        rows.append((m[1] or m[2], what, -money(m[4]), n))
+        rows.append((m[1] or m[2], what, -money(m[4]), n, m[2]))
     return rows
 
 
 def _capital(lines):
-    return [(m[1], m[2], -money(m[3]), n) for n, l in enumerate(lines) if (m := re.match(rf"\s*({SHORT})\s+{SHORT}\s+(\S.*?)\s+({MONEY})(?:\s|$)", l))]
+    return [(m[1], m[3], -money(m[4]), n, m[2]) for n, l in enumerate(lines) if (m := re.match(rf"\s*({SHORT})\s+({SHORT})\s+(\S.*?)\s+({MONEY})(?:\s|$)", l))]
 
 
 def _wells(lines):
@@ -79,8 +89,8 @@ def _wells(lines):
             sign = 1
         elif s in ("Purchases, Balance Transfers & Other Charges", "Cash Advances", "Fees Charged", "Interest Charged"):
             sign = -1
-        elif m := re.match(r"(?:\d{4}\s+)?(\d\d/\d\d)\s+\d\d/\d\d\s+(?:[A-Z0-9]{12,}\s+)?(\S.*?)\s+\$?([\d,]*\d\.\d{2})$", s):
-            rows.append((m[1], m[2], sign * money(m[3]), n))
+        elif m := re.match(r"(?:\d{4}\s+)?(\d\d/\d\d)\s+(\d\d/\d\d)\s+(?:[A-Z0-9]{12,}\s+)?(\S.*?)\s+\$?([\d,]*\d\.\d{2})$", s):
+            rows.append((m[1], m[3], sign * money(m[4]), n, m[2]))
     return rows
 
 
@@ -103,11 +113,13 @@ def read_statement(text):
     extra = [(words, f) for words, f in (("Fees charged", stated(how["fees"])), ("Interest charged", stated(how["interest"]))) if f and f[1]]
     for chosen in ([extra] if len(extra) < 2 else [extra, extra[:1], extra[1:]]):
         if chosen and left == -sum(f[1] for _, f in chosen):
-            rows += [(None, words, -f[1], f[0]) for words, f in chosen]
+            rows += [(None, words, -f[1], f[0], None) for words, f in chosen]
             break
-    for when, what, amount, n in rows:
+    for when, what, amount, n, printed in rows:
         paid = amount > 0 and re.search(r"auto\s?pay|automatic payment|payment.{0,3}thank you|\bpymt\b|(online|mobile|electronic) (payment|pymt)", what, re.I)
-        out.claims.append(Claim("bank", _dated(when, end) if when else end.isoformat(), amount, tidy(what), line_no=n + 1, account_key=key, extra={"category": "Credit card payment"} if paid else {}))
+        day = _dated(when, end) if when else end.isoformat()
+        counted = _counted(day, printed, start, end)
+        out.claims.append(Claim("bank", day, amount, tidy(what), line_no=n + 1, account_key=key, extra=({"category": "Credit card payment"} if paid else {}) | ({"posted": counted} if counted != day else {})))
     if start:                                                   # a month without anything can leave it out
         out.balances.append({"as_of": (start - timedelta(days=1)).isoformat(), "amount": -before[1], "account_key": key})
     out.balances += [{"as_of": end.isoformat(), "amount": -after[1], "account_key": key}]
