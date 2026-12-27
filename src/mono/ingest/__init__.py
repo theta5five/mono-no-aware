@@ -17,7 +17,7 @@ from .ofx import read_ofx
 from .paper import _describe, fit_opening, pdf_text, prove, read_document
 from .what import KINDS
 from .photo import read_photo
-from . import coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, student
+from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, student
 from .shared import read_shared
 from .tables import read_csv
 from .track import read_gpx
@@ -60,7 +60,7 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             return _redrawn(read_photo(data, order, photo_text or bool(read_as or wrong or drawn), read_as, wrong, theirs([""])), drawn, places, order, account_type, rules)
         if reader == "pdf" or data[:5] == b"%PDF-":
             pages = pages or pdf_text(data)
-            broker = next((b for b in (schwab, lpl, lpl_older, student, coinbase, coinbase_stocks) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
+            broker = next((b for b in (schwab, lpl, lpl_older, student, coinbase, coinbase_stocks, cards) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
             if broker:
                 return broker.read_statement("\n".join(p.rstrip() for p in pages))
             return _redrawn(read_document(pages, order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, drawn=theirs([p.rstrip() for p in pages]), **about), drawn, places, order, account_type, rules)

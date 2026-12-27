@@ -11,7 +11,7 @@ from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
 from .correlate import OTHER_ACCOUNT, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release, settle_copies
 from .db import Conflict, decide, insert, now, one, rows, transaction, undo, update
-from .rules import learn, reasons, recategorise
+from .rules import learn, reasons, recategorise, together
 from .trust import accepted, official
 
 FIELDS = ("date", "amount", "merchant", "category", "account_id", "asset_id")
@@ -418,7 +418,8 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False, 
         except Conflict:
             pass
     if not guessed and follow:
-        _place_others(conn, settings)
+        with together(conn):
+            _place_others(conn, settings)
 
 
 def _place_others(conn, settings):

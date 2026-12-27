@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
+from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -716,7 +716,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Investments
     @app.get("/api/investments")
     def invested(conn=Db):
-        return investments.overview(conn)
+        return investments.overview(conn) | {"contributions": contributions.overview(conn)}
 
     @app.get("/api/tracker-names")
     def tracker_names(conn=Db):
@@ -917,8 +917,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         known(conn, "account", body.account_id)
         for p in body.documents:
             known(conn, "source", p.source_id)
-        for n, p in enumerate(body.documents, start=1):
-            review.set_account(conn, settings, p.source_id, body.account_id, p.section, follow=n == len(body.documents))
+        with rules.together(conn):
+            for n, p in enumerate(body.documents, start=1):
+                review.set_account(conn, settings, p.source_id, body.account_id, p.section, follow=n == len(body.documents))
         return {"needs": {s["id"]: needs(conn, s["id"]) for s in rows(conn, "SELECT id FROM source WHERE kind='statement'")}}
 
     @app.post("/api/sources/many")

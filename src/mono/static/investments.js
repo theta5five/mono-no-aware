@@ -32,6 +32,31 @@ function yearsPart(a) {
   a.gaps.length > 0 && h('p', { class: 'sub' }, `Not covered by a statement: ${a.gaps.slice(-4).map(g => `${g.from} to ${g.to}`).join(', ')}${a.gaps.length > 4 ? `, and ${a.gaps.length - 4} earlier` : ''}.`)]
 }
 
+/** Each tax year's IRA contributions beside the limit, and what proves them. */
+function limitsPart(app, c) {
+  if (!c?.years.length) return null
+  const names = { '01': 'January', '02': 'February', '03': 'March', '04': 'April', '05': 'May', '06': 'June', '07': 'July', '08': 'August', '09': 'September', 10: 'October', 11: 'November', 12: 'December' }
+  const open = (id, text) => h('button', { class: 'link', onclick: () => app.go('document', id) }, text)
+  const proof = y => [h('div', {}, `${y.count} payment${y.count === 1 ? '' : 's'}, ${y.seen < y.count ? y.seen : y.count > 1 ? 'all' : ''} seen leaving the bank`),
+    y.printed && h('div', { class: y.printed.agrees ? 'sub' : 'warn' }, y.printed.agrees ? 'Same total on ' : `${plain(Math.abs(y.printed.off))} ${y.printed.off > 0 ? 'more' : 'less'} than on `, open(y.printed.source_id, `the statement of ${y.printed.as_of}`)),
+    y.missing.length > 0 && h('div', { class: 'warn' }, `None in ${y.missing.map(m => names[m.slice(5)]).join(', ')}`)]
+  const says = y => {
+    const next = y.coming, out = []
+    if (y.crossed) out.push(`${y.year} is ${plain(y.over)} over. The payment of ${plain(y.crossed.amount)} on ${y.crossed.day} crossed the limit; before it the total was ${plain(y.crossed.before)}. ${y.crossed.out_since ? `${plain(y.crossed.out_since)} was taken out since.` : 'The statements show nothing taken out since.'}`)
+    if (y.early) out.push(`${y.early.count} payment${y.early.count === 1 ? '' : 's'} (${plain(y.early.amount)}) came before April 15, ${y.year}, when ${y.year - 1} still had ${plain(y.early.unused)} free, and counted for ${y.year}.`)
+    if (y.carried > 0) out.push(`${plain(y.carried)} from before was still over when ${y.year} began. ${y.left ? `${plain(y.left)} of it doesn’t fit under this year’s limit so far.` : 'It fits under this year’s limit so far.'}`)
+    if (next && (y.carried > 0 || next.over > 0)) out.push(`With ${next.count === 1 ? 'one more usual payment' : `${next.count} more usual payments`} of ${plain(next.each)}, ${next.over ? `${plain(next.over)} would be over at the end of ${y.year}` : `nothing would be over at the end of ${y.year}`}${next.over && !next.without ? '; without, nothing would be' : ''}.`)
+    return out
+  }
+  const said = [...c.years].reverse().flatMap(says)
+  return h('section', {}, h('h2', {}, 'IRA contributions and the yearly limit'),
+    said.map(t => h('p', {}, t)),
+    table(['Tax year', '>Put in', '>Limit', '>Left', 'What proves it'], c.years.map(y => h('tr', {}, h('td', {}, y.year), h('td', { class: 'r' }, plain(y.total)), h('td', { class: 'r' }, y.limit ? plain(y.limit) : h('span', { class: 'sub' }, 'not known')),
+      h('td', { class: 'r' }, !y.limit ? '' : y.over ? h('span', { class: 'warn' }, `${plain(y.over)} over`) : plain(y.unused)), h('td', {}, y.count ? proof(y) : 'Nothing put in')))),
+    h('p', { class: 'sub' }, `Counts ${c.accounts.map(a => a.name).join(' and ')} together. Workplace plans such as a SIMPLE IRA have their own limits. What is over is taxed ${c.tax}% for each year it stays in. A Roth IRA also has an income limit, which isn’t checked here. Not tax advice: `,
+      h('a', { href: 'https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-ira-contribution-limits', target: '_blank', rel: 'noreferrer' }, 'the IRS on these limits'), '.'))
+}
+
 export async function investmentsView(app) {
   const d = await api('/investments'), known = d.accounts.filter(a => !a.closed_on && a.value != null)
   const head = h('div', { class: 'head' }, h('h1', {}, 'Investments'), h('span', { class: 'grow' }), h('button', { onclick: app.addFiles }, 'Add files'))
@@ -42,6 +67,7 @@ export async function investmentsView(app) {
   const wait = d.waiting.length > 0 && h('p', { class: 'warn' }, 'No account chosen yet for ', d.waiting.map((w, n) => [n > 0 && ', ', h('button', { class: 'link', onclick: () => app.go('document', w.id) }, w.label ? `${w.label} in ${w.name}` : w.name)]), '.')
   if (!d.accounts.length) return [head, wait, h('p', {}, 'No investment accounts yet. They stay apart from your spending and income: only what an account is worth counts, in Accounts and Where it stands.'), how]
   return [head, wait, known.length > 0 && h('div', { class: 'sum' }, h('span', {}, 'Worth ', amt(known.reduce((s, a) => s + a.value, 0), 'USD', 'pencil'))),
+    limitsPart(app, d.contributions),
     d.accounts.map(a => h('section', {}, h('h2', {}, a.name, a.institution && !a.name.includes(a.institution) && h('small', { class: 'sub' }, ` ${a.institution}`)),
       h('p', { class: 'sub' }, a.closed_on ? `Closed on ${a.closed_on}. ` : '', a.value != null ? [`Worth ${plain(a.value)} on ${a.as_of}`, a.cost != null && `, with a cost of ${plain(a.cost)}`, '.'] : 'No statement yet that says what it is worth.'),
       a.unknown.length > 0 && h('p', { class: 'warn' }, `Listed but not counted, because the app doesn’t know these words: ${a.unknown.join(', ')}.`),

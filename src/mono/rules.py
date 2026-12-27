@@ -11,12 +11,14 @@ Rules only ever set a category. Whether a transaction happened is decided elsewh
 """
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 from statistics import median
 
 from .categories import UNKNOWN, kinds
 from .correlate import merchant_key, suggest_category, _chosen
-from .db import Conflict, now, one, rows
+from .db import Conflict, now, one, rows, transaction
 from .db import update as plain_update
 
 LIVE = "i.status IN ('confirmed','unconfirmed')"
@@ -264,11 +266,31 @@ def state_of(rule, history, c):
 
 # Putting categories on items
 
+_later = ContextVar("later", default=False)
+
+
+@contextmanager
+def together(conn):
+    """Many documents one after another: the categories are worked out once, at the end, instead of after each."""
+    if _later.get():
+        yield
+        return
+    mark = _later.set(True)
+    try:
+        yield
+    finally:
+        _later.reset(mark)
+        with transaction(conn):
+            recategorise(conn)
+
+
 def recategorise(conn, writer=None):
     """Work out every category the user didn't choose, and note why.
 
     In order: rules for one regular payment, the user's other rules, transfers, what they chose for that shop before, the starter rules, the bank's own name for it.
     """
+    if not writer and _later.get():
+        return
     every, active = contexts(conn), [r for r in load(conn) if r["enabled"]]
     chosen, taken = _chosen(conn), {}
     for rule in (r for r in active if not r["starter"]):
