@@ -17,7 +17,7 @@ from .ofx import read_ofx
 from .paper import _describe, fit_opening, pdf_text, prove, read_document
 from .what import KINDS
 from .photo import read_photo
-from . import mint, schwab
+from . import lpl, mint, schwab
 from .shared import read_shared
 from .tables import read_csv
 from .track import read_gpx
@@ -26,7 +26,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 TABLES = {".csv", ".tsv"}
 BANK = {".ofx", ".qfx", ".qbo"}
 # Raise a reader's number when it gets better. Files it read before are then offered for reading again.
-VERSIONS = {"photo": 1, "pdf": 12, "bank": 1, "gpx": 1, "table": 5, "shared": 1, "text": 9}
+VERSIONS = {"photo": 1, "pdf": 12, "bank": 2, "gpx": 1, "table": 5, "shared": 1, "text": 9}
 ACTIVE = "l.status!='rejected'"
 
 
@@ -55,8 +55,9 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             return _redrawn(read_photo(data, order, photo_text or bool(read_as or wrong or drawn), read_as, wrong, theirs([""])), drawn, places, order, account_type, rules)
         if reader == "pdf" or data[:5] == b"%PDF-":
             pages = pages or pdf_text(data)
-            if read_as in (None, "statement") and "statement" not in wrong and not drawn and schwab.is_statement("\n".join(pages)):
-                return schwab.read_statement("\n".join(p.rstrip() for p in pages))
+            broker = next((b for b in (schwab, lpl) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
+            if broker:
+                return broker.read_statement("\n".join(p.rstrip() for p in pages))
             return _redrawn(read_document(pages, order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, drawn=theirs([p.rstrip() for p in pages]), **about), drawn, places, order, account_type, rules)
         if b"\0" in data[:2000]:
             return Parsed("document", status="unread", note="This file type can't be read yet. The original is kept.")
@@ -345,7 +346,10 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             before.remove(old)
             link = one(conn, f"SELECT * FROM link l WHERE record_id=? AND {ACTIVE}", old["id"])
             update(conn, "link", link["id"], status="rejected", reason="Replaced by a newer reading")
-            insert(conn, "link", item_id=link["item_id"], record_id=record_id, reason="Newer reading of the same place in the file")
+            if correlate.strayed(conn, correlate.load(conn, record_id), link["item_id"]):
+                correlate.place(conn, record_id)
+            else:
+                insert(conn, "link", item_id=link["item_id"], record_id=record_id, reason="Newer reading of the same place in the file")
             correlate.refresh(conn, link["item_id"])
             _forget(conn, old["id"], link["item_id"])
             correlate.settle_place(conn, record_id)

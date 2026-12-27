@@ -261,3 +261,194 @@ def test_tiny_rewards_are_not_asked_about(app):
     assert kind["means"] == "unknown" and check(app, "move") == []          # the word itself is still asked about
     app.put(f"/api/crypto/types/{kind['id']}", json={"means": "income"})
     assert check(app, "move") == [] and by(app, "XLM")["held"] == "20"
+
+
+# Quicken files of a broker
+
+def quicken(*accounts, extra=""):
+    papers = "".join(f"<STOCKINFO><SECINFO><SECID><UNIQUEID>{uid}<UNIQUEIDTYPE>CUSIP</SECID><SECNAME>{name} ({uid})\n{f'<TICKER>{symbol}' if symbol else ''}</SECINFO></STOCKINFO>"
+                     for uid, symbol, name in (("111111111", "AAA", "Rate: 5.000%"), ("222222222", "BBB", "BRAND"), ("9999227", "", "Insured Cash Account")))
+    return f"""OFXHEADER:100
+DATA:OFXSGML
+
+<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>LPL
+</FI></SONRS></SIGNONMSGSRSV1>{extra}<INVSTMTMSGSRSV1>{"".join(accounts)}</INVSTMTMSGSRSV1><SECLISTMSGSRSV1><SECLIST>{papers}</SECLIST></SECLISTMSGSRSV1></OFX>"""
+
+
+def broker_account(number, rows="", places="", cash="0.00", margin="0"):
+    return f"""<INVSTMTTRNRS><INVSTMTRS><CURDEF>USD
+<INVACCTFROM><BROKERID>LPL.COM
+<ACCTID>{number}
+</INVACCTFROM><INVTRANLIST>{rows}</INVTRANLIST><INVPOSLIST>{places}</INVPOSLIST><INVBAL><AVAILCASH>{cash}
+<MARGINBALANCE>{margin}
+</INVBAL></INVSTMTRS></INVSTMTTRNRS>"""
+
+
+def event(tag, day, memo, uid="111111111", total="", more=""):
+    return f"<{tag}><INVTRAN><DTTRADE>{day}000000\n<MEMO>{memo}\n</INVTRAN><SECID><UNIQUEID>{uid}\n</SECID>{more}<TOTAL>{total}\n</{tag}>\n"
+
+
+def position(uid, units, price, value, kind="STOCK"):
+    return f"<POS{kind}><INVPOS><SECID><UNIQUEID>{uid}\n</SECID><UNITS>{units}\n<UNITPRICE>{price}\n<MKTVAL>{value}\n<DTPRICEASOF>20260630000000\n</INVPOS></POS{kind}>\n"
+
+
+def paid(day, kind, amount, memo):
+    return f"<INVBANKTRAN><STMTTRN><TRNTYPE>{kind}\n<DTPOSTED>{day}000000\n<TRNAMT>{amount}\n<MEMO>{memo}\n</STMTTRN></INVBANKTRAN>\n"
+
+
+DONE_IN_QUICKEN = (event("INCOME", "20260615", "FIRST INVENTED CO SER A 061526     25... AS OF 6-15-26", total="25.0000", more="<INCOMETYPE>DIV\n")
+        + event("BUYSTOCK", "20260615", "FIRST INVENTED CO SER A", total="-25", more="<UNITS>0.5000\n<UNITPRICE>50\n<FEES>1.25\n")
+        + event("RETOFCAP", "20260616", "BRAND SECOND FUND 0... AS OF 6-16-26", "222222222", "10.0000")
+        + event("BUYOTHER", "20260616", "INSURED CASH ACCOUNT", "9999227", "-10", "<UNITS>10\n<UNITPRICE>1\n")
+        + paid("20260603", "DEP", "100.0000", "2026 IRA CONTRIBUTION PERIODIC TRACE # 021000010000") + paid("20260604", "FEE", "-5.0000", "ACCOUNT FEE... AS OF 6-4-26"))
+IN_QUICKEN = position("111111111", "10.5000", "50.00", "525.00") + position("222222222", "4.000", "25.00", "100.00") + position("9999227", "60.0000", "1.00", "60.00", "OTHER")
+
+
+def test_a_quicken_file_of_a_broker_gives_holdings_and_what_happened():
+    from mono.ingest.ofx import read_ofx
+    p = read_ofx(quicken(broker_account("77771234", DONE_IN_QUICKEN, IN_QUICKEN, margin="-625.00")))
+    assert p.status == "read" and not p.claims and not p.sections
+    assert [(t["action"], t["means"], t["symbol"], t["amount"]) for t in p.trades] == [
+        ("Dividend", "income", "AAA", 2500), ("Buy", "buy", "AAA", -2500), ("Return of capital", "income", "BBB", 1000), ("Deposit", "deposit", None, 10000), ("Fee", "fee", None, -500)]
+    assert p.trades[1]["quantity"] == "0.5" and p.trades[1]["fee"] == 125 and p.trades[3]["name"] == "2026 IRA CONTRIBUTION PERIODIC" and p.trades[4]["name"] == "ACCOUNT FEE"
+    assert [(h["symbol"], h["name"], h["value"]) for h in p.holdings] == [("AAA", "FIRST INVENTED CO SER A", 52500), ("BBB", "BRAND SECOND FUND", 10000), ("CASH", "Insured Cash Account", 6000)]
+    assert p.balances[0]["amount"] == 68500 and p.balances[0]["as_of"] == "2026-06-30"           # a margin equal to the holdings isn't a debt
+    (about,) = p.accounts.values()
+    assert about["name"] == "LPL IRA 1234" and about["access"] == "locked" and p.checks[0]["ok"]
+
+
+def test_money_really_borrowed_and_loose_cash_count_in_a_quicken_file():
+    from mono.ingest.ofx import read_ofx
+    p = read_ofx(quicken(broker_account("77771234", DONE_IN_QUICKEN, position("111111111", "10", "50.00", "500.00"), margin="-120.00")))
+    assert p.balances[0]["amount"] == 38000
+    assert read_ofx(quicken(broker_account("77771234", "", position("111111111", "10", "50.00", "500.00"), cash="20.00"))).balances[0]["amount"] == 52000
+    assert read_ofx(quicken(broker_account("77771234", "", position("111111111", "10", "50.00", "900.00")))).checks[0]["ok"] is False
+
+
+def test_a_reinvestment_in_a_quicken_file_is_income_and_a_purchase():
+    from mono.ingest.ofx import read_ofx
+    p = read_ofx(quicken(broker_account("77771234", event("REINVEST", "20260615", "FIRST INVENTED CO", total="-8.00", more="<INCOMETYPE>DIV\n<UNITS>0.16\n<UNITPRICE>50\n"))))
+    assert [(t["means"], t["amount"], t["quantity"]) for t in p.trades] == [("income", 800, None), ("buy", -800, "0.16")]
+
+
+def test_two_accounts_in_a_quicken_file_each_get_their_own(app):
+    r = app.send_file("both.qfx", quicken(broker_account("77771234", DONE_IN_QUICKEN, IN_QUICKEN), broker_account("88885678", event("INCOME", "20260615", "BRAND", "222222222", "3.00", "<INCOMETYPE>DIV\n"), position("222222222", "2", "25.00", "50.00"))))
+    assert {n["last4"] for n in r["needs"]} == {"1234", "5678"}
+    for need, name in zip(sorted(r["needs"], key=lambda n: n["last4"]), ("Retirement", "Brokerage")):
+        a = app.post("/api/accounts", json={"name": name, "type": "investment"}).json()["id"]
+        app.post("/api/sources/accounts", json={"account_id": a, "documents": [{"source_id": r["source_id"], "section": need["key"]}]})
+    got = {a["name"]: a for a in app.get("/api/investments").json()["accounts"]}
+    assert (got["Retirement"]["value"], len(got["Retirement"]["trades"])) == (68500, 5) and (got["Brokerage"]["value"], len(got["Brokerage"]["trades"])) == (5000, 1)
+    assert not app.get("/api/check").json()["amounts"]["total"]                                 # nothing in it is spending or income
+
+
+def test_a_split_is_known():
+    assert schwab.meaning("", "Stock Split", None) == "split"
+
+
+def test_a_fund_with_dividend_in_its_name_is_still_bought():
+    from mono.ingest.mint import _investing
+    assert _investing("Buy", "Buy Stock INVENTED SECTOR DIVIDEND FUND", -5000) == "buy" and _investing("Dividend & Cap Gains", "INVENTED FUND", 500) == "income"
+
+
+# LPL's printed statement
+
+def lpl_account(number, kind="", start="$1,000.00", inflows="$100.00", market="$15.00", end="$1,115.00", rows="", fund="$1,055.00", heading="Cash Inflows and Outflows"):
+    return f"""   Account Statement August 2025
+                                                      Page 1 of 4
+   {kind}
+   INVENTED PERSON
+   $900.00            {start}           {end}
+   January 1, 2025    July 31, 2025     August 31, 2025
+Account Summary
+ Account                Current Month      Quarter to Date    Year to Date
+({number})              08/01 - 08/31      07/01 - 08/31      01/01 - 08/31
+Starting Value          {start}            $950.00            $900.00
+   Inflows              {inflows}          {inflows}          {inflows}
+   Outflows             $0.00              $0.00              $0.00
+   Change in Market Value   {market}       $65.00             $115.00
+Total Ending Value      {end}              {end}              {end}
+   LPL Financial
+Account Holdings
+Cash and Cash Equivalents
+   Total Cash and Cash Equivalents                          $60.00
+Equities and Options
+   Quantity   Cost Basis
+Security ID / Description        Price        Market Value
+AAA  FIRST INVENTED CO CL A R    10.500      {fund}      $900.00     $900.00
+Avg unit cost: $85.71            $100.4762    $155.00
+Total Account Holdings
+   Activity Summary
+   Securities Sold or Redeemed              $0.00       $0.00       $0.00
+   Cash Inflows                             {inflows}   {inflows}   {inflows}
+   Dividends                                $5.00       $5.00       $5.00
+   Interest                                 $0.02       $0.02       $0.02
+   Capital Gains and Other Distributions    $3.00       $3.00       $3.00
+   Securities Purchased4                    $0.00       $0.00       $0.00
+   Cash Outflows                            $0.00       $0.00       $0.00
+   Reinvestments                            ($5.00)     ($5.00)     ($5.00)
+   Fees/Expenses                            ($2.00)     ($2.00)     ($2.00)
+   Activity Details
+   Income and Distributions and Reinvestments
+   Date    Security ID / Description                          Transaction                        Amount
+   08/15   AAA FIRST INVENTED CO CL A 081525   10             Cash Dividend                      $5.00
+   08/15   AAA FIRST INVENTED CO CL A REINVEST AT  50.000     Dividend Reinvest Quantity 0.100   ($5.00)
+   08/29   09999227 INSURED CASH ACCOUNT 082925   60          Interest                           $0.02
+{heading}
+{rows}
+   Credits, Fees, and Other
+   Date    Security ID / Description                          Transaction                        Amount
+   08/29   RETIREMENT ACCT FEE                                Fee                                ($2.00)
+   08/29   AAA FIRST INVENTED CO CL A 082925                  Return Of Capital                  $3.00
+Cash Sweep Activity
+   Date    Description                                        Transaction                        Amount
+   08/28   INSURED CASH ACCOUNT                               Sweep (Deposit)                    $100.00
+   Messages
+"""
+
+
+NEW_ROWS = """   Date    Description                                        Transaction                        Amount
+   08/28   2025 IRA CONTRIBUTION PERIODIC TRACE #             Contribution                       $100.00
+           021000010000000"""
+OLD_ROWS = """   Date    Transaction                Description                                    Quantity     Amount
+   08/28/2025   Contribution          2025 IRA CONTRIBUTION PERIODIC                                 $100.00
+   08/28/2025   Sweep (Deposit) 3     INSURED CASH ACCOUNT                                           $100.00"""
+
+
+@pytest.mark.parametrize("rows, heading", [(NEW_ROWS, "Cash Inflows and Outflows"), (OLD_ROWS, "Inflows and Outflows")])
+def test_an_lpl_statement_proves_itself(rows, heading):
+    from mono.ingest import lpl
+    text = lpl_account("7777-1234", "PTC CUST ROTH IRA FBO", rows=rows, heading=heading)
+    assert lpl.is_statement(text) and not schwab.is_statement(text)
+    p = lpl.read_statement(text)
+    assert [c for c in p.checks if not c["ok"]] == [] and len(p.checks) == 3
+    assert [(t["day"], t["means"], t["symbol"], t["amount"]) for t in p.trades] == [("2025-08-15", "income", "AAA", 500), ("2025-08-15", "buy", "AAA", -500), ("2025-08-29", "income", None, 2),
+                                                                                  ("2025-08-28", "deposit", None, 10000), ("2025-08-29", "fee", None, -200), ("2025-08-29", "income", "AAA", 300)]
+    assert (p.trades[1]["quantity"], p.trades[1]["price"]) == ("0.1", "50")
+    assert [(h["symbol"], h["name"], h["quantity"], h["price"], h["value"], h["cost"]) for h in p.holdings][1] == ("AAA", "FIRST INVENTED CO CL A", "10.5", "100.4762", 105500, 90000)
+    assert {b["as_of"]: b["amount"] for b in p.balances} == {"2025-07-31": 100000, "2025-08-31": 111500}
+    (about,) = p.accounts.values()
+    assert about["name"] == "LPL Roth IRA 1234" and about["access"] == "locked"
+
+
+def test_an_lpl_statement_says_what_does_not_add_up():
+    from mono.ingest import lpl
+    p = lpl.read_statement(lpl_account("7777-1234", rows="", fund="$1,000.00"))
+    assert [c["ok"] for c in p.checks] == [True, False, False] and "cash inflows come to 0.00, not 100.00" in p.checks[2]["says"]
+
+
+def test_two_accounts_in_an_lpl_statement_and_its_quicken_twin(app):
+    both = lpl_account("5555-4321", rows=NEW_ROWS.replace("IRA CONTRIBUTION", "GIFT")) + lpl_account("7777-1234", "PTC CUST ROTH IRA FBO", rows=NEW_ROWS)
+    for n, last4 in (("Brokerage", "4321"), ("Roth", "1234")):
+        assert app.post("/api/accounts", json={"name": n, "type": "investment", "last4": last4}).status_code == 200
+    r = app.send_file("lpl.pdf", make_pdf([both[i:i + 10 ** 6] for i in (0,)]))
+    assert r["needs"] == []
+    app.send_file("lpl.qfx", quicken(broker_account("77771234", paid("20250828", "DEP", "100.00", "2025 IRA CONTRIBUTION"))))
+    got = {a["name"]: a for a in app.get("/api/investments").json()["accounts"]}
+    assert {n: (got[n]["value"], len(got[n]["trades"])) for n in ("Brokerage", "Roth")} == {"Brokerage": (111500, 6), "Roth": (111500, 6)}
+    assert not app.get("/api/check").json()["amounts"]["total"]
+
+
+def test_a_schwab_statement_with_wide_gaps_between_words_is_recognised():
+    pages = ["\n".join(l.replace(" ", "   ") for l in p.splitlines()) for p in statement()]
+    assert schwab.is_statement("\n".join(pages)) and all(c["ok"] for c in schwab.read_statement("\n".join(pages)).checks)

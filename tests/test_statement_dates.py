@@ -54,3 +54,16 @@ def test_reading_again_repairs_wrong_dates(app, monkeypatch, wrong):
     part = doc(app, r)["sections"][0]
     assert part["elsewhere"] == [] and part["check"]["off"] == 0
     assert len(app.items()) == 5 and sorted(i["merchant"] for i in app.items() if i["true"]) == ["BAKERY", "CORNER SHOP"]
+
+
+def test_a_row_whose_year_is_corrected_proves_the_payment_of_that_year(app, monkeypatch):
+    """The same payment stands in both years, so the wrong one had taken the statement as its proof."""
+    a = app.ok("/api/accounts", {"name": "Everyday", "type": "checking"})["id"]
+    app.send_file("all.csv", CSV + b"10/28/2025,CORNER SHOP,-40.00\n11/10/2025,BAKERY,-60.00\n", account_id=a)
+    with monkeypatch.context() as m:
+        m.setattr(paper, "_period", lambda *x: ("2025-10-27", "2025-11-25"))
+        r = app.send_file("s.pdf", make_pdf([HEAD + ROWS]), account_id=a)
+    proof = lambda: {i["date"]: len(app.get(f"/api/items/{i['id']}").json()["evidence"]) for i in app.items() if i["merchant"] in ("BAKERY", "CORNER SHOP")}
+    assert proof() == {"2025-10-28": 2, "2025-11-10": 2, "2026-10-28": 1, "2026-11-10": 1}
+    app.ok(f"/api/sources/{r['source_id']}/reread")
+    assert proof() == {"2025-10-28": 1, "2025-11-10": 1, "2026-10-28": 2, "2026-11-10": 2}

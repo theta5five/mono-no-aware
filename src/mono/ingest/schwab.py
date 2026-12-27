@@ -18,6 +18,8 @@ FLOWS = {"deposits": r"Deposits", "withdrawals": r"Withdrawals", "income": r"Div
 def meaning(kind, action, amount):
     """What an action does, from the words Schwab uses for it."""
     said = f"{kind} {action}".lower()
+    if re.search(r"\bsplit\b", said):
+        return "split"
     if re.search(r"reinvest(ed)? shares|^purchase|\bbuy\b|\bbought\b", said):
         return "buy"
     if re.search(r"dividend|\bdiv\b|cap(ital)? gain|interest|in lieu|\bincome\b", said):
@@ -52,6 +54,7 @@ def account(name, digits):
 # The printed statement
 
 def is_statement(text):
+    text = re.sub(r"[ \t]+", " ", text)
     return bool(re.search(r"\bschwab\b", text, re.I) and re.search(r"(Ending|Beginning) Account Value|Positions - Summary|(Starting|Ending) Value\b.*\$", text) and _period(text))
 
 

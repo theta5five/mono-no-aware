@@ -224,6 +224,17 @@ def place(conn, record_id, writer=None) -> bool:
     return False
 
 
+STRAY = 14                # days from all other proof of an item, past which a row can't be about it
+
+
+def strayed(conn, record, item_id):
+    """A row read again can turn out to be of another date, such as another year. Then it proves another item, not this one."""
+    day = record["data"].get("date")
+    others = [e for e in evidence(conn, item_id) if e["id"] != record["id"] and e["role"] != "typed" and e["data"].get("date")]
+    # Another tool's copy may carry a changed date, so it is allowed to be further off.
+    return bool(day and others) and all(abs(days_apart(day, e["data"]["date"])) > (FAR if e["role"] == "copy" else STRAY) for e in others)
+
+
 def place_copies(conn, record_ids):
     """Copies from another tool, nearest first, so a row a week off can't take the place of one on the day itself. Returns (new, matched)."""
     left, matched = list(record_ids), 0

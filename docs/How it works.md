@@ -261,7 +261,7 @@ Coinbase uses "Receive" and "Send" for several things, so the Crypto page asks w
 
 What happens inside a brokerage or retirement account is never spending or income. Only the account's value counts, in Accounts and Where it stands. A retirement account is marked as money you can't reach now.
 
-Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A word the app doesn't know is listed but not counted.
+Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. LPL's printed statements are read too, for each account in them, and checked against the value, the holdings and every total they print. At the end of a quarter they list the whole quarter; a row that is also in a monthly statement counts once. A Quicken file (.qfx or .ofx) from a broker such as LPL gives the holdings of the day, their value and what happened in the period, for each account in it. Cash moving in and out of the broker's own cash account is left out, since it stays in the account. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A word the app doesn't know is listed but not counted.
 
 ### Old records from Mint
 

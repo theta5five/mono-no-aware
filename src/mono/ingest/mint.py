@@ -114,6 +114,8 @@ def read_mint(table, at, text, order):
 
 def _investing(category, written, amount):
     said = f"{category} {written}".lower()
+    if category.strip().lower() in ("buy", "sell"):            # a fund can have "Dividend" in its name
+        return category.strip().lower()
     if re.search(r"from dividend|reinvest", said) and amount < 0:
         return "buy"
     if re.search(r"\btoa\b|acat|transfer of assets", said):

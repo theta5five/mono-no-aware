@@ -10,7 +10,7 @@ from .continuity import anchors
 from .db import one, rows
 from .ingest import reader_for
 
-MEANS = {"buy": "Bought", "sell": "Sold", "income": "Dividends and interest", "deposit": "Put in", "withdrawal": "Taken out", "fee": "Fees", "moved": "Securities moved in or out", "other": "Not known"}
+MEANS = {"buy": "Bought", "sell": "Sold", "income": "Dividends and interest", "deposit": "Put in", "withdrawal": "Taken out", "fee": "Fees", "moved": "Securities moved in or out", "split": "Shares split", "other": "Not known"}
 SOURCE = ("SELECT t.*, s.name source, COALESCE(n.account_id, CASE WHEN t.section IS NULL THEN s.account_id END) account_id FROM {} t JOIN source s ON s.id=t.source_id "
           "LEFT JOIN section n ON n.source_id=t.source_id AND n.key=t.section")
 apart = lambda a, b: abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
