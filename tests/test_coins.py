@@ -171,3 +171,16 @@ def test_stocks_bought_at_coinbase_leave_the_stablecoin(app):
     assert sorted((names[i["account_id"]], i["amount"], i["category"]) for i in app.items()) == [
         ("USD at Coinbase", 313, "Dividends"), ("USDC at Coinbase", -12050, "Brokerage contribution"), ("USDC at Coinbase", 50000, "Between my accounts")]
     assert by(app, "USDC")["held"] == "379.5"
+
+
+def test_a_reward_swapped_at_once_shares_an_id_with_the_swap_and_both_count(app):
+    app.send_file("history.csv", history(BASIC[0], ("r1", "2025-05-01", "Convert", "USDC", "-7.5", "1.00", "-7.50", "0.00", "Converted 7.5 USDC to 0.0001 BTC; USDC Rewards paid in BTC"),
+                                         ("r1", "2025-05-01", "Convert", "BTC", "0.0001", "75000", "7.50", "0.00", "Converted 7.5 USDC to 0.0001 BTC; USDC Rewards paid in BTC"), ("r1", "2025-05-01", "Reward Income", "USDC", "7.5", "1.00", "7.50", "0.00", "")))
+    assert by(app, "USDC")["held"] == "500" and by(app, "USDC")["income"] == [{"year": "2025", "value": 750}] and by(app, "BTC")["held"] == "0.0001"
+
+
+def test_the_pdf_of_the_history_adds_no_rows(app):
+    from test_accounts_in_one_file import make_pdf
+    r = app.send_file("statement.pdf", make_pdf(["Coinbase Global, Inc.\nTransaction History Report for Invented Person\nTo 2025-05-31 23:59:59 UTC   Asset: all\nPortfolio Summary\nBTC   0.0001   75000.00 USD/BTC   7.50 USD\n"
+                                                 "Timestamp   Transaction   Asset   Quantity\n2025-05-04 Simple Equity USDC -713.5 USD $1.00 $0.00 -$713.50 -$713.50\n"]))
+    assert r["kind"] == "coins" and "0.0001 BTC" in r["note"] and app.items() == [] and not r["needs_account"], r

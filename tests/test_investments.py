@@ -502,3 +502,33 @@ def test_lpl_older_layouts():
     assert [(b["as_of"], b["amount"]) for b in scan.balances] == [("2023-03-31", 116250)] and all(c["ok"] for c in scan.checks)
     wrong = lpl_older.read_statement(text.replace("—   $100.00", "—   $90.00"))
     assert "cash inflows come to 90.00, not 100.00" in wrong.checks[-1]["says"]
+
+
+def test_stocks_held_at_coinbase(app):
+    text = """Coinbase Capital Markets                      Account Statement
+Account Number:   ABC1234
+Statement Date:   2026-11-01 - 2026-11-30
+ACCOUNT SUMMARY
+Cash Balance      0.00      5.00
+Securities Valuation      300.00      520.00
+Total Net Worth      300.00      525.00
+PORTFOLIO
+Description      Symbol      Quantity
+INVENTED STORES INC COM      M      10.00      0      20.00      200.00      210.00      2.49      5.40
+INVENTED INDEX FDS TTL      INVX      2.00      0      160.00      320.00      90.00      45.77      94.60
+Total      520.00      300.00
+TRADING ACTIVITIES
+BUY      2026-11-06      2026-11-09      INVENTED INDEX FDS TTL      INVX      1.00      150.0000      150.00      0.00      0.00      0.00      AGENCY
+TRADING ACTIVITY PENDING SETTLEMENT
+No Information to be displayed
+NON-TRADING ACTIVITY
+2026-11-06      DEPOSIT      ICT Deposit      0.00      150.00      0.00
+2026-11-20      DIVIDEND      INVENTED INDEX FDS TTL      INVX      0.00      5.00      0.00
+Investment objectives and Financial information
+"""
+    r = app.send_file("statement.pdf", make_pdf([text]))
+    assert not r["needs_account"] and app.items() == [], r
+    (a,) = app.get("/api/investments").json()["accounts"]
+    assert (a["name"], a["value"], a["as_of"], a["gaps"]) == ("Stocks at Coinbase", 52500, "2026-11-30", [])
+    assert [(h["symbol"], h["quantity"], h["value"]) for h in a["holdings"]] == [("INVX", "2", 32000), ("M", "10", 20000), ("CASH", None, 500)]
+    assert [(y["in"], y["income"]) for y in a["years"]] == [(15000, 500)]

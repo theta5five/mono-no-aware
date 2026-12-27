@@ -77,6 +77,19 @@ def read_coinbase(table, at, text):
     return out
 
 
+def is_statement(text):
+    return bool(re.search(r"Transaction History Report for", text) and re.search(r"\bCoinbase\b", text) and re.search(r"Portfolio Summary", text))
+
+
+def read_statement(text):
+    """The PDF of the same history. Its rows are the CSV's without their IDs, so they aren't taken from here, or they would count twice."""
+    held = [(m[1], m[2]) for l in text.splitlines() if (m := re.match(r"\s*([A-Z0-9]{2,12})\s+([\d,]*\.?\d+)\s+[\d.,]+ USD/\1\s+[\d.,]+ USD\s*$", l))]
+    end = re.search(r"\bTo (\d{4}-\d{2}-\d{2})", text)
+    out = Parsed("coins", text=text, institution="Coinbase", occurred_at=end and end[1])
+    out.note = (f"It shows what was held on {end[1]}: " + ", ".join(f"{q} {c}" for c, q in held) + ". " if held and end else "") + "Its transactions are taken from Coinbase's CSV instead, where each has an ID."
+    return out
+
+
 def _time(text):
     m = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})", text)
     return datetime.fromisoformat(f"{m[1]}T{m[2]}").replace(tzinfo=timezone.utc) if m else None
