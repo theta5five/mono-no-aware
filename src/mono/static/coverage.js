@@ -9,7 +9,8 @@ function cell(app, c, year) {
   const why = docs.length ? `${label}: ${docs.map(d => `${d.name} (${d.from} to ${d.to}), ${d.says || 'nothing to check'}`).join('; ')}`
     : c.state === 'partial' ? `${label}: ${Math.round(c.share * 100)}% of the days are in an export` : c.state === 'missing' && c.share ? `${label}: ${SAYS.missing}. An export covers ${Math.round(c.share * 100)}% of the days`
       : `${label}: ${SAYS[c.state]}`
-  const el = h(docs.length ? 'button' : 'span', { class: `cov ${c.state} ${c.badge || ''}`, title: why, 'aria-label': why, ...(docs.length && { onclick: () => app.go('document', docs[0].source_id) }) }, c.label.slice(0, 3))
+  const apart = c.parts?.length > 1 || c.parts?.some(p => p.ends) ? `. ${c.parts.map(p => `${p.name}: ${SAYS[p.state].toLowerCase()}${p.ends ? ', closed' : ''}`).join('; ')}` : c.ends ? '. The account closed here' : ''
+  const el = h(docs.length ? 'button' : 'span', { class: `cov ${c.state} ${c.badge || ''} ${c.ends ? 'closes' : ''}`, title: why + apart, 'aria-label': why + apart, ...(docs.length && { onclick: () => app.go('document', docs[0].source_id) }) }, c.label.slice(0, 3))
   if (c.share && c.state !== 'statement') el.style.setProperty('--share', `${Math.round(c.share * 100)}%`)
   return el
 }
@@ -34,22 +35,50 @@ function figures(app, a) {
   return d
 }
 
-export async function coverageOf(app) {
-  const all = await api('/coverage'), accounts = await api('/accounts')
+/** One row of boxes for a year. After an account closed there are no boxes, only the day. */
+function yearRow(app, a, y) {
+  const cells = [...y.cells]
+  while (cells.length && cells.at(-1).state === 'closed') cells.pop()
+  if (!cells.length) return null
+  const left = y.cells.length - cells.length, shut = cells.some(c => c.ends) && a.closed_on
+  const end = left > 0 && h('span', { class: 'covend' }, shut ? `Closed ${a.closed_on}` : '')
+  if (end) end.style.gridColumn = `span ${left}`
+  return [h('span', { class: 'covyear' }, y.year), ...cells.map(c => cell(app, c, y.year)), end]
+}
+
+const grid = (app, a, head) => h('div', { class: `covgrid per-${a.kind}`, role: 'group', 'aria-label': `${head}, documents by ${UNIT[a.kind]}` }, a.years.map(y => yearRow(app, a, y)))
+
+/** all: /coverage. accounts: /accounts. place: account ids in the order they stand above. */
+export function coverageOf(app, all, accounts, place) {
   const by = Object.fromEntries(accounts.map(a => [a.id, a]))
-  const blocks = all.accounts.filter(a => a.kind).map(a => {
+  const single = a => {
     const head = [a.institution, a.name].filter(Boolean).join(', ') + (a.last4 ? ` …${a.last4}` : '') + (a.closed_on ? `, closed ${a.closed_on}` : '')
     const note = [a.statements && `${a.statements} statement${a.statements === 1 ? '' : 's'}`, a.exports.length && `${a.exports.length} export${a.exports.length === 1 ? '' : 's'}`,
       a.missing.length && `${a.missing.length} missing`].filter(Boolean).join(', ')
-    return h('section', { class: 'covblock' }, h('h2', {}, head, ' ', h('span', { class: 'sub' }, note)),
-      h('div', { class: `covgrid per-${a.kind}`, role: 'group', 'aria-label': `${head}, documents by ${UNIT[a.kind]}` }, a.years.map(y => [h('span', { class: 'covyear' }, y.year), ...y.cells.map(c => cell(app, c, y.year))])),
+    return h('section', { class: 'covblock', id: `papers-${a.id}` }, h('h2', {}, head, ' ', h('span', { class: 'sub' }, note)),
+      grid(app, a, head),
       a.missing.length > 0 && h('p', { class: 'warn' }, `Missing: ${a.missing.slice(0, 12).join(', ')}${a.missing.length > 12 ? ` and ${a.missing.length - 12} more` : ''}. Going by the statements before and after, or by how often they come.`),
       a.exports.length > 0 && h('p', { class: 'sub' }, 'Exports: ', a.exports.map((e, n) => [n ? '; ' : '', h('button', { class: 'link', onclick: () => app.go('document', e.source_id) }, e.name), ` ${e.from} to ${e.to}`])),
       figures(app, by[a.id] || a))
-  })
+  }
+  const sorted = all.accounts.filter(a => a.kind).toSorted((x, y) => place.indexOf(x.id) - place.indexOf(y.id)), done = new Set()
+  const joint = t => {
+    const began = a => by[a.id]?.first || '9999', mine = sorted.filter(a => t.ids.includes(a.id)), oldest = mine.toSorted((x, y) => began(x).localeCompare(began(y)))
+    const chain = mine.filter(a => !by[a.id]?.moved_to).length === 1
+    return h('section', { class: 'covblock', id: `papers-set-${t.ids[0]}` }, h('h2', {}, t.name, ' ', h('span', { class: 'sub' }, `${mine.length} accounts, ${t.statements} statement${t.statements === 1 ? '' : 's'}${t.missing.length ? `, ${t.missing.length} missing` : ''}`)),
+      h('p', { class: 'sub' }, oldest.map(a => `${a.name}${a.closed_on ? ` (closed ${a.closed_on})` : ''}`).join(chain ? ', then ' : ', ')),
+      grid(app, t, t.name), h('details', {}, h('summary', {}, 'Each account apart'), mine.map(single)))
+  }
+  const blocks = sorted.map(a => {
+    const t = all.together.find(x => x.ids.includes(a.id))
+    if (!t) return single(a)
+    if (done.has(t)) return null
+    done.add(t)
+    return joint(t)
+  }).filter(Boolean)
   if (!blocks.length) return null
   return [h('h2', { class: 'gap' }, 'Documents over time'),
     h('p', { class: 'sub' }, 'One box per statement period. Click a box to open its statement.', all.unplaced ? ` ${all.unplaced} statement part(s) aren’t in an account yet, so they aren’t shown.` : ''),
-    h('div', { class: 'covkey' }, [['statement pass', 'Statement, adds up'], ['statement review', 'Statement, something to check'], ['statement fail', 'Statement, doesn’t add up'], ['missing', 'Missing'], ['export', 'Export, every day'], ['partial', 'Export, some days'], ['none', 'Nothing']]
+    h('div', { class: 'covkey' }, [['statement pass', 'Statement, adds up'], ['statement review', 'Statement, something to check'], ['statement fail', 'Statement, doesn’t add up'], ['missing', 'Missing'], ['export', 'Export, every day'], ['partial', 'Export, some days'], ['none', 'Nothing'], ['none closes', 'An account closed']]
       .map(([k, t]) => h('span', {}, h('span', { class: `cov ${k}`, 'aria-hidden': 'true' }), t))), ...blocks]
 }

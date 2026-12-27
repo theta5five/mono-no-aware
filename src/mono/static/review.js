@@ -6,6 +6,7 @@ import { regularPart } from './regular.js'
 import { activityPick } from './time.js'
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
 import { selectionBar } from './select.js'
+import { movedButtons } from './accounts.js'
 import { closingButtons } from './views.js'
 
 let current = null, order = [], chosen = new Set()
@@ -82,8 +83,8 @@ export async function deskView(app, wanted) {
       ...searched.slice(0, 500).map(i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)), [i.date, i.category + (i.sorted ? '' : ' (suggested)'), i.account].filter(Boolean).join(', '), tick(i))),
       searched.length > 500 ? h('p', { class: 'sub' }, `Showing 500 of ${searched.length}. Tick all still takes every one.`) : '')
   } else list.append(...[
-    group('Closed accounts?', q.findings.filter(f => f.kind === 'closing'), f => entry('finding', f.key, f.title, null, 'Account')),
-    group("Doesn't add up", q.findings.filter(f => f.kind !== 'closing'), f => entry('finding', f.key, f.title, null, { balance: 'Balance', odometer: 'Odometer', place: 'Places', time: 'Dates', expected: 'Expected, not seen', closed: 'Closed account' }[f.kind])),
+    group('Closed accounts?', q.findings.filter(f => ['closing', 'moved'].includes(f.kind)), f => entry('finding', f.key, f.title, null, 'Account')),
+    group("Doesn't add up", q.findings.filter(f => !['closing', 'moved'].includes(f.kind)), f => entry('finding', f.key, f.title, null, { balance: 'Balance', odometer: 'Odometer', place: 'Places', time: 'Dates', expected: 'Expected, not seen', closed: 'Closed account' }[f.kind])),
     group('Same or separate?', q.questions.filter(x => x.kind !== 'transfer' || (wanted?.kind === 'question' && wanted.id === x.id)), x => entry('question', x.id, x.kind === 'transfer' ? `Transfer? ${x.a.merchant}` : `Duplicate? ${x.b.merchant}`, amt(x.b.amount, x.b.currency), x.reason)),
     group('New documents for confirmed items', q.new_evidence, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, 'ink'), i.date)),
     group('Waiting for a bank statement. Nothing to do', q.items, i => entry('item', i.id, i.merchant, amt(i.amount, i.currency, trustOf(i)),
@@ -269,6 +270,6 @@ async function findingDesk(app, q, _, key) {
   const f = q.findings.find(x => x.key === key)
   return [h('div', { class: 'head' }, h('h1', {}, f.title)), h('p', {}, f.detail),
     f.clues.length > 0 && h('section', {}, h('h2', {}, 'What could explain it'), h('ul', {}, f.clues.map(c => h('li', {}, c.item_id ? h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: c.item_id }) }, c.text) : c.text)))),
-    f.kind !== 'closing' && h('p', { class: 'sub' }, 'This goes away by itself once the records agree.'),
-    h('div', { class: 'acts' }, f.kind === 'closing' ? closingButtons(app, f) : [f.kind === 'closed' && h('button', { class: 'primary', onclick: () => app.act(() => api(`/accounts/${f.account_id}/closed`, { method: 'DELETE' }), 'Open again') }, 'Open it again'), h('button', { onclick: () => app.act(() => post('/findings/dismiss', { key }), 'Set aside') }, 'Set aside')], ['balance', 'closed'].includes(f.kind) && h('button', { onclick: () => app.go('accounts') }, 'See the account'))].filter(Boolean)
+    !['closing', 'moved'].includes(f.kind) && h('p', { class: 'sub' }, 'This goes away by itself once the records agree.'),
+    h('div', { class: 'acts' }, f.kind === 'closing' ? closingButtons(app, f) : f.kind === 'moved' ? movedButtons(app, f) : [f.kind === 'closed' && h('button', { class: 'primary', onclick: () => app.act(() => api(`/accounts/${f.account_id}/closed`, { method: 'DELETE' }), 'Open again') }, 'Open it again'), h('button', { onclick: () => app.act(() => post('/findings/dismiss', { key }), 'Set aside') }, 'Set aside')], ['balance', 'closed'].includes(f.kind) && h('button', { onclick: () => app.go('accounts') }, 'See the account'))].filter(Boolean)
 }

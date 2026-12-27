@@ -5,7 +5,6 @@ import { holdingsTable, tradesTable } from './investments.js'
 import { badge } from './rules.js'
 import { again } from './reading.js'
 import { selectionBar } from './select.js'
-import { coverageOf } from './coverage.js'
 import { partOf, readingPart, readingVerdict, verdictPart } from './pageview.js'
 import { $, amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
 
@@ -17,7 +16,7 @@ const LENS_SAYS = { cash: 'Card purchases are left out, and paying the card coun
 const groupTrust = r => r.rough ? 'guess' : r.unconfirmed_count ? 'pencil' : 'ink'
 const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => typeof x === 'string' ? h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', '')) : h('th', {}, x)))), h('tbody', {}, rows)))
 const seg = (options, value, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: () => set(k) }, t)))
-const empty = (title, text, ...more) => h('div', { class: 'empty' }, h('h1', {}, title), h('p', {}, text), ...more)
+export const empty = (title, text, ...more) => h('div', { class: 'empty' }, h('h1', {}, title), h('p', {}, text), ...more)
 
 export const stepLevel = n => { const at = LEVELS.findIndex(l => l[0] === state.level) + n; if (LEVELS[at]) { state.level = LEVELS[at][0]; state.category = null; return true } }
 
@@ -87,9 +86,9 @@ export function typeItem(app) {
 const TYPES = [['checking', 'Checking'], ['savings', 'Savings'], ['cash', 'Cash'], ['credit', 'Credit card'], ['loan', 'Loan'], ['investment', 'Investment']].map(([id, name]) => ({ id, name }))
 export function accountForm(app, a, done) {
   const [inst, names] = institutionInput(app, a?.institution, 'Chase, a credit union, …')
-  const f = { name: h('input', { value: a?.name || '', required: true }), type: pick(TYPES, a?.type || 'checking'), currency: h('input', { value: a?.currency || app.status.currency, maxlength: 3 }), last4: h('input', { value: a?.last4 || '', maxlength: 4, pattern: '\\d{4}', inputmode: 'numeric', placeholder: '1234' }), access: pick([{ id: 'now', name: 'Right away' }, { id: 'days', name: 'Within days' }, { id: 'term', name: 'Locked until a date' }, { id: 'invested', name: 'Invested' }, { id: 'locked', name: 'Retirement or long term' }, { id: 'owed', name: 'It is a debt' }], a?.access, 'Goes by the type') }
-  ask(a?.id ? `Edit ${a.name}` : 'Add an account', [names, h('div', { class: 'fields' }, field('Institution', 'a-i', inst), field('Name', 'a-n', f.name), field('Type', 'a-t', f.type), field('Last 4 digits', 'a-l', f.last4), field('Currency', 'a-c', f.currency), field('Money can be used', 'a-u', f.access)), h('p', { class: 'sub' }, 'The institution and last 4 digits help the app see which account a statement is about.')], a?.id ? 'Save' : 'Add account', async () => {
-    const r = await api(a?.id ? `/accounts/${a.id}` : '/accounts', { method: a?.id ? 'PATCH' : 'POST', body: { name: f.name.value.trim(), type: f.type.value, currency: f.currency.value.toUpperCase(), institution: inst.value.trim() || null, last4: f.last4.value || null, access: f.access.value || null } }); await (done ? done(r.id) : app.refresh())
+  const f = { name: h('input', { value: a?.name || '', required: true }), type: pick(TYPES, a?.type || 'checking'), currency: h('input', { value: a?.currency || app.status.currency, maxlength: 3 }), last4: h('input', { value: a?.last4 || '', maxlength: 4, pattern: '\\d{4}', inputmode: 'numeric', placeholder: '1234' }), family: h('input', { value: a?.family_set === '' ? 'alone' : a?.family_set ?? '', maxlength: 80, placeholder: a?.family && a.family_set == null ? `${a.family}, by its name` : 'None' }), access: pick([{ id: 'now', name: 'Right away' }, { id: 'days', name: 'Within days' }, { id: 'term', name: 'Locked until a date' }, { id: 'invested', name: 'Invested' }, { id: 'locked', name: 'Retirement or long term' }, { id: 'owed', name: 'It is a debt' }], a?.access, 'Goes by the type') }
+  ask(a?.id ? `Edit ${a.name}` : 'Add an account', [names, h('div', { class: 'fields' }, field('Institution', 'a-i', inst), field('Name', 'a-n', f.name), field('Type', 'a-t', f.type), field('Last 4 digits', 'a-l', f.last4), field('Currency', 'a-c', f.currency), field('Money can be used', 'a-u', f.access), field('Group', 'a-g', f.family)), h('p', { class: 'sub' }, 'The institution and last 4 digits help the app see which account a statement is about. Accounts with the same group are shown together, such as a ladder of certificates. Write “alone” to keep one out of a group.')], a?.id ? 'Save' : 'Add account', async () => {
+    const r = await api(a?.id ? `/accounts/${a.id}` : '/accounts', { method: a?.id ? 'PATCH' : 'POST', body: { name: f.name.value.trim(), type: f.type.value, currency: f.currency.value.toUpperCase(), institution: inst.value.trim() || null, last4: f.last4.value || null, access: f.access.value || null, ...((f.family.value.trim() || a?.family_set != null) && { family: /^alone$/i.test(f.family.value.trim()) ? '' : f.family.value.trim() || null }) } }); await (done ? done(r.id) : app.refresh())
   })
 }
 /** Close an account on a day, or change that day. */
@@ -104,30 +103,7 @@ export const closingButtons = (app, c) => [
   h('button', { class: 'primary', onclick: () => app.act(() => api(`/accounts/${c.account_id}/closed`, { method: 'PUT', body: { on: c.on } }), 'Closed') }, `Yes, on ${c.on}`),
   h('button', { onclick: async () => { try { closeForm(app, (await api('/accounts')).find(a => a.id === c.account_id), c.on) } catch (e) { app.fail(e) } } }, 'Yes, on another day'),
   h('button', { onclick: () => app.act(() => post('/findings/dismiss', { key: c.key }), 'It stays open') }, 'No, it’s still open')]
-export async function accountsView(app) {
-  const [every, covered] = await Promise.all([api('/accounts'), coverageOf(app)]), by = {}, list = every.filter(a => !a.closed_on), shut = every.filter(a => a.closed_on)
-  list.filter(a => a.estimate != null).forEach(a => (by[a.currency] ??= []).push(a))
-  const why = a => !a.anchor ? 'No balance yet. Add a statement or type the current amount.' :
-    (a.anchor.basis === 'manual' ? `You typed ${plain(a.anchor.amount, a.currency)} for ${a.anchor.as_of}` : `${a.anchor.source_name} says ${plain(a.anchor.amount, a.currency)} on ${a.anchor.as_of}${a.anchor.status === 'confirmed' ? ', confirmed' : a.trust === 'confirmed' ? '' : ', not confirmed'}`) +
-    (a.since_count ? `, plus ${a.since_count} item(s) since then (${plain(a.since_amount, a.currency)})` : '')
-  const cls = { confirmed: 'ink', unconfirmed: 'pencil', estimate: 'guess' }
-  const typeIn = a => {
-    const debt = ['credit', 'loan'].includes(a.type), f = { amount: h('input', { required: true, inputmode: 'decimal', value: a.estimate == null ? '' : fromCents(debt ? -a.estimate : a.estimate) }), as_of: h('input', { type: 'date', value: today(), max: today() }), note: h('input') }
-    ask(`Current amount in ${a.name}`, [h('p', {}, 'Used for estimates only. It never creates a transaction, and a newer statement takes over by itself.'), h('div', { class: 'fields' }, field(debt ? 'Amount owed' : 'Amount', 'b-a', f.amount), field('As of', 'b-d', f.as_of), field('Note', 'b-n', f.note))], 'Use this amount', async () => {
-      const c = toCents(f.amount.value); if (c == null) throw new Error('Write the amount like 1234.50.')
-      await post(`/accounts/${a.id}/estimate`, { amount: debt ? -c : c, as_of: f.as_of.value, note: f.note.value || null }); app.redraw()
-    })
-  }
-  return [h('div', { class: 'head' }, h('h1', {}, 'Accounts'), h('span', { class: 'grow' }), h('button', { onclick: () => accountForm(app) }, 'Add an account')),
-    h('div', { class: 'sum' }, Object.entries(by).map(([c, l]) => h('span', {}, 'All together ', amt(l.reduce((s, a) => s + a.estimate, 0), c, l.some(a => a.trust === 'estimate') ? 'guess' : l.some(a => a.trust !== 'confirmed') ? 'pencil' : 'ink')))),
-    list.length ? table(['Institution', 'Account', '>Now', 'Based on', 'Last activity', ''], list.map(a => h('tr', {}, h('td', {}, a.institution || ''), h('td', {}, h('button', { class: 'link', onclick: () => accountForm(app, a) }, a.name), a.last4 && h('span', { class: 'sub' }, ` …${a.last4}`)), h('td', { class: 'r' }, amt(a.estimate, a.currency, cls[a.trust])), h('td', {}, why(a), chainOf(a)), h('td', {}, a.last_activity || ''), h('td', {}, h('div', { class: 'rowacts' }, h('button', { onclick: () => typeIn(a) }, 'Type current amount'), h('button', { onclick: () => closeForm(app, a) }, 'Close…'))))))
-      : shut.length ? '' : empty('No accounts yet', 'OFX and QFX files create their account for you. For other files, add the account here, then choose it on the document’s page.'),
-    shut.length > 0 && h('details', { class: 'closed' }, h('summary', {}, `Closed accounts (${shut.length})`), table(['Institution', 'Account', 'Closed on', 'Last activity', ''], shut.map(a => h('tr', {}, h('td', {}, a.institution || ''), h('td', {}, h('button', { class: 'link', onclick: () => accountForm(app, a) }, a.name), a.last4 && h('span', { class: 'sub' }, ` …${a.last4}`),
-      a.held ? h('div', { class: 'warn' }, `The app still counts ${plain(Math.abs(a.held), a.currency)} in it from before`) : '', chainOf(a)), h('td', {}, a.closed_on), h('td', {}, a.last_activity || ''), h('td', {}, h('div', { class: 'rowacts' }, h('button', { onclick: () => closeForm(app, a) }, 'Change the day'), h('button', { onclick: () => app.act(() => api(`/accounts/${a.id}/closed`, { method: 'DELETE' }), `${a.name} is open again`) }, 'Open again'))))))),
-    covered].filter(Boolean)
-}
-
-function chainOf(a) {
+export function chainOf(a) {
   if (!a.chain.length) return ''
   const broken = a.chain.filter(s => s.state === 'gap').length, good = a.chain.filter(s => s.state === 'proven').length
   const says = { market: s => `Changed by ${plain(s.gap, a.currency)}, the market included`, proven: () => 'Adds up', agrees: () => 'Agrees with what you typed', gap: s => `Off by ${plain(Math.abs(s.gap), a.currency)}`, estimate: s => `Differs from the typed amount by ${plain(Math.abs(s.gap), a.currency)}` }

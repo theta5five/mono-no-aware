@@ -394,6 +394,7 @@ def _round(cents, up):
 
 def propose(conn, today=None, items=None):
     """Pay that comes twice a month and has no rule yet, with everything about it worked out. The user decides."""
+    from .categories import kinds
     from .correlate import merchant_key
     from .expect import _items, due_dates, fits, load as expected
     today = today or date.today().isoformat()
@@ -405,8 +406,11 @@ def propose(conn, today=None, items=None):
     groups, mine, out = {}, expected(conn), []
     mine += [e for e in load(conn) if not e["enabled"]]
     no = {r["key"] for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'regular:%'")}
+    table = kinds(conn)
+    paired = {r["i"] for r in rows(conn, "SELECT a_id i FROM question WHERE kind='transfer' AND status IN ('open','yes') UNION SELECT b_id FROM question WHERE kind='transfer' AND status IN ('open','yes')")}
+    own = lambda i: i["id"] in paired or table.get(i["category"]) == "transfer"        # money moved between the user's accounts isn't pay
     for i in items:
-        if i["amount"] > 0:
+        if i["amount"] > 0 and not own(i):
             groups.setdefault((merchant_key(i["merchant"]), i["account_id"], i["currency"]), []).append(i)
     for (key, account_id, currency), some in groups.items():
         lately = [i for i in some if since <= i["date"] <= newest]

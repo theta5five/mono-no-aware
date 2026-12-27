@@ -8,6 +8,7 @@ import calendar
 from datetime import date, timedelta
 from statistics import median
 
+from . import families
 from .db import rows
 from .ingest import reader_for
 
@@ -42,6 +43,32 @@ def _days(ranges, start, end):
         a, b = max(a, start), min(b, end)
         covered |= {a + timedelta(days=k) for k in range((b - a).days + 1)} if a <= b else set()
     return len(covered)
+
+
+def _merge(s, accounts):
+    """One grid for accounts that stand together: each box says how the ones open in that period are covered, the worst first."""
+    mine = [a for a in accounts if a["id"] in s["ids"] and a["kind"]]
+    if len(mine) < 2 or len({a["kind"] for a in mine}) > 1:
+        return None
+    at = {(a["id"], y["year"], n): c for a in mine for y in a["years"] for n, c in enumerate(y["cells"])}
+    born = {a["id"]: min(c["from"] for y in a["years"] for c in y["cells"] if c["state"] not in ("none", "closed", "future")) for a in mine if any(c["state"] not in ("none", "closed", "future") for y in a["years"] for c in y["cells"])}
+    grid = []
+    for year in sorted({y["year"] for a in mine for y in a["years"]}, reverse=True):
+        cells = []
+        for n, (start, end, label) in enumerate(_cells(mine[0]["kind"], year)):
+            every = [(a, c) for a in mine if (c := at.get((a["id"], year, n)))]
+            here = [(a, c) for a, c in every if c["state"] != "closed" and born.get(a["id"], "9999") <= c["from"]]
+            has = lambda s: any(c["state"] == s for _, c in here)
+            state = next((s for s in ("missing", "statement", "partial", "export", "none", "future") if has(s)), "closed" if every and all(c["state"] == "closed" for _, c in every) or not every and year > min(y["year"] for a in mine for y in a["years"]) else "future" if every and all(c["state"] in ("future", "closed") for _, c in every) else "none")
+            papers = list({p["source_id"]: p for _, c in here for p in c["statements"]}.values())
+            badges = [c["badge"] for _, c in here if c["badge"]]
+            cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": papers, "share": max((c["share"] for _, c in here), default=0), "ends": any(c["ends"] for _, c in every),
+                          "badge": next((b for b in ("fail", "review", "pass") if b in badges), None), "open": len(here),
+                          "parts": [{"name": a["name"], "state": c["state"], "ends": c["ends"]} for a, c in here]})
+        grid.append({"year": year, "cells": cells})
+    shut = [a["closed_on"] for a in mine]
+    return {"name": s["name"], "ids": s["ids"], "kind": mine[0]["kind"], "years": grid, "statements": len({p["source_id"] for y in grid for c in y["cells"] for p in c["statements"]}),
+            "missing": [f"{m} ({a['name']})" for a in mine for m in a["missing"]], "closed_on": max(shut) if all(shut) else None}
 
 
 def coverage(conn, badges, today=None):
@@ -101,7 +128,8 @@ def coverage(conn, badges, today=None):
                 expected.add(_span(kind, d)[0])
                 d = _span(kind, d)[1] + timedelta(days=1)
         ranges = [(date.fromisoformat(e["from"]), date.fromisoformat(e["to"])) for e in exports]
-        years = range(min([c.year for c in closings] + [r[0].year for r in ranges]), max([today.year] + [c.year for c in closings] + [r[1].year for r in ranges]) + 1)
+        shut = a["closed_on"] and date.fromisoformat(a["closed_on"])
+        years = range(min([c.year for c in closings] + [r[0].year for r in ranges]), max([shut.year if shut else today.year] + [c.year for c in closings] + [r[1].year for r in ranges]) + 1)
         grid, missing = [], []
         for y in years:
             cells = []
@@ -109,11 +137,11 @@ def coverage(conn, badges, today=None):
                 here = [{k: v for k, v in p.items() if k != "closing"} for p in printed if start <= p["closing"] <= end]
                 upto = min(end, today)
                 share = _days(ranges, start, upto) / ((upto - start).days + 1) if start <= today else 0
-                state = "future" if start > today else "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "closed" if a["closed_on"] and start.isoformat() > a["closed_on"] else "none"
+                state = "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "closed" if shut and start > shut else "future" if start > today else "none"
                 if state == "missing":
                     missing.append(f"{label} {y}" if kind != "year" else label)
-                cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": here, "share": round(share, 3),
+                cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": here, "share": round(share, 3), "ends": bool(shut and start <= shut <= end),
                               "badge": "fail" if any(p["badge"] == "fail" for p in here) else "review" if any(p["badge"] == "review" for p in here) else "pass" if here else None})
             grid.append({"year": y, "cells": cells})
         out.append({**a, "kind": kind, "years": grid[::-1], "exports": sorted(exports, key=lambda e: e["from"]), "statements": len(printed), "missing": missing})
-    return {"accounts": out, "unplaced": unplaced}
+    return {"accounts": out, "unplaced": unplaced, "together": [t for s in families.sets(conn) if (t := _merge(s, out))]}

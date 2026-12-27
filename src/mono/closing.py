@@ -6,21 +6,40 @@ something else says it ended: a payoff, a loan with nothing left to pay, or sile
 import re
 from datetime import date
 
+from . import families
 from .continuity import LIVE, POSTED
 from .db import one, rows
 
 ENDS = re.compile(r"\bpay-?off\b(?! excess)|\bpaid in full\b|\b(account|acct|loan) (closed|closing|closure)\b|\bclos(e|ed|ing|ure)( out)?( of)?( the)? (account|acct|withdrawal|transfer)\b", re.I)
+SILENT = 365                                                # days without anything, for an account known only from exports
 QUIET = 45                                                  # days the bank's other statements run on without this one
 
 
-def suggestions(conn):
+def _runs(conn):
+    """For each account in a file, the last day that file knows of any account."""
+    return rows(conn, "WITH said AS (SELECT r.source_id, i.account_id, i.date day FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id "
+                "UNION ALL SELECT t.source_id, COALESCE(n.account_id, s.account_id), t.day FROM trade t JOIN source s ON s.id=t.source_id LEFT JOIN section n ON n.source_id=t.source_id AND n.key=t.section) "
+                "SELECT DISTINCT x.account_id, s.name, (SELECT MAX(day) FROM said y WHERE y.source_id=x.source_id) until FROM (SELECT DISTINCT source_id, account_id FROM said) x JOIN source s ON s.id=x.source_id")
+
+
+def suggestions(conn, today=None):
     """Open accounts that look closed: [{account_id, name, on, why, source_id, key}]."""
-    out = []
+    out, today = [], today or date.today().isoformat()
     quiet = {r["key"] for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'closing:%'")}
     ends = rows(conn, "SELECT b.account_id, b.as_of, b.amount, b.basis, b.source_id, s.name source, a.institution_id FROM balance b JOIN account a ON a.id=b.account_id "
                 "LEFT JOIN source s ON s.id=b.source_id WHERE b.status!='rejected' ORDER BY b.as_of, b.id")
+    moving, seen, runs = {m["account_id"] for m in families.moves(conn, today)}, families.spans(conn), None
     for a in rows(conn, "SELECT a.*, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0 AND a.closed_on IS NULL ORDER BY a.name"):
         mine = [b for b in ends if b["account_id"] == a["id"]]
+        if a["id"] in moving:
+            continue                                        # asked as one question: did it go on there?
+        if not mine and a["type"] != "cash" and a["id"] in seen and (date.fromisoformat(today) - date.fromisoformat(seen[a["id"]][1])).days > SILENT:
+            runs = _runs(conn) if runs is None else runs    # known from exports only: silent long before they end
+            last, (name, end) = seen[a["id"]][1], max(((r["name"], r["until"]) for r in runs if r["account_id"] == a["id"]), key=lambda r: r[1], default=(None, ""))
+            key = f"closing:{a['id']}:{last}"
+            if end and (date.fromisoformat(end) - date.fromisoformat(last)).days >= 180 and key not in quiet:
+                out.append({"account_id": a["id"], "name": a["name"], "on": last, "why": [f"nothing happened in it after {last}", f"{name} goes on to {end} without it"], "source_id": None, "key": key})
+            continue
         if not mine or mine[-1]["basis"] != "statement" or mine[-1]["amount"] or not any(b["amount"] for b in mine):
             continue                                        # something is left in it, or there never was
         last = mine[-1]
@@ -45,6 +64,9 @@ def suggestions(conn):
 
 
 def findings(conn):
+    for m in families.moves(conn):
+        yield {"key": m["key"], "kind": "moved", "account_id": m["account_id"], "to": m["to"], "to_name": m["to_name"], "name": m["name"], "on": m["on"], "title": f"Did {m['name']} go on in {m['to_name']}?",
+               "detail": "It looks so: " + "; ".join(m["why"]) + ".", "clues": []}
     for s in suggestions(conn):
         yield {"key": s["key"], "kind": "closing", "account_id": s["account_id"], "on": s["on"], "title": f"Did {s['name']} close?",
                "detail": "It looks closed: " + "; ".join(s["why"]) + ".", "clues": []}

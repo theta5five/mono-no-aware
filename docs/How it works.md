@@ -165,7 +165,16 @@ A statement that covers several accounts is split where each opening balance sta
 
 "Close…" on the Accounts page closes an account on a day you choose. From that day on it counts as empty, and no statements or repeating items are expected from it. Everything before stays, and it can be opened again. If the app still counts money in it, it says so before you close it.
 
-The app asks "Did it close?" in Review and on the statement, but never closes anything itself. It asks when the last statement leaves nothing in the account and one of these holds: a row says it was paid off or closed, it is a loan, or no statement has come for 45 days while others from the same bank go on. A credit card at zero is often just unused, so there it asks only if a row says so. If items turn up after the closing day, Review points them out.
+The app asks "Did it close?" in Review and on the statement, but never closes anything itself. It asks when the last statement leaves nothing in the account and one of these holds: a row says it was paid off or closed, it is a loan, or no statement has come for 45 days while others from the same bank go on. A credit card at zero is often just unused, so there it asks only if a row says so. If items turn up after the closing day, Review points them out. An account known only from an export is asked about when nothing happened in it for over a year and the export goes on for at least half a year without it.
+
+### Accounts that belong together
+
+The Accounts page is arranged by what accounts are for, or by institution, amount or last activity. The bar beside each one shows when something is known of it, all on the same scale, and where it closed. The line under its name says how many statements and exports it has, and leads to them.
+
+- **An account that went on somewhere else**, such as a loan refinanced at another bank or a retirement account moved to another firm, stands right under the one that took its place. The app asks "Did it go on in …?" when one ended about when another of the same kind and purpose began. Only you link them: with "Yes, link them", or under "Change" with "Went on in…". The older one is then closed on its last day, unless you had set a day. Several accounts can go on in the same one.
+- **A group** is several accounts that are really one thing, such as student loans or a ladder of certificates. It has a line of its own with the total, and can be folded. Names that start alike, "Student loan" or "CD", make a group by themselves. Set "Group" on an account to choose one yourself, or write "alone" to keep it out. Groups of more than four start folded.
+
+Neither changes any amount, and both can be undone in Decisions.
 
 ## Categories
 
@@ -338,7 +347,9 @@ Write your income before tax; left blank, what came in over the last 12 months i
 
 ### Documents over time
 
-Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day.
+Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day. The month an account closed has a thick edge, with the day beside it, and no boxes follow.
+
+Accounts that belong together share one set of boxes, so that a move or a merger reads as one history. Each box shows the state that most needs attention among the accounts open that month; point at it to see each one. "Each account apart" shows them singly.
 
 Below each account, "Rates, totals for the year and fees its statements state" lists figures such as the APY, interest or dividends this year and overdraft fees, with how each changed from one statement to the next. They are exactly as printed and are never used to work anything out.
 

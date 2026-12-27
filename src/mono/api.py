@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
+from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -286,10 +286,16 @@ class Account(BaseModel):
     institution: str | None = Field(None, max_length=80)
     last4: str | None = Field(None, pattern=r"^(\d{4})?$")
     access: Literal["now", "days", "term", "invested", "locked", "owed"] | None = None
+    family: str | None = Field(None, max_length=80)             # None: by its name; empty: on its own
 
 
 class Closed(BaseModel):
     on: str = Field(max_length=10)
+
+
+class Moved(BaseModel):
+    to: int | None = None
+    on: str | None = Field(None, max_length=10)
 
 
 MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -1440,7 +1446,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/accounts")
     def accounts(conn=Db):
-        return ledger.accounts(conn)
+        near = families.about(conn)
+        return [a | near[a["id"]] for a in ledger.accounts(conn)]
 
     @app.post("/api/accounts")
     def add_account(body: Account, conn=Db):
@@ -1456,7 +1463,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise Conflict("There's already an account with that name.")
         with decide(conn, "edit", f"Edited account {body.name}") as d:
             values = account_values(conn, body)
-            d.update("account", account_id, **{k: v for k, v in values.items() if k != "access" or "access" in body.model_fields_set})
+            d.update("account", account_id, **{k: v for k, v in values.items() if k not in ("access", "family") or k in body.model_fields_set})
         return {"ok": True}
 
     @app.put("/api/accounts/{account_id}/closed")
@@ -1476,6 +1483,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         name = one(conn, "SELECT name FROM account WHERE id=?", account_id)["name"]
         with decide(conn, "edit", f"Opened {name} again") as d:
             d.update("account", account_id, closed_on=None)
+        return {"ok": True}
+
+    @app.get("/api/accounts/moves")
+    def account_moves(conn=Db):
+        return families.moves(conn)
+
+    @app.put("/api/accounts/{account_id}/moved")
+    def account_moved(account_id: int, body: Moved, conn=Db):
+        """It went on in another account, which stands beside it from now on. Without one, the link is taken away."""
+        known(conn, "account", account_id)
+        if body.to:
+            known(conn, "account", body.to)
+        on = real_day(body.on) if body.on else None
+        names = [one(conn, "SELECT name FROM account WHERE id=?", i)["name"] for i in (account_id, body.to) if i]
+        with decide(conn, "edit", f"{names[0]} went on in {names[1]}" if body.to else f"{names[0]} isn't linked to another account") as d:
+            families.link(conn, d, account_id, body.to, on)
         return {"ok": True}
 
     @app.post("/api/accounts/{account_id}/estimate")

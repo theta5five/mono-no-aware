@@ -14,7 +14,8 @@ import { checkKey, checkView } from './check.js'
 import { move, nextUp, openItem } from './review.js'
 import { pricesView, retireView } from './outlook.js'
 import { projectsView } from './things.js'
-import { accountForm, accountsView, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
+import { accountsView } from './accounts.js'
+import { accountForm, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', checkView], standing: ['Where it stands', standingView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
   forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], retire: ['Retirement', retireView], prices: ['Prices and tax', pricesView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], projects: ['Projects', projectsView], time: ['Time', timeView], places: [null, placesView],
