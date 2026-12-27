@@ -4,7 +4,7 @@ Kept apart from spending and income, like coins: a dividend inside a retirement 
 Only an account's value counts, in Accounts and Where it stands. Nothing here is stored: it is worked out from
 what statements and exports say (tables holding and trade).
 """
-from datetime import date
+from datetime import date, timedelta
 
 from .continuity import anchors
 from .db import one, rows
@@ -83,11 +83,16 @@ def overview(conn, today=None):
     out, every = [], trades(conn)
     for a in rows(conn, "SELECT a.id, a.name, a.closed_on, a.access, a.last4, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.type='investment' AND a.archived=0 ORDER BY n.name, a.name"):
         mine, stops = [t for t in every if t["account_id"] == a["id"]], anchors(conn, a["id"], today)
-        # Two balances are joined when one document states both, so everything between them is known.
+        # Two balances are joined when one document states both, so everything between them is known. A statement also covers at least the month it ends.
         ends = {}
         for b in rows(conn, "SELECT source_id, as_of FROM balance WHERE account_id=? AND basis='statement' AND status!='rejected' AND source_id IS NOT NULL", a["id"]):
             ends.setdefault(b["source_id"], set()).add(b["as_of"])
-        joined = [any(x["as_of"] in days and y["as_of"] in days for days in ends.values()) for x, y in zip(stops, stops[1:])] + [False]
+        listed = {}
+        for t in mine:
+            listed.setdefault(t["source_id"], set()).add(t["day"][:7])
+        month = lambda x, y: (date.fromisoformat(y) + timedelta(days=1)).day == 1 and date.fromisoformat(x) == date.fromisoformat(y).replace(day=1) - timedelta(days=1)
+        joined = [any(y["as_of"] in days and (x["as_of"] in days or month(x["as_of"], y["as_of"]) and y["as_of"][:7] in listed.get(s, ())) for s, days in ends.items())
+                  for x, y in zip(stops, stops[1:])] + [False]
         held = holdings(conn, a["id"])
         costs = [p["cost"] for p in held]
         out.append({**a, "holdings": held, "value": stops[-1]["amount"] if stops else None, "as_of": stops[-1]["as_of"] if stops else None, "basis": stops[-1]["basis"] if stops else None,

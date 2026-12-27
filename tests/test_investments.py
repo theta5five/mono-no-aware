@@ -452,3 +452,53 @@ def test_two_accounts_in_an_lpl_statement_and_its_quicken_twin(app):
 def test_a_schwab_statement_with_wide_gaps_between_words_is_recognised():
     pages = ["\n".join(l.replace(" ", "   ") for l in p.splitlines()) for p in statement()]
     assert schwab.is_statement("\n".join(pages)) and all(c["ok"] for c in schwab.read_statement("\n".join(pages)).checks)
+
+
+def test_lpl_older_layouts():
+    """Until the end of 2023 the words stood far apart and the kind of a row ran over two lines. A scan loses some of them."""
+    from mono.ingest import lpl_older
+    text = """ Retirement   Account
+ Account   Number:   5555-7777
+ LPL   Financial
+ PTC CUST ROTH   IRAFBO
+ Value  on January 1,2023   Value as oflaststatement 02/28/2023   Value  on March  31, 2023
+   $900.00   $1,000.00   $1,162.50
+  Starting Value   $900.00   $900.00
+  Inflows   $150.00   $150.00
+  Outflows   —   —
+  Net  Investment   Returns   $112.50   $112.50
+  Total Ending  Value  (March  31, 2023)   $1,162.50   $1,162.50
+  Annual  Maintenance   fee due August  31, 2023   $40.00
+ Account   Holdings   As   of March   31,  2023
+  Total  Cash   and  Cash   Equivalents   $150.00
+ ETPs,   Mutual   Funds,   Exchange-Traded
+  INVX   INVENTED   GROWTH   CL  A   101.250   $10.00   1,012.50   1.36%
+ Cash   Activity   Summary
+  Securities  Purchased   —   ($50.00)
+  Cash  Inflows   $100.00   $150.00
+  Dividends   $12.50   $12.50
+  Interest   $1.00   $2.00
+  Reinvestments   ($12.50)   ($12.50)
+ Account   Activity   March   1 - March   31, 2023   (Since  last statement)
+  03/10/2023   Interest   INSURED  CASH   ACCOUNT   031023   140   —   $1.00
+   —
+   Sweep   —
+  03/10/2023   (Interest   INSURED  CASH   ACCOUNT   $1.00
+   Deposit)4   —
+  03/14/2023   INVENTED   GROWTH   CL A  031423   100.00000   INVX   —   $12.50
+   Dividend   —
+  03/14/2023   Dividend   INVENTED   GROWTH   CL A  REINVEST   AT  10.000   INVX   —   ($12.50)
+   Reinvest   1.250
+  03/24/2023   Contribution   2023  IRA  CONTRIBUTION   PERIODIC   CONTRIBUTION   TRACE   —   $100.00
+   # 000000000000001   —
+ Messages   From   LPL   Financial
+"""
+    assert lpl_older.is_statement(text)
+    read = lpl_older.read_statement(text)
+    assert [c["ok"] for c in read.checks] == [True] * 3, read.checks
+    assert [(b["as_of"], b["amount"]) for b in read.balances] == [("2022-12-31", 90000), ("2023-02-28", 100000), ("2023-03-31", 116250)]
+    assert [(t["means"], t["symbol"], t["quantity"], t["amount"]) for t in read.trades] == [("income", None, None, 100), ("income", "INVX", None, 1250), ("buy", "INVX", "1.25", -1250), ("deposit", None, None, 10000)]
+    scan = lpl_older.read_statement(text.replace("$900.00   $1,000.00   $1,162.50", "").replace("$1.00\n   —", "$1.00\n   -"))
+    assert [(b["as_of"], b["amount"]) for b in scan.balances] == [("2023-03-31", 116250)] and all(c["ok"] for c in scan.checks)
+    wrong = lpl_older.read_statement(text.replace("—   $100.00", "—   $90.00"))
+    assert "cash inflows come to 90.00, not 100.00" in wrong.checks[-1]["says"]

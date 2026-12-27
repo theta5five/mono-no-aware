@@ -161,3 +161,13 @@ def test_interest_rate():
 @pytest.mark.parametrize("bad", ["abc", "NaN", "1e999", "-5"])
 def test_bad_numbers_are_refused(app, loaded, bad):
     assert app.post(f"/api/crypto/coins/{by(app, 'BTC')['id']}/count", json={"quantity": bad, "as_of": "2025-01-01"}).status_code == 409
+
+
+def test_stocks_bought_at_coinbase_leave_the_stablecoin(app):
+    """Dollars that only stand there for stocks don't mean the bank's dollars passed through."""
+    app.send_file("history.csv", history(("s1", "2026-05-01", "Buy", "USDC", "500", "1.00", "500.00", "0.00", "Bought 500 USDC for 500 USD"), ("s2", "2026-05-04", "Simple Equity Settlement", "USDC", "-120.5", "1.00", "-120.50", "0.00", ""),
+                                         ("s3", "2026-06-30", "Simple Equity Settlement", "USD", "3.13", "1.00", "3.13", "0.00", "")))
+    names = {a["id"]: a["name"] for a in app.get("/api/accounts").json()}
+    assert sorted((names[i["account_id"]], i["amount"], i["category"]) for i in app.items()) == [
+        ("USD at Coinbase", 313, "Dividends"), ("USDC at Coinbase", -12050, "Brokerage contribution"), ("USDC at Coinbase", 50000, "Between my accounts")]
+    assert by(app, "USDC")["held"] == "379.5"

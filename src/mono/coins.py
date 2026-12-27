@@ -17,7 +17,7 @@ STABLE = {"USD", "USDC", "USDT", "DAI", "PYUSD", "GUSD", "USDP", "USDS"}
 MEANS = {"buy": "bought", "sell": "sold", "convert": "swapped for another coin", "income": "reward, interest or gift", "spend": "used to pay", "receive": "moved in from my own wallet",
          "send": "moved out to my own wallet", "upgrade": "the same coin under a new name", "ignore": "leave it out", "unknown": "not decided yet"}
 TYPES = {"buy": "buy", "advance trade buy": "buy", "advanced trade buy": "buy", "sell": "sell", "advance trade sell": "sell", "advanced trade sell": "sell", "convert": "convert",
-         "credit card balance payment": "spend", "credit card reward": "income", "incentives rewards payout": "income", "reward income": "income", "rewards income": "income", "staking income": "income",
+         "credit card balance payment": "spend", "simple equity settlement": "spend", "credit card reward": "income", "incentives rewards payout": "income", "reward income": "income", "rewards income": "income", "staking income": "income",
          "inflation reward": "income", "learning reward": "income", "coinbase earn": "income", "interest payout": "income", "subscription rebate": "income", "retail eth2 deprecation": "upgrade", "retail unstaking transfer": "upgrade", "retail staking transfer": "upgrade",
          "deposit": "receive", "withdrawal": "send", "exchange deposit": "send", "exchange withdrawal": "receive"}
 CATEGORY = "Crypto bought and sold"
@@ -105,6 +105,8 @@ def choices(conn):
 
 def row_name(written, means, symbol, other, amount):
     """What a row in a cash-like coin is called in the ledger, and its category."""
+    if "equity" in written.lower() and means in ("spend", "income"):
+        return ("Stocks bought with USDC", "Brokerage contribution") if amount < 0 else ("Paid out by stocks", "Dividends")
     if means == "income":
         return f"{symbol} {written}", "Cashback and rewards" if "card" in written.lower() else "Interest earned"
     if means == "spend":

@@ -17,7 +17,7 @@ from .ofx import read_ofx
 from .paper import _describe, fit_opening, pdf_text, prove, read_document
 from .what import KINDS
 from .photo import read_photo
-from . import lpl, mint, schwab
+from . import lpl, lpl_older, mint, schwab, student
 from .shared import read_shared
 from .tables import read_csv
 from .track import read_gpx
@@ -34,6 +34,11 @@ def reader_for(name):
     ext = Path(name).suffix.lower()
     return ("photo" if ext in IMAGES else "pdf" if ext == ".pdf" else "bank" if ext in BANK else "gpx" if ext == ".gpx"
             else "table" if ext in TABLES else "shared" if ext == ".json" else "text")
+
+
+def full_name(name, data):
+    """Some sites send a PDF without the ending that says it is one."""
+    return f"{name}.pdf" if data[:5] == b"%PDF-" and reader_for(name) == "text" else name
 
 
 def _decode(data):
@@ -55,7 +60,7 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             return _redrawn(read_photo(data, order, photo_text or bool(read_as or wrong or drawn), read_as, wrong, theirs([""])), drawn, places, order, account_type, rules)
         if reader == "pdf" or data[:5] == b"%PDF-":
             pages = pages or pdf_text(data)
-            broker = next((b for b in (schwab, lpl) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
+            broker = next((b for b in (schwab, lpl, lpl_older, student) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
             if broker:
                 return broker.read_statement("\n".join(p.rstrip() for p in pages))
             return _redrawn(read_document(pages, order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, drawn=theirs([p.rstrip() for p in pages]), **about), drawn, places, order, account_type, rules)
@@ -131,7 +136,7 @@ def original(conn, settings, source):
 
 def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=None, photo_text=True, institution=None) -> dict:
     """at_path: the file stays where it is and only its details are recorded."""
-    name = Path(name.replace("\\", "/")).name[:200] or "file"
+    name = full_name(Path(name.replace("\\", "/")).name[:200] or "file", data)
     digest = hashlib.sha256(data).hexdigest()
     if one(conn, "SELECT id FROM ignored WHERE sha256=?", digest):
         return {"duplicate": True, "ignored": True, "name": name, "message": "On your “don't add again” list, so it was skipped."}
@@ -278,7 +283,9 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             insert(conn, "tracker_name", name=name, category=category, own=own)
     accounts = {}
     for key, info in parsed.accounts.items():
-        if account_id and len(parsed.accounts) == 1:      # the user said which account this is
+        kind = account_id and one(conn, "SELECT type FROM account WHERE id=?", account_id)["type"]
+        fits = kind and (kind == "investment") == (info["type"] == "investment")       # an earlier reading may have guessed a bank account
+        if account_id and fits and len(parsed.accounts) == 1:      # the user said which account this is
             accounts[key] = account_id
             if not one(conn, "SELECT id FROM account WHERE external_ref=?", key):
                 update(conn, "account", account_id, external_ref=key)
@@ -549,6 +556,8 @@ def verdict(parsed):
 
 def reread(conn, settings, source_id, photo_text=True):
     source = one(conn, "SELECT * FROM source WHERE id=?", source_id)
+    if source and source["kept"] and (path := original(conn, settings, source)):
+        source["name"] = full_name(source["name"], path.read_bytes()[:5])
     parsed, book = _again(conn, settings, source, photo_text)
     if parsed.status == "unread" and source["status"] == "read":
         raise Conflict(f"This time it couldn't be read, so nothing was changed. {parsed.note or ''}")
@@ -558,6 +567,7 @@ def reread(conn, settings, source_id, photo_text=True):
             update(conn, "source", source_id, institution_id=ruled, institution_by="rule")
         elif parsed.kind == "statement" and not source["institution_id"]:
             update(conn, "source", source_id, institution_id=institutions.recognise(conn, _heading(source["name"], parsed), parsed.institution))
+        update(conn, "source", source_id, name=source["name"], mime=mimetypes.guess_type(source["name"])[0] or source["mime"])
         return _store(conn, settings, source_id, source["name"], parsed, source["account_id"], source["asset_id"], photo_text, book)
 
 

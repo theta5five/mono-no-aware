@@ -36,9 +36,13 @@ def read_coinbase(table, at, text):
         size = lambda key: (number(cell[key]) or "").lstrip("-") or None
         found.append({"ref": cell["id"] or f"{when.isoformat()}|{cell['type']}|{quantity}", "at": when, "type": cell["type"], "coin": cell["coin"].upper(), "quantity": quantity.lstrip("-"),
                       "minus": quantity.startswith("-"), "price": size("price"), "value": size("total") or size("subtotal"), "fee": size("fee"), "note": cell["note"], "line": n, "other": None, "way": 0})
-    signed, listed = any(m["minus"] for m in found), {m["coin"] for m in found}
+    signed = any(m["minus"] for m in found)
+    stocks = lambda m: "equity" in m["type"].lower()            # dollars can stand here for stocks alone, and then the bank's still don't
+    listed = {m["coin"] for m in found if not stocks(m)}
     for m in list(found):
         swap = SWAP.search(m["note"])
+        if signed and stocks(m) and not m["minus"]:
+            m["way"] = 1
         swaps = re.search(r"convert|deprecat|upgrade|migrat|stak\w* transfer", m["type"], re.I)
         if signed and (m["minus"] or swaps):
             m["way"] = -1 if m["minus"] else 1
