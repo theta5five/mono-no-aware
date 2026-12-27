@@ -265,7 +265,7 @@ Each year shows what was put in, dividends, fees and what the market did. The ma
 
 ### Old records from Mint
 
-Mint's rows are copies of what a bank said, so they prove nothing (F4). A row that a statement also has adds only its category, even if Mint dated it some days off. A row no statement covers becomes an unconfirmed item. A row the bank's own balances have no room for is left out, and comes back if that statement is removed.
+Mint's rows are copies of what a bank said, so they prove nothing (F4). A row that a statement also has adds only its category, even if Mint dated it some days off. A row no statement covers becomes an unconfirmed item. A row the bank's own balances have no room for is left out, and comes back if that statement is removed. Mint wrote loan payments with either sign, so the words decide which way they count. An account in it is only matched to one here by the rows they share; the rest wait for you.
 
 The names Mint came with have a place here already. Names you made up there wait on the file's page until you choose one.
 
@@ -318,7 +318,7 @@ For something that is just starting, open its first payment and choose "This com
 ### What a car costs
 
 Under **Car and house**, say which categories and loans belong to a car. Costs then come together by year and per mile, without marking each payment.
-- **Loan:** each payment is split into principal, interest and other charges from the loan's own statements, and checked against their balances. Payments to a loan without statements are shown as “split not known”. When a loan's first statement here is not its beginning, write words your bank used for the older payments: they are worked out backwards from the first balance at the same interest rate, as an estimate, until the older statements are added.
+- **Loan:** each payment is split into principal, interest and other charges from the loan's own statements, and checked against their balances. Payments to a loan without statements are shown as “split not known”. When a loan's first statement here is not its beginning, write words your bank used for the older payments: they are worked out backwards from the first balance at the same interest rate, as an estimate, until the older statements are added. When the loan's own payments are here from Mint, back to the day the money was lent, it is followed forwards from there, and the page says how close that comes to the first statement.
 - **Photos:** a photo of the odometer or a gas receipt waits there with the numbers that could be read, for you to check. A fill-up finds its payment by amount and date, up to 6 days later.
 - **Miles per gallon** counts from one full tank to the next, with part tanks in between. **Per mile** needs two odometer readings; a bill for several months counts only for the days in between them.
 

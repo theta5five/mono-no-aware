@@ -220,7 +220,8 @@ def _sections(conn, source_id, parsed, institution_id, name, book, given=(None, 
     for s in parsed.sections:
         if s["key"] not in chosen:
             mine = [c for c in parsed.claims if c.account_key == s["key"]]
-            guess = institutions.expect(conn, mine, institution_id, s["type"], s["last4"], source_id, taken=[a for a, _ in chosen.values()])
+            copied = any(c.role == "copy" for c in parsed.claims)         # many accounts, most of them not here: the only card here needn't be this one
+            guess = institutions.expect(conn, mine, institution_id, None if copied else s["type"], s["last4"], source_id, taken=[a for a, _ in chosen.values()])
             chosen[s["key"]] = (guess, int(bool(guess)))
         insert(conn, "section", source_id=source_id, key=s["key"], label=s["label"], type=s["type"], last4=s["last4"],
                account_id=chosen[s["key"]][0], expected=chosen[s["key"]][1], **dict(zip(("first_line", "last_line"), s.get("lines") or ())))

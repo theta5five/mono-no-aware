@@ -434,7 +434,7 @@ def _place_others(conn, settings):
             if p["account_id"]:
                 continue
             claims = [Claim("bank", t["date"], t["amount"], t["merchant"]) for t, key in told if key == p["key"]]
-            account = expect(conn, claims, s["institution_id"], p["type"], p["last4"], s["id"], [x["account_id"] for x in parts if x["account_id"]])
+            account = expect(conn, claims, s["institution_id"], None if any(t.get("tracker") for t, _ in told) else p["type"], p["last4"], s["id"], [x["account_id"] for x in parts if x["account_id"]])
             if account:
                 set_account(conn, settings, s["id"], account, p["key"], guessed=True)
                 p["account_id"] = account

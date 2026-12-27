@@ -4,17 +4,20 @@ Nothing here is a transaction. A photo of an odometer or a gas receipt stays a d
 from it is kept beside it, and the payment it belongs to is found by amount and date.
 """
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from . import rare
 from .continuity import LIVE, odometer
 from .db import one, rows
+from .ingest.mint import LENT
 from .ledger import KM, _items
 
 STARTERS = ("Car", "Car insurance", "Car loan", "Car maintenance", "Car repairs", "Car wash", "Tires", "Registration and DMV", "Fuel", "EV charging", "Roadside assistance")
 GROUPS = {"Fuel": "Fuel", "EV charging": "Fuel", "Car maintenance": "Upkeep and repairs", "Car repairs": "Upkeep and repairs", "Tires": "Upkeep and repairs", "Car wash": "Upkeep and repairs",
           "Car insurance": "Insurance", "Roadside assistance": "Insurance", "Registration and DMV": "Registration", "Parking": "Parking and tolls", "Tolls": "Parking and tolls"}
 OTHER = re.compile(r"protect|insur|\bfees?\b|\blate\b|warrant|\bgap\b", re.I)      # charged with a loan, but not interest
+
+
 
 
 def mine(conn, asset):
@@ -57,7 +60,11 @@ def loan(conn, account_id):
                 p["owed"] = max(owed, 0)
         months, left = [p["interest"] / (p["owed"] + p["principal"]) for p in payments if p.get("owed", 0) > 50000 and p["interest"]], 12
         out["rate"] = round(sum(months) / len(months) * left * 100, 1) if len(months) > 2 else None
-        out["before"] = before(conn, a, out)
+        early = [i for i in found if i["date"] <= first["as_of"]]
+        out["before"] = before(conn, a, out, early)
+        if out["before"]:       # those are in it, with the interest their rows leave out
+            out["payments"] = [p for p in payments if p["date"] > first["as_of"]]
+            out["total"] = {k: sum(p[k] for p in out["payments"]) for k in out["total"]}
     return out
 
 
@@ -65,18 +72,29 @@ def _days(a, b):
     return (date.fromisoformat(b) - date.fromisoformat(a)).days
 
 
-def before(conn, account, known):
-    """What payments from before the first statement went to, worked out backwards from the balance it starts with.
+def before(conn, account, known, early=()):
+    """What payments from before the first statement went to, worked out from the balance that statement starts with.
 
-    The interest rate and what else is charged are those of the statements that are here. A month without a payment, in a
-    row of monthly ones, is taken to be missing from the bank's statements, not from the loan. All of it is an estimate.
+    early: rows of the loan itself from that time, such as copies in Mint. They go before payments found in the bank by the
+    user's words, which fill in the rest. When the lending is among them, the loan is followed forwards from it, and how close
+    that comes to the first statement says how good it is (`off`). Otherwise it is worked out backwards. Interest is never
+    listed in such rows, so it follows from the rate of the statements that are here. A month without a payment, in a row of
+    monthly ones, is taken to be missing from the bank's statements, not from the loan. All of it is an estimate.
     """
     words = [w.strip().lower() for w in account["earlier"].split(",") if w.strip()]
     first, paid = known["first"], [p for p in known["payments"] if p.get("owed") is not None]
-    if not words or not first or len(paid) < 3:
+    if not first or len(paid) < 3 or not (words or early):
         return None
+    lent = next((i for i in early if i["amount"] < 0 and LENT.search(i["merchant"])), None)
+    charged = [(i["date"], -i["amount"]) for i in early if i["amount"] < 0 and i is not lent]
+    own = [(i["date"], i["amount"], i["id"]) for i in early if i["amount"] > 0]
     sent = [(i["date"], -i["amount"], i["id"]) for i in rows(conn, f"SELECT id, date, amount, merchant FROM item i WHERE {LIVE} AND amount<0 AND date<=? AND (account_id IS NULL OR account_id!=?) ORDER BY date, id", first["as_of"], account["id"])
             if any(w in i["merchant"].lower() for w in words)]
+    if own:
+        lags = sorted(n for o in own if (n := min((_days(s[0], o[0]) for s in sent if 0 <= _days(s[0], o[0]) <= 10), default=None)) is not None)
+        lag = lags[len(lags) // 2] if lags else 0               # the bank's day comes before the loan's
+        sent = [((date.fromisoformat(d) + timedelta(days=lag)).isoformat(), a, i) for d, a, i in sent if not -20 <= _days(own[0][0], d) <= _days(own[0][0], own[-1][0]) + 10]
+    sent = sorted((s for s in own + sent if s[0] <= first["as_of"] and (not lent or s[0] > lent["date"])), key=lambda s: s[:2])
     if not sent:
         return None
     weight = sum((p["owed"] + p["principal"]) * _days(q["date"], p["date"]) for q, p in zip(paid, paid[1:]))
@@ -90,16 +108,33 @@ def before(conn, account, known):
             whole.append((due, a[1], None))
             n += 1
         whole.append(b)
-    owed, out = -first["amount"], []
-    for k in range(len(whole) - 1, -1, -1):
-        day, amount, item_id = whole[k]
-        gone = _days(whole[k - 1][0], day) if k else 30
-        start = (owed + amount) / (1 + rate * gone + extra)
-        interest, other = round(start * rate * gone), round(start * extra)
-        out.append({"id": item_id, "date": day, "paid": amount, "interest": interest, "other": other, "principal": amount - interest - other, "owed": round(owed)})
-        owed = start
-    out.reverse()
-    return {"payments": out, "opened": round(owed), "assumed": sum(p["id"] is None for p in out), "total": {k: sum(p[k] for p in out) for k in ("paid", "principal", "interest", "other")}}
+    out, off = [], None
+
+    def other(start, since, day):
+        """What else was charged in a stretch: as listed, or the usual part of what was owed."""
+        listed = [a for d, a in charged if since < d <= day]
+        return sum(listed) if listed else round(start * extra) if _days(since, day) > 20 else 0
+    if lent:
+        owed, since = -lent["amount"], lent["date"]
+        for day, amount, item_id in whole:
+            interest, more = round(owed * rate * _days(since, day)), other(owed, since, day)
+            owed, since = owed + interest + more - amount, day
+            out.append({"id": item_id, "date": day, "paid": amount, "interest": interest, "other": more, "principal": amount - interest - more, "owed": owed})
+        ends = first["as_of"][:8] + "20" < since < first["as_of"] and first["as_of"][8:] >= "28"      # charged at the month's end, before the next payment
+        off = owed + (round(owed * extra) if ends else 0) + first["amount"]
+        opened = -lent["amount"]
+    else:
+        owed = -first["amount"]
+        for k in range(len(whole) - 1, -1, -1):
+            day, amount, item_id = whole[k]
+            gone = _days(whole[k - 1][0], day) if k else 30
+            start = (owed + amount) / (1 + rate * gone + (extra if gone > 20 else 0))
+            interest, more = round(start * rate * gone), round(start * extra) if gone > 20 else 0
+            out.append({"id": item_id, "date": day, "paid": amount, "interest": interest, "other": more, "principal": amount - interest - more, "owed": round(owed)})
+            owed = start
+        out.reverse()
+        opened = round(owed)
+    return {"payments": out, "opened": opened, "on": lent and lent["date"], "off": off, "own": len(own), "assumed": sum(p["id"] is None for p in out), "total": {k: sum(p[k] for p in out) for k in ("paid", "principal", "interest", "other")}}
 
 
 def fills(conn, asset, items):
@@ -152,14 +187,15 @@ def overview(conn, asset, today=None):
     today = today or date.today().isoformat()
     items = [i for i in mine(conn, asset) if i["amount"] and i["kind"] != "income"]
     loans = [loan(conn, a["id"]) for a in rows(conn, "SELECT id FROM account WHERE asset_id=? ORDER BY id", asset["id"])]
-    known, costs = {p["id"] for l in loans for p in l["payments"]}, []
+    every = lambda l: l["payments"] + (l["before"] or {"payments": []})["payments"]
+    known, costs = {p["id"] for l in loans for p in every(l)} - {None}, []
     worked_out = {p["id"] for l in loans if l["before"] for p in l["before"]["payments"]}
     items = [i for i in items if i["id"] not in worked_out]
     paid_into = {}
     for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status IN ('open','yes')"):
         paid_into |= {q["a_id"]: q["b_id"], q["b_id"]: q["a_id"]}
-    days = {(p["date"], p["paid"]) for l in loans for p in l["payments"]}
-    spans = [(l["payments"][0]["date"], l["payments"][-1]["date"]) for l in loans if l["payments"]]
+    days = {(p["date"], p["paid"]) for l in loans for p in every(l)}
+    spans = [(min(p["date"] for p in every(l)), max(p["date"] for p in every(l))) for l in loans if every(l)]
     unsplit = 0
     for i in items:
         if i["category"] in ("Car loan", "Mortgage", "Debt payments", "Interest paid"):
@@ -170,7 +206,7 @@ def overview(conn, asset, today=None):
         else:
             costs.append((i["date"], GROUPS.get(i["category"], i["category"]), -i["amount"]))
     for l in loans:
-        for p in l["payments"] + [p for p in (l["before"] or {"payments": []})["payments"] if p["id"]]:
+        for p in (p for p in every(l) if p["id"]):
             costs += [(p["date"], "Loan principal", p["principal"]), (p["date"], "Loan interest", p["interest"])] + ([(p["date"], "Loan insurance and fees", p["other"])] if p["other"] else [])
     seen, filled = readings(conn, asset), fills(conn, asset, items)
     alone = [f for f in filled if f["amount"] and not f["item"]]        # paid in cash, or its statement isn't here yet

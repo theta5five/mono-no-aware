@@ -50,8 +50,9 @@ function loanPart(app, l) {
 
 function beforePart(app, b, cur) {
   const t = b.total, about = v => amt(v, cur, 'guess')
-  return h('div', { class: 'needs' }, h('p', {}, `Before that, ${b.payments.length} payments since ${b.payments[0].date}, worked out backwards at the same interest rate: principal `, about(t.principal), ', interest ', about(t.interest), t.other > 0 && [', insurance and fees ', about(t.other)], '. About ', about(b.opened), ' was owed before the first of them.'),
-    h('p', { class: 'sub' }, 'An estimate. The older statements replace it as soon as they are added.', b.assumed > 0 && ` ${b.assumed} of these payments aren’t in your bank’s statements here and are assumed.`),
+  return h('div', { class: 'needs' }, h('p', {}, `Before that, ${b.payments.length} payments since ${b.payments[0].date}, ${b.on ? 'followed from the day the money was lent' : 'worked out backwards'} at the same interest rate: principal `, about(t.principal), ', interest ', about(t.interest), t.other > 0 && [', insurance and fees ', about(t.other)], ...(b.on ? [`. ${plain(b.opened, cur)} was lent on ${b.on}.`] : ['. About ', about(b.opened), ' was owed before the first of them.'])),
+    b.off != null && h('p', { class: Math.abs(b.off) * 500 <= b.opened ? 'goodtext' : 'warn' }, `This arrives ${b.off === 0 ? 'exactly at' : `within ${plain(Math.abs(b.off), cur)} of`} what the first statement says was owed.`),
+    h('p', { class: 'sub' }, b.on ? 'The payments are recorded; the interest is worked out. The older statements replace it as soon as they are added.' : 'An estimate. The older statements replace it as soon as they are added.', b.assumed > 0 && ` ${b.assumed} of these payments aren’t in your bank’s statements here and are assumed.`),
     h('details', {}, h('summary', {}, 'Every one of them'), table(['On', '>Paid', '>Principal', '>Interest', '>Insurance and fees', '>Still owed'], b.payments.map(p => h('tr', {}, h('td', {}, p.id ? item(app, p.id, p.date) : [p.date, h('div', { class: 'sub small' }, 'assumed')]), [p.paid, p.principal, p.interest, p.other, p.owed].map((v, n) => h('td', { class: 'r' }, n ? about(v) : plain(v, cur))))).reverse())))
 }
 

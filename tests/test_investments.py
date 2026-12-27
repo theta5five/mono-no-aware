@@ -190,6 +190,26 @@ def test_mint_dividends_go_to_the_investment_account_not_to_income(app, ira):
     assert [(t["day"], t["amount"]) for t in invested(app)["trades"] if t["means"] == "income"] == [("2026-06-28", 1250), ("2026-05-28", 1100)]
 
 
+def rows_of(*lines):
+    return MINT + "".join(f'"{d}","{w}","{w}","{a}","{t}","{c}","{account}","",""\n' for account, d, w, a, t, c in lines)
+
+
+def test_other_cards_and_loans_in_mint_are_not_taken_for_the_only_one_here(app, checking, printed):
+    for name, kind in (("New Card", "credit"), ("Auto Loan", "loan")):
+        app.ok("/api/accounts", {"name": name, "type": kind})
+    r = app.send_file("transactions.csv", rows_of(*(("Everyday Checking", *x) for x in ROWS), ("Old Visa", "1/5/2016", "BOOKS", "10.00", "debit", "Books"), ("Direct Loan", "1/6/2016", "PAYMENT", "50.00", "credit", "Loan Payment")))
+    assert sorted((n["label"], n["type"]) for n in r["needs"]) == [("Direct Loan", "loan"), ("Old Visa", "credit")]
+
+
+def test_a_loan_in_mint_reads_the_same_whichever_sign_mint_gave_it(app, checking):
+    r = app.send_file("transactions.csv", rows_of(("NEW AUTO", "8/22/2020", "New Loan Disbursement", "9000.00", "debit", "Loans"), ("NEW AUTO", "9/21/2020", "Regular Payment", "475.00", "credit", "Loan Payment"),
+                                                  ("NEW AUTO", "10/21/2020", "Funds Transfer", "475.00", "debit", "Loan Payment"), ("NEW AUTO", "10/31/2020", "Payment Protection", "32.89", "credit", "Loan Interest"),
+                                                  ("NEW AUTO", "10/31/2020", "Loan Charge Capitalization Payment Protection", "32.89", "debit", "Loan Interest")))
+    assert r["needs"][0]["type"] == "loan"
+    assert sorted((i["date"], i["amount"], i["category"]) for i in app.items()) == [
+        ("2020-08-22", -900000, "Between my accounts"), ("2020-09-21", 47500, "Between my accounts"), ("2020-10-21", 47500, "Between my accounts"), ("2020-10-31", -3289, "Interest paid")]
+
+
 # Coins
 
 def check(app, kind):

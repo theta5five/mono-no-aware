@@ -90,6 +90,42 @@ def test_payments_from_before_the_first_statement_are_worked_out_backwards(app, 
     assert c["sums"]["Loan principal"] + c["sums"]["Loan interest"] == 7 * 50000 + 6 * 50000      # the assumed one isn't a cost
 
 
+def test_a_loan_known_from_the_day_it_was_lent_is_followed_to_the_first_statement(app, settings, checking, car):
+    """Lent 10,000 at 6%. Eight payments are in Mint, one of them doubled, then two only in the bank, then statements."""
+    from datetime import date
+
+    from mono import db
+    lent = app.ok("/api/accounts", {"name": "Auto Loan", "type": "loan"})["id"]
+    owed, last, interest, bank, loan, copied, stops = 1_000_000, date(2024, 1, 10), 0, [], [], ["01/10/2024,New Loan Disbursement,10000.00,debit,Loans"], []
+    for n in range(16):
+        day = date(2024 + (n + 1) // 12, (n + 1) % 12 + 1, 10)
+        i, paid = round(owed * .06 / 365 * (day - last).days), 100000 if n == 3 else 50000
+        if n < 10:
+            interest += i
+            bank.append((day.replace(day=5).isoformat(), "TRANSFER FOR CAR LOAN PAYOFF", "-500.00"))
+        if n < 8:
+            copied += [f"{day:%m/%d/%Y},Funds Transfer {k},500.00,debit,Loan Payment" for k in range(paid // 50000)]
+        elif n >= 10:
+            loan += [(day.isoformat(), "Regular Payment", "500.00"), (day.isoformat(), "Interest charge", f"-{i / 100:.2f}")]
+        owed, last = owed - paid + i, day
+        if n in (9, 15):
+            stops.append((day.replace(day=15).isoformat(), -owed))
+    app.send_file("a.csv", csv(*bank), account_id=checking)
+    app.send_file("l.csv", csv(*loan), account_id=lent)
+    r = app.send_file("m.csv", "Date,Description,Amount,Transaction Type,Category,Account Name\n" + "".join(f"{c},NEW AUTO\n" for c in copied))
+    app.ok("/api/sources/accounts", {"account_id": lent, "documents": [{"source_id": r["source_id"], "section": r["needs"][0]["key"]}]})
+    conn = db.connect(settings.db_path)
+    for on, amount in stops:
+        conn.execute("INSERT INTO balance (account_id,as_of,amount,basis,created_at) VALUES (?,?,?,'manual','x')", (lent, on, amount))
+    set_up(app, car, loans=[lent], earlier={str(lent): "car loan payoff"})
+    c = look(app)
+    b = c["loans"][0]["before"]
+    assert (b["opened"], b["on"], len(b["payments"]), b["own"], b["assumed"]) == (1_000_000, "2024-01-10", 11, 9, 0)
+    assert abs(b["off"]) < 100 and abs(b["total"]["interest"] - interest) < 100
+    assert len(c["loans"][0]["payments"]) == 6 and "Loan payments, split not known" not in c["sums"]
+    assert c["sums"]["Loan principal"] + c["sums"]["Loan interest"] == 17 * 50000
+
+
 def test_payments_to_a_loan_without_statements_say_so(app, checking, car):
     app.send_file("a.csv", csv(("2020-02-03", "TOY FINANCE", "-500.00")), account_id=checking)
     sort(app, TOY="Car loan")

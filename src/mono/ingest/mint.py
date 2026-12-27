@@ -25,7 +25,10 @@ NAMES = {k.lower(): v for k, v in {
     "Business Services": "Business", "Advertising": "Advertising", "Legal": "Legal and professional", "Office Supplies": "Office supplies", "Printing": "Office supplies", "Shipping": "Postage and shipping", "Cash & ATM": "Cash withdrawal", "Check": "Check", "Loans": "Debt payments", "Loan Payment": "Debt payments",
     "Investments": "Saving and investing", "Buy": "Saving and investing", "Deposit": None, "Withdrawal": None, "Sell": None, "Financial": None, "Financial Advisor": "Legal and professional", "Misc Expenses": "Other spending", "Hide from Budgets & Trends": None}.items()}
 GUESS = [(r"\b(paycheck|payroll|salary|wages)\b", "Pay"), (r"\bbonus\b", "Bonus or commission"), (r"\b(roth|ira|401k|retirement)\b", "Retirement contribution"), (r"\bstimulus\b", "Government benefits"), (r"\b(auto|car) loan\b", "Car loan"),
-         (r"\b(car|vehicle) registration\b", "Registration and DMV"), (r"\bcash spending\b", "Cash withdrawal"), (r"\brefund\b.*\btax|\btax\b.*\brefund", "Tax refund")]
+         (r"\b(car|vehicle) registration\b", "Registration and DMV"), (r"\bcash spending\b", "Cash withdrawal"), (r"\bloan interest\b", "Interest paid"), (r"\brefund\b.*\btax|\btax\b.*\brefund", "Tax refund")]
+LOANS = {"Loan Payment", "Loans", "Loan Interest", "Auto Payment", "Student Loan"}
+CHARGED = re.compile(r"protect|insur|\bfees?\b|interest|\bcharges?\b|capitali[sz]", re.I)       # makes a loan larger, as lending the money does
+LENT = re.compile(r"disburse|\bnew loan\b|\bloan (advance|proceeds)\b", re.I)
 INVESTING = re.compile(r"\b(ira|401k|403b|roth|brokerage|broker|invest\w*|retirement|hsa)\b", re.I)
 
 
@@ -48,6 +51,28 @@ def about(name):
     return {"type": kind, "last4": m[1] if (m := re.search(r"(?:\.{2,}|[xX*]{2,}|\s)(\d{3,4})$", name)) else None}
 
 
+def _kind(name, categories):
+    """The kind of account, by its name or else by what mostly happens in it."""
+    if kind := about(name)["type"]:
+        return kind
+    if name.strip().lower() == "cash":
+        return "cash"
+    if re.search(r"certificate of deposit|\bcds?\b", name, re.I):
+        return "savings"
+    share = lambda these: sum(c in these for c in categories) / len(categories)
+    return "loan" if share(LOANS) > .5 else "credit" if share({"Credit Card Payment"}) > .3 else None
+
+
+def _on_loan(row):
+    """(sign, Mint's name to go by) for a row of a loan. Mint wrote either sign, depending on the bank, so the words decide.
+
+    What arrives there is a payment that left another account, so here it is only money moved.
+    """
+    if LENT.search(row):
+        return -1, "Transfer"
+    return (-1, None) if CHARGED.search(row) else (1, "Transfer")
+
+
 def read_mint(table, at, text, order):
     heads = [c.strip().lower() for c in table[at]]
     where = {k: heads.index(k) for k in (*NEEDED, "original description", "labels", "notes") if k in heads}
@@ -62,14 +87,22 @@ def read_mint(table, at, text, order):
             continue
         found.setdefault(cell(r, "account name"), []).append((n, when, -amount if way == "debit" else amount, r))
     for k, (name, mine) in enumerate(sorted(found.items(), key=lambda f: (-len(f[1]), f[0])), start=1):
-        key, kind = f"m{k}", about(name)
+        key, kind, twice = f"m{k}", about(name) | {"type": _kind(name, [cell(m[3], "category") for m in mine])}, set()
         out.sections.append({"key": key, "label": name, "type": kind["type"], "last4": kind["last4"], "lines": (min(m[0] for m in mine), max(m[0] for m in mine))})
         for n, when, amount, r in mine:
             written, shown = cell(r, "original description") or cell(r, "description"), cell(r, "description")
             if kind["type"] == "investment":                     # what happens inside these isn't spending or income
                 out.trades.append({"section": key, "day": when, "action": cell(r, "category") or "From Mint", "means": _investing(cell(r, "category"), written, amount), "symbol": None, "name": written, "quantity": None, "price": None, "fee": None, "amount": amount, "line": n})
                 continue
-            extra = {"tracker": "Mint", "category": cell(r, "category"), "called": shown if shown.lower() != written.lower() else "", "labels": cell(r, "labels"), "notes": cell(r, "notes")}
+            category = cell(r, "category")
+            if kind["type"] == "loan":
+                sign, instead = _on_loan(written)
+                amount, category = sign * abs(amount), instead or category
+                was = cell(r, "transaction type").lower()
+                if sign < 0 and any((when, amount, w) in twice for w in {"debit", "credit"} - {was}):      # one charge, written once with each sign
+                    continue
+                twice.add((when, amount, was))
+            extra = {"tracker": "Mint", "category": category, "said": cell(r, "category") if category != cell(r, "category") else "", "called": shown if shown.lower() != written.lower() else "", "labels": cell(r, "labels"), "notes": cell(r, "notes")}
             out.claims.append(Claim("copy", when, amount, written, line_no=n, account_key=key, extra={a: b for a, b in extra.items() if b}))
     out.occurred_at = max([c.date for c in out.claims] + [t["day"] for t in out.trades], default=None)
     out.checks.append({"ok": None, "says": "These are Mint's copies of what your banks said. Statements go before them, and prove them where they meet"})
