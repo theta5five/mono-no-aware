@@ -1,5 +1,6 @@
 // Review: is the category right? New ones in a list, older ones in groups that share an answer, and whatever really needs a look.
 import { amt, api, categoryBox, h, kindTag, pick, plain, post, trustOf, whyLine } from './lib.js'
+import { receiptTab } from './receipts.js'
 import { clearDesk, deskView, itemAlone } from './review.js'
 
 const state = { tab: 'new', checked: false, source_id: null, source: '', word: '', bare: false, open: new Set(), shown: {} }
@@ -114,10 +115,10 @@ export async function checkView(app, arg) {
   if (arg?.kind && arg.kind !== 'item') state.tab = 'look'
   const d = await api('/check?' + new URLSearchParams({ ...(state.source_id && { source_id: state.source_id }), checked: state.checked })), a = d.amounts, c = d.categories, look = app.status.look
   const older = d.older.length, pairs = d.transfers.reduce((s, w) => s + w.count, 0)
-  if (state.source_id && !['new', 'transfers'].includes(state.tab)) state.tab = 'new'
+  if (state.source_id && !['new', 'transfers', 'receipts'].includes(state.tab)) state.tab = 'new'
   const bar = (parts, total) => h('div', { class: 'progress', role: 'img', 'aria-label': parts.map(([n, , t]) => `${n} ${t}`).join(', ') }, parts.filter(([n]) => n).map(([n, k, t]) => h('i', { class: k, style: `flex-grow:${n / Math.max(total, 1)}`, title: `${n} ${t}` })))
   const go = tab => { state.tab = tab; app.go('review') }
-  const head = [h('div', { class: 'head' }, h('h1', {}, 'Review'), h('div', { class: 'seg', role: 'group', 'aria-label': 'What to review' }, [['new', 'New', d.new.filter(i => !i.done).length], ['older', 'Older', older], ['transfers', 'Transfers', pairs], ['look', 'Needs a look', look]].map(([k, t, n]) => h('button', { 'aria-pressed': String(state.tab === k), onclick: () => go(k) }, `${t} ${n}`)))),
+  const head = [h('div', { class: 'head' }, h('h1', {}, 'Review'), h('div', { class: 'seg', role: 'group', 'aria-label': 'What to review' }, [['new', 'New', d.new.filter(i => !i.done).length], ['older', 'Older', older], ['transfers', 'Transfers', pairs], ['receipts', 'Receipts', app.status.receipts], ['look', 'Needs a look', look]].map(([k, t, n]) => h('button', { 'aria-pressed': String(state.tab === k), onclick: () => go(k) }, `${t} ${n}`)))),
     a.total > 0 && h('div', { class: 'twobars' },
       h('div', {}, h('p', {}, h('b', { class: 'ink' }, 'Amounts: '), `${(a.statement + a.you).toLocaleString()} of ${a.total.toLocaleString()} proven`, a.left ? h('span', {}, '. ', h('button', { class: 'link', onclick: () => go('look') }, `${a.left} not on a bank statement yet`)) : '. Nothing to do.'),
         bar([[a.statement, 'ok', 'proven by statements'], [a.you, 'mine', 'confirmed by you'], [a.left, 'left', 'not proven yet']], a.total), h('p', { class: 'sub small' }, 'Statements settle these, not you. ', h('button', { class: 'link', onclick: () => app.go('documents', { criteria: true }) }, 'How a statement counts as read correctly'))),
@@ -126,6 +127,7 @@ export async function checkView(app, arg) {
   for (const p of app.status.proposed) head.push(h('p', { class: 'needs' }, h('b', { class: 'ink' }, `A rule is proposed: ${p.name}. `), `${p.says}. `, h('button', { class: 'link', onclick: () => app.go('rules', { tab: 'regular' }) }, 'Look it over')))
   if (state.tab === 'look') return [...head, ...await deskView(app, arg?.kind ? arg : null)]
   clearDesk()
+  if (state.tab === 'receipts') return [...head, ...await receiptTab(app)]
   const body = { new: newTab, older: olderTab, transfers: transferTab }[state.tab](app, d)
   if (marks.length) setTimeout(() => mark(Math.max(at, 0), true), 0)
   return [...head, ...body.flat()]

@@ -200,9 +200,9 @@ def plans(conn, activity_id=None):
     return rows(conn, "SELECT p.*, a.name activity, a.kind FROM pay_plan p JOIN activity a ON a.id=p.activity_id WHERE ? IS NULL OR a.id=? ORDER BY a.position, a.id", activity_id, activity_id)
 
 
-def _keep(conn, employer):
-    """What is left of gross pay, going by the latest stubs."""
-    found = [s for s in regular.stubs(conn) if s["gross"] and 0 < s["net"] <= s["gross"] and (not employer or employer.lower() in s["text"])]
+def _keep(conn, employer, today):
+    """What is left of gross pay, going by the latest stubs. Those over 13 months old had other taxes, so they say nothing about now."""
+    found = [s for s in regular.stubs(conn) if s["gross"] and s["date"] >= next_day(today, -400) and 0 < s["net"] <= s["gross"] and (not employer or employer.lower() in s["text"])]
     return round(median(s["net"] / s["gross"] for s in sorted(found, key=lambda s: s["date"])[-6:]) * 1000) if found else None
 
 
@@ -239,7 +239,7 @@ def pay(conn, plan, today=None, now=None, items=None, back=6, ahead=2):
     found = days(conn, plan["activity_id"], next_day(every[0]["first"], -7), every[-1]["last"], today, now, ever=True)
     units = _units(found, plan["overtime"], every[0]["first"])
     by_day = {d["day"]: d for d in found}
-    keep, learned = plan["keep"] or _keep(conn, e["employer"]), []
+    keep, learned = plan["keep"] or _keep(conn, e["employer"], today), []
     for p in every:
         p["days"] = [by_day[d] for d in _span(p["first"], p["last"])]
         p["units"] = sum(units[d["day"]] for d in p["days"])

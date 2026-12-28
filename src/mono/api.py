@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, regions, regular, review, rules, standing, things_api, time_api, transfers
+from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -502,7 +502,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def status(conn=Db):
         q = review.queue(conn)
         return {"owner": settings.owner, "currency": settings.currency,
-                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "proposed": [{k: x[k] for k in ("key", "says", "name")} for x in regular.propose(conn)], "access": standing.ACCESS,
+                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "receipts": receipts.recent(conn), "proposed": [{k: x[k] for k in ("key", "says", "name")} for x in regular.propose(conn)], "access": standing.ACCESS,
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
                 "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,a.closed_on,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
@@ -1305,7 +1305,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def item(item_id: int, conn=Db):
         known(conn, "item", item_id)
         i = one(conn, "SELECT * FROM item WHERE id=?", item_id)
-        return review.bundle(conn, item_id) | {"expected": next(({"id": e["id"], "name": e["name"], "every": e["every"]} for e in expect.load(conn) if expect.answers(e, i)), None)}
+        return review.bundle(conn, item_id) | {"receipt": receipts.state_of(conn, i), "expected": next(({"id": e["id"], "name": e["name"], "every": e["every"]} for e in expect.load(conn) if expect.answers(e, i)), None)}
 
     @app.get("/api/items/{item_id}/graph")
     def item_graph(item_id: int, conn=Db):
@@ -1421,8 +1421,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "Unknown level or trust.")
         start = real_day(start) if start else "0001-01-01" if source_id else (date.today() - timedelta(days=365)).isoformat()
         end = real_day(end) if end else "9999-12-31"
-        return ledger.explore(conn, level, start, end, trust, currency or settings.currency, lens, asset_id=asset_id, account_id=account_id,
-                              source_id=source_id, category=category, find=find, way=way, low=low, high=high, chosen=chosen)
+        out = ledger.explore(conn, level, start, end, trust, currency or settings.currency, lens, asset_id=asset_id, account_id=account_id,
+                             source_id=source_id, category=category, find=find, way=way, low=low, high=high, chosen=chosen)
+        if level == "item":
+            state = {i["id"]: i["receipt"] for i in receipts.judge(conn, out["rows"])}
+            out["rows"] = [r | {"receipt": state.get(r["id"])} for r in out["rows"]]
+        return out
 
     @app.get("/api/coverage")
     def documents_by_time(conn=Db):

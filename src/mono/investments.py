@@ -99,7 +99,7 @@ def overview(conn, today=None):
                     "cost": sum(costs) if costs and all(c is not None for c in costs) else None, "values": [{"day": s["as_of"], "amount": s["amount"]} for s in stops],
                     "years": _years(stops, mine, joined), "gaps": [{"from": x["as_of"], "to": y["as_of"]} for (x, y), ok in zip(zip(stops, stops[1:]), joined) if not ok],
                     "trades": [{k: t[k] for k in ("id", "day", "action", "means", "symbol", "name", "quantity", "price", "fee", "amount", "source_id", "source")} for t in reversed(mine)],
-                    "unknown": sorted({t["action"] for t in mine if t["means"] == "other"})})
+                    "unknown": sorted({" ".join(filter(None, (t["action"], t["name"]))) for t in mine if t["means"] == "other"})})
     waiting = rows(conn, "SELECT DISTINCT s.id, s.name, n.label FROM trade t JOIN source s ON s.id=t.source_id LEFT JOIN section n ON n.source_id=t.source_id AND n.key=t.section WHERE COALESCE(n.account_id, CASE WHEN t.section IS NULL THEN s.account_id END) IS NULL ORDER BY s.name, n.label")
     return {"accounts": out, "means": MEANS, "waiting": waiting}
 

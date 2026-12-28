@@ -130,6 +130,14 @@ export function move(step) {
   order[at + step]?.go()
 }
 
+/** Whether this one has a receipt, or needs one. */
+function receiptLine(app, r, i) {
+  const say = (about, key, wants, said) => h('button', { class: 'link', onclick: () => app.act(() => post('/receipts/choice', [{ about, key, wants }]), said, null, { kind: 'item', id: i.id }) }, said)
+  const has = !['missing', 'none'].includes(r.state), about = [r.place, r.order && `order ${r.order}`, r.card && `card ending in ${r.card}`, r.job && `for “${r.job}”`].filter(Boolean).join(', ')
+  return h('p', {}, h('b', { class: 'ink' }, 'Receipt: '), h('span', { class: r.state === 'full' ? 'goodtext' : r.state === 'missing' ? 'warn' : 'sub' }, `${r.state === 'full' ? '✓ ' : ''}${r.says}`), h('span', { class: 'sub' }, has ? about && `. ${about}` : ` (${r.why})`), '. ',
+    !has && [r.state === 'missing' ? say('item', String(i.id), false, 'None needed here') : say('item', String(i.id), true, 'Expect one here'), ' ', say('shop', r.shop, r.state !== 'missing', r.state === 'missing' ? 'Never for this shop' : 'Always for this shop'), r.said && [' ', say('item', String(i.id), null, 'As usual again')]])
+}
+
 async function itemDesk(app, q, _, id) {
   const b = await api(`/items/${id}`), i = b.item
   current.name = i.merchant
@@ -173,6 +181,7 @@ async function itemDesk(app, q, _, id) {
     row('Date', 'date'), row('Amount', 'amount', 'Minus means money out'), row('Who', 'merchant'), row('Category', 'category', i.basis.category !== 'user' && (i.why.shop ? whyLine(app, i.why) : i.why.says)),
     row('Account', 'account_id'), row('For', 'asset_id')))
   if (typed.length) out.push(h('p', { class: 'sub' }, `No document shows this ${typed.join(', ')}. It rests on what you typed.`))
+  if (!ro && b.receipt) out.push(receiptLine(app, b.receipt, i))
   out.push(h('section', {}, h('h2', {}, docs.length ? `Documents for this (${docs.length})` : 'No documents yet'),
     !docs.length && h('p', {}, 'When a bank export or receipt with the same amount and name arrives, it will be attached here.'),
     h('div', { class: 'docs' }, held.map(e => docCard(e, [h('div', {}, e.reason), held.length > 1 && !ro && h('button', { class: 'link', onclick: () => app.act(() => post(`/links/${e.link_id}/split`), 'Separated into its own item', null, { kind: 'item', id }) }, "This isn't about this purchase")])))))

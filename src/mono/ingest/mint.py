@@ -113,21 +113,33 @@ def read_mint(table, at, text, order):
 
 
 def _investing(category, written, amount):
-    said = f"{category} {written}".lower()
-    if category.strip().lower() in ("buy", "sell"):            # a fund can have "Dividend" in its name
-        return category.strip().lower()
-    if re.search(r"from dividend|reinvest", said) and amount < 0:
-        return "buy"
+    """What a row inside an investment account was. Mint's own category often only says "Investments", so the broker's words decide."""
+    word, name = category.strip().lower(), written.lower().strip()
+    said, amount = f"{word} {name}", amount or 0
+    if word in ("buy", "sell"):                                # a fund can have "Dividend" in its name
+        return word
+    if amount <= 0 and re.search(r"from (dividend|(long|short)[- ]term cap)|reinvest|(?<![a-z])edp$|deposiedp$", said):
+        return "buy" if amount else "moved"                    # nothing paid: the shares left for another broker
+    if not amount:
+        return "moved"
+    if "solicited" in name:                                    # an order for shares of a fund, whatever the fund is called
+        return "buy" if amount < 0 else "sell"
+    if re.search(r"bank deposit (sweep )?@|brokerage activity", name):      # cash moved to where the broker keeps it, and back
+        return "buy" if amount < 0 else "sell"
     if re.search(r"\btoa\b|acat|transfer of assets", said):
         return "moved"
-    if re.search(r"dividend|cap gain|interest|bank int\b|income", said):
+    if re.search(r"dividend|\bcash div\b|cap gains?\b|cap gn\b|interest|bank int\b|income\b(?! f(un)?d)", name) and amount > 0 or re.search(r"dividend|cap gain|interest|income", word):
         return "income"
-    if re.search(r"\bfee\b|commission", said):
+    if amount > 0 and re.search(r"(bank deposit( sweep)?|fd cl.*\*)\s*\d{6} [\d.]+$", name):        # what it paid on that many shares
+        return "income"
+    if re.search(r"\bfees?\b|mgmt ?fee|commission|advisor", said):
         return "fee"
     if re.search(r"\bbuy\b|\bbought\b|purchase", said):
         return "buy"
     if re.search(r"\bsell\b|\bsold\b|sale", said):
         return "sell"
-    if re.search(r"contribution|deposit|transfer|withdraw", said):
+    if re.search(r"contribution|deferral|deposit|transfer|electronic tfr|withdraw", said):
         return "deposit" if amount > 0 else "withdrawal"
+    if amount < 0 and re.search(r"\bf(un)?ds?\b|\b(r\d|f\d|k)$|@ \$", name):
+        return "buy"
     return "other"

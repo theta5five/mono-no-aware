@@ -70,7 +70,7 @@ export async function investmentsView(app) {
     limitsPart(app, d.contributions),
     d.accounts.map(a => h('section', {}, h('h2', {}, a.name, a.institution && !a.name.includes(a.institution) && h('small', { class: 'sub' }, ` ${a.institution}`)),
       h('p', { class: 'sub' }, a.closed_on ? `Closed on ${a.closed_on}. ` : '', a.value != null ? [`Worth ${plain(a.value)} on ${a.as_of}`, a.cost != null && `, with a cost of ${plain(a.cost)}`, '.'] : 'No statement yet that says what it is worth.'),
-      a.unknown.length > 0 && h('p', { class: 'warn' }, `Listed but not counted, because the app doesn’t know these words: ${a.unknown.join(', ')}.`),
+      a.unknown.length > 0 && h('details', {}, h('summary', { class: 'warn' }, `${a.unknown.length} kind${a.unknown.length === 1 ? '' : 's'} of row listed but not counted`), h('p', { class: 'sub' }, 'The app can’t tell from their words whether money went in, came out or was moved. They change nothing above.'), h('ul', {}, a.unknown.slice(0, 40).map(u => h('li', {}, u)))),
       a.values.length > 2 && lines(a.values.map(v => ({ label: v.day, worth: v.amount })), [['worth', 'Worth', 'var(--band)']], 'USD', `What ${a.name} was worth`),
       a.holdings.length > 0 && [h('h3', {}, `Held on ${a.holdings[0].as_of}`), holdingsTable(a.holdings)],
       a.years.length > 0 && yearsPart(a),

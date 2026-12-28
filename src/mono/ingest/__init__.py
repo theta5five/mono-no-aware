@@ -17,7 +17,7 @@ from .ofx import read_ofx
 from .paper import _describe, fit_opening, page_starts, pdf_text, prove, read_document
 from .what import KINDS
 from .photo import read_photo
-from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, student
+from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, shops, student
 from .shared import read_shared
 from .tables import read_csv
 from .track import read_gpx
@@ -66,6 +66,8 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
                 starts = page_starts([p.rstrip() for p in pages])
                 for c in found.claims:                          # so each row can be shown as it is printed
                     c.page = c.page or (c.line_no and sum(s <= c.line_no for s in starts))
+                return found
+            if read_as in (None, "receipt") and "receipt" not in wrong and not drawn and (found := shops.read("\n".join(p.rstrip() for p in pages), name, shops.made_on(data))):
                 return found
             return _redrawn(read_document(pages, order, account_type=account_type, name=name, page_map=page_map, types=types, rules=rules, drawn=theirs([p.rstrip() for p in pages]), **about), drawn, places, order, account_type, rules)
         if b"\0" in data[:2000]:

@@ -20,6 +20,7 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | CSV, OFX/QFX, PDF | Finlynq; PocketSmith (not PDF) | Observed. F2, F3 | ✅ |
 | Excel | Finlynq | Observed | ⬜ One more reader |
 | Receipts and photos, with lines | Finlynq has no receipt reading in the documents read | Observed. F4, F14, F16 | ✅ |
+| Which purchases lack a receipt, and everything bought | Your request, 27 December | Derived from receipt lines and categories. F4 | ✅ |
 | Review before anything counts | Finlynq: queue for every import | F1. Here items count as unconfirmed at once, so totals are useful before you review | ✅ Different on purpose |
 | Skipping repeats on import | Finlynq: fingerprint of payee and bank ID | F4, F5. Here unclear ones become a question | ✅ |
 | Bank connection | Finlynq through SimpleFIN; Rocket Money | Observed, through an outside service. F15 | ⬜ Optional. See [[Plan]] |
@@ -86,7 +87,8 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | What a car really costs, per mile | LubeLogger (all costs of a vehicle) | Derived from items and odometer readings | ✅ |
 | Fuel economy and service reminders | LubeLogger, Fuelly | Derived, and expected by distance instead of date | 🟡 Gallons are read from receipts. No reminders |
 | Best card for each purchase | Your notes, 5 June. Card reward apps exist | Supposed | ⬜ |
-| Taxes, fees and rewards per purchase | Your notes, 5 June | Derived from receipt lines, plus your card's terms | ⬜ |
+| Taxes, fees and rewards per purchase | Your notes, 5 June | Derived from receipt lines, plus your card's terms | 🟡 Tax only |
+| Saving steps of well-known guides, filled in | Your request, 27 December | Derived. Answers no file holds are asked | ✅ |
 | Tax page | Finlynq | Derived. F7: needs more proof than a budget | 🟡 Each item says if it is good enough for taxes |
 | A health score | Finlynq mobile design | One number for many things | 🚫 F6. Shown as separate figures instead |
 

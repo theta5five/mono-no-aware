@@ -14,6 +14,7 @@ from .db import insert, now, one, rows, update
 
 BANK_WINDOW = 4          # days between two bank views of one transaction
 RECEIPT_WINDOW = 6       # days a purchase can take to post
+ORDER_WINDOW = 14        # days an online order can take: some shops charge when they ship
 NOISE = set("pos debit credit card purchase sq tst pp paypal the inc llc co ltd corp store payment checkcard visa recurring "
             "ach web online auth pending www com des id indn ppd".split())
 # Which kind of document to believe for each field until the user decides.
@@ -162,7 +163,14 @@ def _compare(record, item, held, reach=FAR):
             return "ask", .3 + sim * .2, f"Same amount, {when}, but the names differ"
         return None
     # A receipt against a bank row, in either arrival order.
+    paper = [d] if record["role"] == "receipt" else []
+    paper += [e["data"] for e in held if e["role"] == "receipt"]
+    numbers = {p["order"] for p in paper if p.get("order")}
+    if record["role"] == "receipt" and len(numbers) > 1:
+        return None                                   # two orders are two purchases, even for the same amount
     if record["role"] == "receipt":
+        if same_amount and numbers and any(e["role"] == "receipt" and e["data"].get("order") == d.get("order") for e in held):
+            return "same", 2.0, "Two documents of the same order"
         if "receipt" in roles and not roles & {"bank", "copy"}:
             gap = abs(days_apart(item["date"], d["date"]))
             if same_amount and gap == 0 and sim >= .6:
@@ -172,9 +180,14 @@ def _compare(record, item, held, reach=FAR):
         gap = days_apart(d["date"], bank_date)
     else:
         gap = days_apart(item["date"], d["date"])
-    if not -1 <= gap <= RECEIPT_WINDOW:
+    if not -1 <= gap <= (ORDER_WINDOW if any(p.get("online") for p in paper) else RECEIPT_WINDOW):
         return None
     when = "same day" if gap == 0 else f"{abs(gap)} day(s) apart"
+    printed, paid_with = next((p["card"] for p in paper if p.get("card")), None), item.get("digits") or record.get("digits")
+    if same_amount and printed and paid_with and printed != paid_with:
+        return ("ask", .3, f"Same amount and shop, {when}, but the receipt names a card ending in {printed}") if sim >= .6 else None
+    if same_amount and printed and printed == paid_with:
+        return "same", 1 - abs(gap) * .04 + sim * .1, f"Receipt total equals the bank amount, paid with the card the receipt names, {when}"
     if same_amount and sim >= .6:
         return "same", .9 - abs(gap) * .05 + sim * .1, f"Receipt total equals the bank amount, similar name, {when}"
     if same_amount:
@@ -192,14 +205,17 @@ def find_match(conn, record, skip=(), reach=FAR):
     skip = {*skip, *(l["item_id"] for l in rows(conn, "SELECT item_id FROM link WHERE record_id=? AND status='rejected' AND reason!=?", record["id"], OTHER_ACCOUNT))}
     amounts, (first, last) = spans(d)
     span = [int(a * f) for a in amounts for f in (.7, 1.4)]
+    digits = {a["id"]: a["last4"] for a in rows(conn, "SELECT id, last4 FROM account WHERE last4 IS NOT NULL")}
+    record = record | {"digits": digits.get(d.get("account_id"))}
     day = lambda text, n: (date.fromisoformat(text) + timedelta(days=n)).isoformat()
     best = None
     far = FAR if record["role"] == "copy" or (record["role"] == "bank" and one(conn, "SELECT 1 x FROM record WHERE role='copy' LIMIT 1")) else 0
     for item in rows(conn, "SELECT * FROM item WHERE status IN ('unconfirmed','confirmed') AND ((date BETWEEN ? AND ? AND amount BETWEEN ? AND ?) "
-                     "OR (approx=1 AND date BETWEEN ? AND ?) OR (amount=? AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -RECEIPT_WINDOW - 2), day(last, RECEIPT_WINDOW + 2),
+                     "OR (approx=1 AND date BETWEEN ? AND ?) OR (amount=? AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -ORDER_WINDOW), day(last, ORDER_WINDOW),
                      min(span) - 1, max(span) + 1, day(first, -40), day(last, 40), d["amount"], day(first, -far), day(last, far)):
         if item["id"] in skip:
             continue
+        item["digits"] = digits.get(item["account_id"])
         verdict = _compare(record, item, evidence(conn, item["id"]), reach)
         if verdict and (best is None or verdict[1] > best[0][1]):
             best = verdict, item

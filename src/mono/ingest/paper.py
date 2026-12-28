@@ -90,6 +90,9 @@ def _pdf_text(data):
             return list(pool.map(lambda p: ocr_layout(p) or ocr(p), sorted(Path(tmp).glob("p*.png"))))
 
 
+STREET = re.compile(r"\d+\s+(?:[A-Z]\.?\s+)?\w.*\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|pkwy|parkway|hwy|highway|way|ln|lane)\b", re.I)
+
+
 def read_receipt(text, order="MDY", fallback_date=None) -> Parsed | None:
     """None when there's no total, so the caller can treat it as something else."""
     lines = [re.sub(r"\s+", " ", l).strip() for l in text.splitlines()]
@@ -98,26 +101,35 @@ def read_receipt(text, order="MDY", fallback_date=None) -> Parsed | None:
         if TOTAL.search(l) and not re.search(r"sub\s*-?total|total (items|savings|tax|saved)", l, re.I):
             found = MONEY.findall(l) or (MONEY.findall(lines[i + 1]) if i + 1 < len(lines) else [])
             if found:
-                total, total_at = abs(cents(found[-1])), i
+                total, total_at = cents(found[-1]), i
     if not total:
         return None
+    back = total < 0 and bool(re.search(r"\brefund|\breturn(ed)?\b(?! policy)", text, re.I))      # money given back, printed with a minus
+    total = abs(total)
     merchant = next((l for l in lines if len(re.findall(r"[A-Za-z]", l)) >= 3 and not DATE.search(l)
-                     and not re.match(r"(receipt|welcome|thank|invoice|order|store #|tel|phone)\b", l, re.I)), "Unknown")
+                     and not re.match(r"(receipt|welcome|thank|invoice|order|store #|tel|phone|billing|shipping|delivery|pick ?up)\b", l, re.I)
+                     and not STREET.match(l)), "Unknown")
     when = next((d for m in DATE.finditer(text) if (d := parse_date(m[0], order)) and "2000" < d <= f"{date.today().year + 1}"), None)
-    items, tax = [], 0
+    items, tax, named = [], 0, None
     for l in lines[:total_at]:
         m = AT_END.match(l)
         if not m:
+            named = l if len(re.findall(r"[A-Za-z]", l)) >= 3 else named
             continue
         label, price = m[1].strip(" .:"), cents(m[2])
-        if re.search(r"\btax\b", l, re.I) and not re.search(r"total", l, re.I):
+        if (q := re.fullmatch(r"(\d{1,3})\s*[xX@]\s*[$€£]?[\d,.]+(?:\s*(?:ea|each))?", label)) and named:      # "2 @ 3.50   7.00", with the name on the line above
+            items.append({"description": named, "quantity": float(q[1]), "amount": -price})
+            named = None
+        elif re.search(r"\btax\b", l, re.I) and not re.search(r"total", l, re.I):
             tax += abs(price)
             items.append({"description": label or "Tax", "quantity": None, "amount": -price})
         elif len(re.findall(r"[A-Za-z]", label)) >= 2 and not NOT_ITEM.search(label):
             q = re.match(r"(\d{1,2})\s*[xX@]?\s+(?=[A-Za-z])", label)
             items.append({"description": label[q.end():] if q else label, "quantity": float(q[1]) if q else None,
                           "amount": -price})
-    adds_up = bool(items) and -sum(i["amount"] for i in items) == total
+    if back:
+        items = [{**i, "amount": abs(i["amount"])} for i in items]
+    adds_up = bool(items) and abs(sum(i["amount"] for i in items)) == total
     extra = {"adds_up": adds_up}
     if g := re.search(r"(\d+\.\d{2,3})\s*(?:gal|gallons)\b|\b(?:gallons|gal)\b\.?:?\s*(\d+\.\d{2,3})", text, re.I):
         extra["gallons"] = float(g[1] or g[2])
@@ -127,7 +139,7 @@ def read_receipt(text, order="MDY", fallback_date=None) -> Parsed | None:
     if items and not adds_up:
         notes.append("The lines read don't add up to the total, so some may be misread.")
     out = Parsed("receipt", text=text, occurred_at=when or fallback_date, note=" ".join(notes) or None)
-    out.claims.append(Claim("receipt", when or fallback_date or date.today().isoformat(), -total, merchant[:80],
+    out.claims.append(Claim("receipt", when or fallback_date or date.today().isoformat(), total if back else -total, merchant[:80],
                             line_no=total_at + 1, confidence=.9 if adds_up and when else .6, extra=extra, lines=items))
     if o := re.search(r"\b(?:odometer|mileage|odo)\b[^\d\n]{0,12}(\d{1,3},?\d{3})\b\s*(km)?", text, re.I):
         out.readings.append((when or fallback_date or date.today().isoformat(), "odometer_km",

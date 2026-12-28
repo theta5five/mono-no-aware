@@ -448,3 +448,14 @@ def test_one_name_can_stand_for_two_jobs_by_place(app, tmp_path):
     assert [one(app, x, y)["count"] for x, y in ((a, d), (a, e), (b, d), (b, e))] == [540, 0, 0, 240]
     n, = app.get("/api/time/history").json()["names"]
     assert n["activity_id"] == a and {p["place"]: p["activity_id"] for p in n["places"]} == {"First Street": None, "Second Street": b}
+
+
+def test_old_stubs_say_nothing_about_what_is_left_of_pay_now(app, settings):
+    from mono.db import connect
+    stub = "Paycheck stub\nPay date: {on}\nGross pay   1,000.00\nFederal withholding   {tax}\nNet pay   {net}\n"
+    app.send_file("old.txt", stub.format(on="2024-01-15", tax="400.00", net="600.00"))
+    with connect(settings.db_path) as conn:
+        assert hours._keep(conn, None, "2024-03-01") == 600 and hours._keep(conn, None, "2026-06-01") is None
+    app.send_file("new.txt", stub.format(on="2026-05-15", tax="200.00", net="800.00"))
+    with connect(settings.db_path) as conn:
+        assert hours._keep(conn, None, "2026-06-01") == 800

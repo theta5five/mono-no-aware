@@ -274,7 +274,7 @@ What happens inside a brokerage or retirement account is never spending or incom
 
 IRA contributions are checked against the yearly limit, tax year by tax year. A payment counts for the year the broker names. Three things are compared: the payments on the statements, the total the broker prints, and what left the bank. What is over the limit carries into the next year until there is room for it.
 
-Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. The monthly statement of federal student loans (Aidvantage) is read with a column for each loan: its payments, their interest and the principal still owed. The monthly statement of stocks held at Coinbase is read as an investment account; the monthly PDF of its coins only shows what was held, since the CSV has the rows. LPL's printed statements are read too, for each account in them, and checked against the value, the holdings and every total they print. At the end of a quarter they list the whole quarter; a row that is also in a monthly statement counts once. A Quicken file (.qfx or .ofx) from a broker such as LPL gives the holdings of the day, their value and what happened in the period, for each account in it. Cash moving in and out of the broker's own cash account is left out, since it stays in the account. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A word the app doesn't know is listed but not counted.
+Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. The monthly statement of federal student loans (Aidvantage) is read with a column for each loan: its payments, their interest and the principal still owed. The monthly statement of stocks held at Coinbase is read as an investment account; the monthly PDF of its coins only shows what was held, since the CSV has the rows. LPL's printed statements are read too, for each account in them, and checked against the value, the holdings and every total they print. At the end of a quarter they list the whole quarter; a row that is also in a monthly statement counts once. A Quicken file (.qfx or .ofx) from a broker such as LPL gives the holdings of the day, their value and what happened in the period, for each account in it. Cash moving in and out of the broker's own cash account is left out, since it stays in the account. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A row whose words the app doesn't know is listed with its name, and not counted.
 
 ### Old records from Mint
 
@@ -345,7 +345,29 @@ How much to save follows from your income, your age and what the investment acco
 - **The Money Guy Show:** 80% of income, 4% used a year, prices and pay up 3% a year, and a return that goes by age: 10% at 20 and 0.1 less for each year. These give the savings rates the show publishes to within one point.
 - **Fidelity:** savings replace 45% of income and Social Security the rest, ten times income at 67. It doesn't publish its return; 6.2% fits its published savings rates.
 
-Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. Leave it empty and the plan account's statements supply it. If you typed a figure they speak against, such as a year's amount in the field for a month, the page says so and offers theirs. “What you save now” lists each part that the percentage is made of.
+
+The sliders try things out: when to stop, how much to save, the return, the spending, income from elsewhere and raises. The line runs on after work ends, to show how long the money lasts. Nothing changes until you press **Keep these**. The amount to save is never kept, since it comes from your payments. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+
+### Saving steps
+
+The steps of three guides, filled in from your records: The Money Guy Show's Financial Order of Operations, Dave Ramsey's baby steps, and Fidelity's 60/30/10 with emergency savings. Each step is done, under way, still to do, or can't be told yet. The figures behind it stand beside it.
+
+- Cash for emergencies is what you can reach within days, minus the cards. It is compared with a month of **necessary** spending, so the categories marked necessary decide it. The table shows how much each source says to have.
+- A few things aren't in any file: your insurance deductible, up to what percent the employer matches, whether you can use an HSA, a loan's rate. The step asks for them. Each answer can be changed or undone.
+- Accounts without a known balance are named and not counted.
+
+### Receipts and purchases
+
+**Review, Receipts** shows how complete they are. Not every payment needs one: a purchase in a shop does, a bill or a subscription doesn't. That goes by category. You can say otherwise for a category, for a shop, or for one purchase; the narrower answer wins. There can also be a least amount.
+
+- **No receipt yet:** recent purchases one by one, older ones by shop.
+- **Receipts without a payment** say what is missing: usually the statement of the card printed on the receipt. They join when it arrives.
+- **To look over:** receipts that only state a total, or whose lines don't add up.
+
+A receipt finds its payment by amount, shop and date. The end of the card number decides between two that fit, and the order number tells two equal purchases apart. An online order may be charged up to 14 days later.
+
+**Purchases** lists everything bought: each line of a receipt, and the whole payment where there is no receipt. The tax is shared over the lines by price, since receipts rarely say which were taxed.
 
 ### Documents over time
 

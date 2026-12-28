@@ -108,7 +108,7 @@ def test_the_history_export_adds_only_what_no_statement_lists(app, ira):
     r = app.send_file("Simple_IRA_XXX222_Transactions_20260801-101010.csv", HISTORY)
     assert not r["needs_account"] and "1 row(s) have an action" in r["note"]
     a = invested(app)
-    assert len(a["trades"]) == 6 and a["unknown"] == ["Mystery Entry"] and len(app.get("/api/accounts").json()) == 1
+    assert len(a["trades"]) == 6 and a["unknown"] == ["Mystery Entry SOMETHING NEW"] and len(app.get("/api/accounts").json()) == 1
     assert [t["means"] for t in a["trades"] if t["day"] == "2026-07-08"] == ["income", "buy"]
     app.delete(f"/api/sources/{r['source_id']}")
     assert len(invested(app)["trades"]) == 3

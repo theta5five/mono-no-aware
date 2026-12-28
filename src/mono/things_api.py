@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import car, ledger, prices, projects, retire
+from . import car, ledger, prices, projects, receipts, retire, steps
 from .db import Conflict, decide, now, one, rows
 
 DAY = r"^\d{4}-\d{2}-\d{2}$"
@@ -92,6 +92,21 @@ class Retirement(BaseModel):
     raises: float = Field(ge=-5, le=20)
     unseen: int = Field(0, ge=0, lt=10**10)
     accounts: list[int] = Field([], max_length=50)
+
+
+class ReceiptChoice(BaseModel):
+    about: str = Field(pattern=r"^(item|shop|category)$")
+    key: str = Field(min_length=1, max_length=120)
+    wants: bool | None = None                  # None: as usual again
+
+
+class Least(BaseModel):
+    least: int = Field(ge=0, lt=10**9)
+
+
+class Answer(BaseModel):
+    key: str = Field(max_length=40)
+    value: str | None = Field(None, max_length=40)
 
 
 def add(app, Db, settings, real_day):
@@ -303,3 +318,66 @@ def add(app, Db, settings, real_day):
                 d.touch("retirement", r["id"])
             conn.execute("DELETE FROM retirement")
         return {"ok": True}
+
+    # Receipts and everything bought
+    @app.get("/api/receipts")
+    def look_at_receipts(conn=Db):
+        return receipts.overview(conn, settings.currency)
+
+    @app.get("/api/purchases")
+    def bought(start: str | None = None, end: str | None = None, find: str | None = None, category: str | None = None, show: str = "bought", conn=Db):
+        if show not in ("bought", "listed", "missing", "all"):
+            raise HTTPException(422, "Unknown choice.")
+        return receipts.purchases(conn, settings.currency, real_day(start) if start else "0000", real_day(end) if end else "9999", find, category, show)
+
+    @app.post("/api/receipts/choice")
+    def receipt_choice(body: list[ReceiptChoice], conn=Db):
+        if not body or len(body) > 2000:
+            raise HTTPException(422, "Choose something first.")
+        for c in body:
+            if c.about == "item":
+                known(conn, "item", int(c.key) if c.key.isdigit() else 0)
+            elif c.about == "category" and not one(conn, "SELECT id FROM category WHERE name=?", c.key):
+                raise HTTPException(404, "That category isn't here any more.")
+        what = body[0].key if body[0].about != "item" else f"{len(body)} purchase{'s' if len(body) > 1 else ''}"
+        with decide(conn, "edit", f"Receipts for {what}: {'as usual' if body[0].wants is None else 'expected' if body[0].wants else 'none needed'}") as d:
+            for c in body:
+                old = one(conn, "SELECT id FROM receipt_choice WHERE about=? AND key=?", c.about, c.key)
+                if c.wants is None:
+                    if old:
+                        d.touch("receipt_choice", old["id"])
+                        conn.execute("DELETE FROM receipt_choice WHERE id=?", (old["id"],))
+                elif old:
+                    d.update("receipt_choice", old["id"], wants=int(c.wants))
+                else:
+                    d.insert("receipt_choice", about=c.about, key=c.key, wants=int(c.wants), created_at=now())
+        return {"ok": True}
+
+    @app.post("/api/receipts/least")
+    def receipt_least(body: Least, conn=Db):
+        return put(conn, "preference", "key='receipt_least'", (), {"key": "receipt_least", "value": str(body.least)}, "Changed from what amount a receipt is expected")
+
+    # Steps of saving
+    @app.get("/api/steps")
+    def saving_steps(conn=Db):
+        return steps.overview(conn, settings.currency)
+
+    @app.post("/api/steps/answer")
+    def say_step(body: Answer, conn=Db):
+        rate = body.key.startswith("rate:")
+        if rate:
+            known(conn, "account", int(body.key[5:]) if body.key[5:].isdigit() else 0)
+        elif body.key not in steps.ASKS:
+            raise HTTPException(422, "Unknown question.")
+        if body.value is None:
+            old = one(conn, "SELECT id FROM step_answer WHERE key=?", body.key)
+            with decide(conn, "remove", "Took back an answer about saving steps") as d:
+                if old:
+                    d.touch("step_answer", old["id"])
+                    conn.execute("DELETE FROM step_answer WHERE id=?", (old["id"],))
+            return {"ok": True}
+        try:
+            value = steps.check(body.key, body.value)
+        except ValueError:
+            raise HTTPException(422, "That answer doesn't fit the question.")
+        return put(conn, "step_answer", "key=?", (body.key,), {"key": body.key, "value": value, "created_at": now()}, "Answered a question about saving steps")

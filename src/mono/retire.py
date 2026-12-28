@@ -9,6 +9,7 @@ Models fill in the assumptions, and each can be changed:
 - fidelity: savings replace 45%, Social Security is expected to bring the rest. Ten times income at 67.
   It doesn't publish its return; 6.2% is what fits the savings rates it does publish (15% from 25, 18% from 30).
 """
+import re
 from datetime import date
 
 from . import investments
@@ -102,6 +103,27 @@ def _worth(conn, chosen):
     return [{"day": d, "amount": sum([s for s in v if s["as_of"] <= d][-1]["amount"] for v in stops.values())} for d in months.values()]
 
 
+def workplace(conn, today):
+    """What a workplace plan's statements say went in from pay over 12 months: {own, employer, own_year, monthly, simple, account}, or None."""
+    back, parts = f"{int(today[:4]) - 1}{today[4:]}", {"own": 0, "employer": 0, "own_year": 0}
+    names, months = {}, set()
+    for t in investments.trades(conn):
+        if t["means"] != "deposit" or not t["amount"] or not t["day"] > back or t["day"] > today:
+            continue
+        said = f"{t['action']} {t['name'] or ''}".lower()
+        whose = "employer" if re.search(r"employer|company match|\bmatch\b", said) else "own" if re.search(r"salary deferral|deferral|elective|employee contribution", said) else None
+        if whose:
+            parts[whose] += t["amount"]
+            parts["own_year"] += t["amount"] if whose == "own" and t["day"][:4] == today[:4] else 0
+            names[t["account_id"]] = names.get(t["account_id"], 0) + t["amount"]
+            months.add(t["day"][:7])
+    if not names:
+        return None
+    a = one(conn, "SELECT id, name FROM account WHERE id=?", max(names, key=names.get))
+    n = min(max(months_between(min(months) + "-01", today) + 1, 1), 12)          # a plan that began this year isn't spread over months before it
+    return parts | {"monthly": round((parts["own"] + parts["employer"]) / n), "months": n, "simple": bool(re.search(r"\bsimple\b", a["name"], re.I)), "account": a["name"]}
+
+
 def overview(conn, today=None):
     today = today or date.today().isoformat()
     accounts = rows(conn, "SELECT id, name, closed_on FROM account WHERE type='investment' AND archived=0 ORDER BY name")
@@ -111,7 +133,16 @@ def overview(conn, today=None):
     paid = [i for i in every if i["category"] in IN]
     seen = round(-sum(i["amount"] for i in year if i["category"] in IN) / 12)
     came = sum(i["amount"] for i in year if i["amount"] > 0 and i["kind"] == "income")
-    out = {"accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
+    work, typed = workplace(conn, today), plan["unseen"] if plan else 0
+    unseen = typed or (work["monthly"] if work else 0)
+    # A figure typed in by hand goes first. It is held against the statements, where a year's amount written as a month's is easy to see.
+    odd = typed and work and abs(typed - work["monthly"]) > work["monthly"] * .25
+    parts = {}
+    for i in year:
+        if i["category"] in IN:
+            parts[i["category"]] = parts.get(i["category"], 0) - i["amount"]
+    out = {"unseen": unseen, "unseen_by": "you" if typed else "statements" if work else None, "workplace": work, "odd": {"typed": typed, "yearly": abs(typed / 12 - work["monthly"]) <= work["monthly"] * .25} if odd else None,
+           "seen_parts": [{"category": k, "monthly": round(v / 12)} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
     ids = {int(x) for x in plan["accounts"].split("|") if x} if plan else set()
     worth = _worth(conn, [a for a in accounts if not ids or a["id"] in ids])
     if worth:
@@ -121,13 +152,13 @@ def overview(conn, today=None):
         return out
     end, value = at_age(plan["born"], plan["age"]), out["value"] or 0
     left, age = months_between(today, end), months_between(plan["born"] + "-01", today) / 12
-    r, saving, up = _return(plan, today), seen + plan["unseen"], monthly(plan["raises"])
+    r, saving, up = _return(plan, today), seen + unseen, monthly(plan["raises"])
     dearer = (1 + monthly(plan["inflation"])) ** left
     final, need = target(plan, income, today), ask_for(plan, value, income, today)
     checks, path = [], []
     for old, new in zip(worth, worth[1:]):
         n, r_then = months_between(old["day"], new["day"]) or 1, _return(plan, new["day"])
-        put = [(-i["amount"], months_between(i["date"], new["day"])) for i in paid if old["day"] < i["date"] <= new["day"]] + [(plan["unseen"], n - 1 - k) for k in range(n) if plan["unseen"]]
+        put = [(-i["amount"], months_between(i["date"], new["day"])) for i in paid if old["day"] < i["date"] <= new["day"]] + [(unseen, n - 1 - k) for k in range(n) if unseen]
         expected = old["amount"] * (1 + r_then) ** n + sum(a * (1 + r_then) ** m for a, m in put)
         # What the time left needs after that value, beside what it would have needed had the assumed return come true.
         checks.append({"day": new["day"], "worth": new["amount"], "put_in": sum(a for a, _ in put), "expected": round(expected), "off": round(new["amount"] - expected),
@@ -141,6 +172,6 @@ def overview(conn, today=None):
             path.append({"label": f"{y}-{mo + 1:02}", "planned": round(planned / shrink), "as_is": round(as_is / shrink)})
         planned, as_is, pay, own = planned * (1 + r) + pay, as_is * (1 + r) + own, pay * (1 + up), own * (1 + up)
     others = [{"shift": s, "growth": round((by_age(int(age)) if plan["growth"] is None else plan["growth"]) + s, 1), **ask_for(plan, value, income, today, s)} for s in (-2, -1, 0, 1)]
-    return out | {"income": income, "end": end, "age_now": round(age, 1), "months": left, "goal": round(final / dearer), "goal_then": round(final), "need": need, "saving": saving, "saving_share": round(saving * 1200 / income, 1) if income else None,
+    return out | {"income": income, "end": end, "age_now": round(age, 1), "months": left, "goal": round(final / dearer), "goal_then": round(final), "need": need, "months_old": months_between(plan["born"] + "-01", today), "since": months_between(plan["set_on"], end) - left, "saving": saving, "saving_share": round(saving * 1200 / income, 1) if income else None,
                   "growth": others[2]["growth"], "path": path, "checks": checks[::-1], "others": others, "reaches": path[-1]["as_is"], "alone": round(value * (1 + r) ** left / dearer), "times": round(value * 1. / income, 1) if income else None,
                   "marks": {k: mark(m["marks"], age) for k, m in MODELS.items()}}

@@ -10,6 +10,8 @@
 | Mint export (CSV) | what no statement covers, and Mint's categories for the rest | Add the statements too: they go first and prove Mint's rows |
 | PDF statement | period, opening and closing balance, rows, tables and their columns, rates and totals for the year | Money in or out comes from the sign, running balance, the table's columns or section. The page says if the rows miss the closing balance. Scans keep their columns |
 | Receipt: PDF, photo or text | shop, date, total, lines, gallons, odometer | If the lines don't add up to the total, it says so |
+| Home Depot receipt or refund (PDF) | each thing with its number, savings, tax, card, job name | Money back is read as money in |
+| Online order or checkout page (PDF) | order number, things, shipping, tax, card | A page without a date uses the day it was saved. Some state only the total |
 | Paycheck stub: PDF, photo or text | gross, net, earnings, what was taken off, totals for the year, pay date | Adds no transaction. It says whether gross minus deductions is the net, and whether the deposit is among your items |
 | Bill or invoice | amount due and due date | Adds no transaction. Its payment is on your statement or receipt |
 | Tax form | which form and year | Its boxes aren't read, only kept and searchable |
