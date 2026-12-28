@@ -347,7 +347,17 @@ How much to save follows from your income, your age and what the investment acco
 
 Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. Leave it empty and the plan account's statements supply it. If you typed a figure they speak against, such as a year's amount in the field for a month, the page says so and offers theirs. “What you save now” lists each part that the percentage is made of.
 
-The sliders try things out: when to stop, how much to save, the return, the spending, income from elsewhere and raises. The line runs on after work ends, to show how long the money lasts. Nothing changes until you press **Keep these**. The amount to save is never kept, since it comes from your payments. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+**Saving hard first, then only a minimum.** You set a retirement number and an age, or leave the number to your income. You tick what always goes in: a full IRA, the employer's match, your part of the pay that earns it, the rest of the workplace plan's limit, an HSA, or an amount of your own. Until that minimum is enough to reach the goal by itself, a share of income goes in, 25% to begin with. The page shows the age at which that changes.
+
+- **Keep this plan** holds on to that age. From then on each new balance gives a new amount: more after a fall, less after a gain, never below the minimum. The nearer the age, the harder it swings. You can move the age, or let the rate decide it again.
+- Once the accounts hold enough for the minimum to do the rest, only the minimum is asked for. If they fall below that, the amount goes up again.
+- If the age has passed and there isn't enough, the usual share goes on until there is.
+
+The chart draws your plan, what comes of saving as you do now, the minimum alone, and the path that just reaches the goal. Each line can be switched off, and a better or worse market and the years after work switched on. "As you save now" is the average a month over 3 to 36 months, 12 to begin with. A second chart shows that average over the last three years.
+
+The IRA, the workplace plan and the HSA each have a limit of their own, and the employer's match counts toward none. A SIMPLE IRA is a workplace plan, so it leaves the limit for Roth and traditional IRAs alone. The limits are the IRS's for this year, with what is added from 50 on, and are taken to rise with prices. The app doesn't check whether your income still allows a Roth IRA; it shows where that ends.
+
+The sliders try things out, and nothing changes until you press **Keep this plan**. The two marked "Try", accounts up or down and what you put in now, are never kept. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
 
 ### Saving steps
 

@@ -11,14 +11,11 @@ then it says so instead of guessing. Looked up on 2026-12-27:
 import re
 from datetime import date, timedelta
 
-from . import contributions, retire, standing
+from . import contributions, limits, retire, standing
 from .db import one, rows
 from .ledger import _items
 from .retire import months_between
 
-SIMPLE = {2024: 1600000, 2025: 1650000, 2026: 1700000, 2027: 1750000}
-PLAN401 = {2024: 2300000, 2025: 2350000, 2026: 2450000}
-HSA = {2026: (440000, 875000), 2027: (450000, 900000)}          # for one person, for a family
 STARTER = 100000                                                # Ramsey's first step
 ASKS = {
     "deductible": {"kind": "money", "ask": "The highest deductible on your insurance: car, health, renters or home"},
@@ -157,12 +154,12 @@ def moneyguy(f):
     else:
         put, says = 0, f"No payments into an IRA for {year} are here." + (f" The limit is {cash(room)}." if room else "")
     full = room and put >= room * .99
-    if hsa in ("self", "family") and year in HSA:
-        top = HSA[year][hsa == "family"]
+    if hsa in ("self", "family") and year in limits.HSA:
+        top = limits.hsa(year, hsa == "family")
         full, says = full and f["hsa"] >= top * .99, says + f" {cash(f['hsa'])} of {cash(top)} went into an HSA."
         put, room = put + f["hsa"], (room or 0) + top
     out.append(step("Roth IRA and HSA", DONE if full else PART if put else NOT, says + ("" if hsa else " Say whether an HSA is open to you."), put, room, ask=["hsa"], go="investments"))
-    top = (SIMPLE if w and w["simple"] else PLAN401).get(year)
+    top = limits.own("simple" if w and w["simple"] else "401k", year)
     if w and top:
         out.append(step("Max out the workplace plan", DONE if w["own_year"] >= top * .99 else PART if w["own_year"] else NOT, f"{cash(w['own_year'])} of your own pay went in this year. The limit for a {'SIMPLE IRA' if w['simple'] else '401(k)'} under 50 is {cash(top)}, without the employer’s part.", w["own_year"], top, go="investments"))
     else:

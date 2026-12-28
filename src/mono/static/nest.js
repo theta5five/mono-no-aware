@@ -32,13 +32,68 @@ export function nest(p) {
   if (free == null) for (let m = left, w = v, s = pay; m <= 900; m++) { if (w >= goalAt(m)) { free = m; break } w = w * (1 + r) + s; s *= 1 + up }
   // Afterwards: the same buying power each month, until nothing is left or age 100
   const spend = p.goal ? p.goal * dear ** (left + since) * p.takeout / 100 : goal * p.takeout / 100
-  let w = v, out = spend / 12, gone = null
-  const end = Math.max(1200 - p.old, left)
-  for (let m = left; m < end; m++) {
-    w = w * (1 + later) - out; out *= dear
-    if (w <= 0) { gone = m + 1; w = 0 }
-    if ((m + 1 - left) % 12 === 0 || gone) path.push({ months: m + 1, worth: Math.max(w, 0) / dear ** (m + 1) })
-    if (gone) break
+  const rest = start => {
+    const path = [], end = Math.max(1200 - p.old, left)
+    let w = start, out = spend / 12, gone = null
+    for (let m = left; m < end; m++) {
+      w = w * (1 + later) - out; out *= dear
+      if (w <= 0) { gone = m + 1; w = 0 }
+      if ((m + 1 - left) % 12 === 0 || gone) path.push({ months: m + 1, worth: Math.max(w, 0) / dear ** (m + 1) })
+      if (gone) break
+    }
+    return { path, gone }
   }
-  return { left, rate: r * 1200, goal: goal / dear ** left, goal_then: goal, rising, even, reaches, path, put, free, gone, spend: spend / 12 / dear ** left, share: p.income ? p.saving * 1200 / p.income : null, needShare: p.income && rising != null ? rising * 1200 / p.income : null }
+  const { path: tail, gone } = rest(v)
+  path.push(...tail)
+  return { left, rest, rate: r * 1200, goal: goal / dear ** left, goal_then: goal, rising, even, reaches, path, put, free, gone, spend: spend / 12 / dear ** left, share: p.income ? p.saving * 1200 / p.income : null, needShare: p.income && rising != null ? rising * 1200 / p.income : null }
+}
+
+/**
+ * What the least each month is made of: [[key, cents a month, yearly rise in percent]]. Limits go up with prices, parts of pay with raises.
+ * p: {least: [keys], income, match_pct, work_plan, extra, inflation, raises}, caps: this year's limits.
+ */
+export function leastParts(p, caps) {
+  const has = k => p.least.includes(k), share = p.income * p.match_pct / 1200, cap = caps.plans[p.work_plan] || 0, own = Math.min(share, cap ? cap / 12 : share), out = []
+  if (has('ira') && caps.ira) out.push(['ira', caps.ira / 12, p.inflation])
+  if (p.work_plan !== 'none') {
+    if (has('match')) out.push(['match', share, p.raises])
+    if (has('own')) out.push(['own', own, p.raises])
+    if (has('rest') && cap) out.push(['rest', cap / 12 - own, p.inflation])
+  }
+  if (has('family') && caps.family) out.push(['family', caps.family / 12, p.inflation])
+  else if (has('hsa') && caps.hsa) out.push(['hsa', caps.hsa / 12, p.inflation])
+  if (p.extra) out.push(['extra', p.extra, p.inflation])
+  return out
+}
+
+/**
+ * Save a share of income until the least alone is enough, then only the least.
+ * p: as for nest, with parts (see leastParts), rate (percent of income) and ease (the month from which only the least goes in; null: the one the rate leads to).
+ * The goal stays where it is, so once ease is fixed, `pay` follows from what the accounts are worth: more after a fall, less after a gain.
+ */
+export function aim(p) {
+  const g = nest(p), left = g.left, r = g.rate / 1200, up = monthly(p.raises), dear = 1 + monthly(p.inflation)
+  const parts = p.parts.map(([, a, rise]) => [a, monthly(rise)])
+  const leastAt = m => parts.reduce((sum, [a, u]) => sum + a * (1 + u) ** m, 0)
+  /** What must be there after m months for the least to do the rest, in the money of that day. */
+  const enoughAt = m => { const n = left - m; return (g.goal_then - parts.reduce((sum, [a, u]) => sum + a * (1 + u) ** m * (Math.abs(r - u) < 1e-12 ? n * (1 + r) ** (n - 1) : ((1 + r) ** n - (1 + u) ** n) / (r - u)), 0)) / (1 + r) ** n }
+  const usual = p.income * p.rate / 1200
+  /** The first month in which the least is enough when `first` a month goes in until then. */
+  const reach = first => { let v = p.value; for (let m = 0; m <= left; m++) { if (v >= enoughAt(m)) return m; v = v * (1 + r) + Math.max(first * (1 + up) ** m, leastAt(m)) } return null }
+  const byRate = reach(usual), done = left > 0 && p.value >= enoughAt(0)
+  const set = p.ease != null && p.ease > 0 ? Math.min(p.ease, left) : null
+  // Without a set month, or when it has passed without enough being there, the usual rate goes on until it is
+  const ease = done ? 0 : set ?? byRate ?? left
+  // When the usual rate still gets there in that very month, it is the usual rate, not a figure a few cents beside it
+  const pay = left < 1 ? null : done ? leastAt(0) : set && set !== byRate ? Math.max(needed(p.value, enoughAt(set), set, r, up), leastAt(0)) : Math.max(usual, leastAt(0))
+  const run = (from, first) => {
+    const path = []
+    let v = p.value
+    for (let m = 0; m <= left; m++) {
+      if (m % 12 === 0 || m === left) path.push({ months: m, worth: v / dear ** m })
+      v = v * (1 + r) + (m < from ? Math.max(first * (1 + up) ** m, leastAt(m)) : leastAt(m))
+    }
+    return { path, reaches: path.at(-1).worth }
+  }
+  return { left, leastAt, done, ease, byRate, byNow: reach(p.saving), usual, pay, least: leastAt(0), enough: enoughAt(0), share: pay != null && p.income ? pay * 1200 / p.income : null, plan: run(ease, pay || 0), only: run(0, 0), late: p.ease != null && p.ease <= 0 && !done }
 }

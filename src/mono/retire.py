@@ -10,9 +10,10 @@ Models fill in the assumptions, and each can be changed:
   It doesn't publish its return; 6.2% is what fits the savings rates it does publish (15% from 25, 18% from 30).
 """
 import re
+from calendar import monthrange
 from datetime import date
 
-from . import investments
+from . import contributions, investments, limits
 from .categories import kinds
 from .db import one, rows
 from .ledger import _items
@@ -103,11 +104,17 @@ def _worth(conn, chosen):
     return [{"day": d, "amount": sum([s for s in v if s["as_of"] <= d][-1]["amount"] for v in stops.values())} for d in months.values()]
 
 
-def workplace(conn, today):
-    """What a workplace plan's statements say went in from pay over 12 months: {own, employer, own_year, monthly, simple, account}, or None."""
-    back, parts = f"{int(today[:4]) - 1}{today[4:]}", {"own": 0, "employer": 0, "own_year": 0}
+def _back(day, months):
+    """The same day so many months earlier, or the last one that month has."""
+    y, m = divmod(int(day[:4]) * 12 + int(day[5:7]) - 1 - months, 12)
+    return f"{y}-{m + 1:02}-{min(int(day[8:10]), monthrange(y, m + 1)[1]):02}"
+
+
+def workplace(conn, today, span=12, trades=None):
+    """What a workplace plan's statements say went in from pay over so many months: {own, employer, own_year, monthly, simple, account}, or None."""
+    back, parts = _back(today, span), {"own": 0, "employer": 0, "own_year": 0}
     names, months = {}, set()
-    for t in investments.trades(conn):
+    for t in investments.trades(conn) if trades is None else trades:
         if t["means"] != "deposit" or not t["amount"] or not t["day"] > back or t["day"] > today:
             continue
         said = f"{t['action']} {t['name'] or ''}".lower()
@@ -120,8 +127,36 @@ def workplace(conn, today):
     if not names:
         return None
     a = one(conn, "SELECT id, name FROM account WHERE id=?", max(names, key=names.get))
-    n = min(max(months_between(min(months) + "-01", today) + 1, 1), 12)          # a plan that began this year isn't spread over months before it
+    n = min(max(months_between(min(months) + "-01", today) + 1, 1), span)        # a plan that began this year isn't spread over months before it
     return parts | {"monthly": round((parts["own"] + parts["employer"]) / n), "months": n, "simple": bool(re.search(r"\bsimple\b", a["name"], re.I)), "account": a["name"]}
+
+
+def _put_in(paid, trades, conn, plan, today, span):
+    """What went in on average a month, over the full months before today."""
+    this = today[:7] + "-01"
+    seen = -sum(i["amount"] for i in paid if 1 <= months_between(i["date"][:7] + "-01", this) <= span) / span
+    if plan and plan["unseen"]:
+        return round(seen) + plan["unseen"]
+    work = workplace(conn, today, span, trades)
+    return round(seen) + (work["monthly"] if work else 0)
+
+
+def choices(conn, today=None):
+    """What the least each month can be made of: the yearly limits at this age, how full they are, and the match."""
+    today = today or date.today().isoformat()
+    plan, year = one(conn, "SELECT * FROM retirement ORDER BY id DESC LIMIT 1"), int(today[:4])
+    if not plan:
+        return {}
+    said = {r["key"]: r["value"] for r in rows(conn, "SELECT key, value FROM step_answer")}
+    work = workplace(conn, today)
+    kind = plan["work_plan"] or ("simple" if work and work["simple"] else "401k" if work else "none")
+    match = plan["match_pct"] if plan["match_pct"] is not None else float(said["match"]) if said.get("match") else 3 if kind in ("simple", "small") else 0
+    ira = next((y for y in contributions.overview(conn, today)["years"] if y["year"] == year), None)
+    hsa = -sum(i["amount"] for i in _items(conn, f"{year}-01-01", today) if i["category"] == "HSA contribution")
+    caps = lambda y, age: {"year": y, "ira": contributions.limit(y, plan["born"]), "plans": {k: limits.own(k, y, age) for k in limits.PLANS}, "hsa": limits.hsa(y, False, age), "family": limits.hsa(y, True, age), "roth": limits.ROTH.get(y)}
+    then = year - int(plan["born"][:4])
+    return {"limits": caps(year, then), "next_limits": caps(year + 1, then + 1), "work_plan": kind, "match_pct": match, "plans": {k: v[0] for k, v in limits.PLANS.items()},
+            "so_far": {"ira": ira["total"] if ira else 0, "own": work["own_year"] if work else 0, "hsa": hsa}}
 
 
 def overview(conn, today=None):
@@ -129,20 +164,22 @@ def overview(conn, today=None):
     accounts = rows(conn, "SELECT id, name, closed_on FROM account WHERE type='investment' AND archived=0 ORDER BY name")
     plan, table = one(conn, "SELECT * FROM retirement ORDER BY id DESC LIMIT 1"), kinds(conn)
     every, this = _items(conn, "0000", today), today[:7] + "-01"
+    span, trades = plan["span"] if plan else 12, investments.trades(conn)
     year = [i for i in every if 1 <= months_between(i["date"][:7] + "-01", this) <= 12]
     paid = [i for i in every if i["category"] in IN]
-    seen = round(-sum(i["amount"] for i in year if i["category"] in IN) / 12)
+    lately = [i for i in paid if 1 <= months_between(i["date"][:7] + "-01", this) <= span]
+    seen = round(-sum(i["amount"] for i in lately) / span)
     came = sum(i["amount"] for i in year if i["amount"] > 0 and i["kind"] == "income")
-    work, typed = workplace(conn, today), plan["unseen"] if plan else 0
-    unseen = typed or (work["monthly"] if work else 0)
+    work, typed = workplace(conn, today, trades=trades), plan["unseen"] if plan else 0
+    recent = work if span == 12 else workplace(conn, today, span, trades)
+    unseen = typed or (recent["monthly"] if recent else 0)
     # A figure typed in by hand goes first. It is held against the statements, where a year's amount written as a month's is easy to see.
     odd = typed and work and abs(typed - work["monthly"]) > work["monthly"] * .25
     parts = {}
-    for i in year:
-        if i["category"] in IN:
-            parts[i["category"]] = parts.get(i["category"], 0) - i["amount"]
-    out = {"unseen": unseen, "unseen_by": "you" if typed else "statements" if work else None, "workplace": work, "odd": {"typed": typed, "yearly": abs(typed / 12 - work["monthly"]) <= work["monthly"] * .25} if odd else None,
-           "seen_parts": [{"category": k, "monthly": round(v / 12)} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
+    for i in lately:
+        parts[i["category"]] = parts.get(i["category"], 0) - i["amount"]
+    out = {"unseen": unseen, "unseen_by": "you" if typed else "statements" if recent else None, "workplace": work, "recent": recent, "span": span, "odd": {"typed": typed, "yearly": abs(typed / 12 - work["monthly"]) <= work["monthly"] * .25} if odd else None,
+           "seen_parts": [{"category": k, "monthly": round(v / span)} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
     ids = {int(x) for x in plan["accounts"].split("|") if x} if plan else set()
     worth = _worth(conn, [a for a in accounts if not ids or a["id"] in ids])
     if worth:
@@ -163,6 +200,11 @@ def overview(conn, today=None):
         # What the time left needs after that value, beside what it would have needed had the assumed return come true.
         checks.append({"day": new["day"], "worth": new["amount"], "put_in": sum(a for a, _ in put), "expected": round(expected), "off": round(new["amount"] - expected),
                        "need": ask_for(plan, new["amount"], income, new["day"]), "would": ask_for(plan, expected, income, new["day"])})
+    # What went in, as the average of the months before each date, for every span there is to choose from
+    ends = [_back(today, k) for k in range(35, 0, -1)] + [today]
+    begun = min([i["date"] for i in paid] + [t["day"] for t in trades if t["means"] == "deposit" and t["day"]], default=today)
+    out |= {"averages": {str(n): _put_in(paid, trades, conn, plan, today, n) for n in sorted({3, 6, 12, 24, 36, span})},
+            "history": [{"month": d[:7], **{str(n): _put_in(paid, trades, conn, plan, d, n) if d >= begun else None for n in sorted({3, 6, 12, 24, 36, span})}} for d in ends]}
     planned = as_is = value
     pay, own = max(need["rising"] or 0, 0), saving
     for m in range(left + 1):

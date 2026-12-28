@@ -219,3 +219,107 @@ def test_a_years_amount_typed_as_a_months_is_noticed(app, settings):
     app.put("/api/retirement", json=plan | {"unseen": 0})
     d = app.get("/api/retirement").json()
     assert d["odd"] is None and d["unseen_by"] == "statements" and d["saving"] == d["workplace"]["monthly"] == 20000
+
+
+# Saving hard until a minimum is enough
+
+CAPS = {"ira": 750000, "plans": {"simple": 1700000}, "hsa": 440000, "family": 875000}
+SAVER = {"value": 9_000_000, "income": 6_000_000, "old": 430, "since": 0, "begun": 1, "age": 65, "saving": 100000, "replace_pct": 80, "takeout": 4, "other": 0, "growth": 8, "inflation": 3, "raises": 3, "goal": None,
+         "rate": 25, "least": ["ira", "match"], "match_pct": 3, "work_plan": "simple", "extra": 0, "ease": None}
+
+
+def _aim(*cases):
+    file = Path(__file__).parents[1] / "src/mono/static/nest.js"
+    code = f"import {{ aim, leastParts, nest }} from {json.dumps(file.as_uri())}; console.log(JSON.stringify({json.dumps(cases)}.map(p => {{ p.parts = leastParts(p, {json.dumps(CAPS)}); return {{ ...aim(p), parts: p.parts, goal_then: nest(p).goal_then }} }})))"
+    return json.loads(subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True).stdout)
+
+
+def _run(p, a):
+    """The same months walked one by one: the amount until `ease`, then only the minimum. Ends with the money of the last day."""
+    month = lambda percent: (1 + percent / 100) ** (1 / 12)
+    v, r = p["value"], month(p["growth"])
+    for m in range(a["left"]):
+        least = sum(x * month(rise) ** m for _, x, rise in a["parts"])
+        v = v * r + (max(a["pay"] * month(p["raises"]) ** m, least) if m < a["ease"] else least)
+    return v
+
+
+node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+
+
+@node
+def test_the_minimum_is_made_of_the_parts_ticked():
+    sums = [round(sum(x for _, x, _ in a["parts"])) for a in _aim(SAVER, SAVER | {"least": ["own", "rest"]}, SAVER | {"least": ["hsa", "family"], "extra": 5000}, SAVER | {"work_plan": "none"}, SAVER | {"least": []}, SAVER | {"least": ["own", "rest"], "income": 90_000_000})]
+    assert sums == [62500 + 15000, round(1700000 / 12), round(875000 / 12) + 5000, 62500, 0, round(1700000 / 12)]          # own and rest never pass the limit
+
+
+@node
+def test_the_usual_rate_goes_on_until_the_minimum_reaches_the_goal():
+    (a,) = _aim(SAVER)
+    assert 0 < a["ease"] == a["byRate"] < a["left"] and a["pay"] == pytest.approx(125000) and not a["done"]
+    assert 1 <= _run(SAVER, a) / a["goal_then"] < 1.01                          # the first month that is enough
+    assert _run(SAVER, a | {"ease": a["ease"] - 1}) < a["goal_then"]
+
+
+@node
+def test_with_the_age_fixed_a_fall_asks_for_more_and_a_gain_for_less():
+    age = _aim(SAVER)[0]["ease"] + 60
+    cases = [SAVER | {"ease": age, "value": round(9_000_000 * x)} for x in (.8, 1, 1.05, 4)]
+    fall, same, gain, plenty = _aim(*cases)
+    assert fall["pay"] > same["pay"] > gain["pay"] >= gain["least"]
+    for p, a in zip(cases[:3], (fall, same, gain)):
+        assert _run(p, a) == pytest.approx(a["goal_then"], rel=1e-6)
+        assert a["plan"]["reaches"] * 1.03 ** (a["left"] / 12) == pytest.approx(a["goal_then"], rel=1e-6)
+    assert plenty["done"] and plenty["pay"] == plenty["least"] and _run(cases[3], plenty) >= plenty["goal_then"]
+
+
+@node
+def test_an_age_that_passed_or_a_rate_too_low_is_said():
+    late, low, over = _aim(SAVER | {"ease": -3}, SAVER | {"rate": 5, "least": ["match"], "value": 0}, SAVER | {"old": 65 * 12})
+    assert late["late"] and late["pay"] == pytest.approx(125000) and late["ease"] == late["byRate"]
+    assert low["byRate"] is None and low["ease"] == low["left"] and low["plan"]["reaches"] * 1.03 ** (low["left"] / 12) < low["goal_then"]
+    assert over["pay"] is None and over["left"] == 0
+
+
+def test_the_plan_keeps_its_minimum_and_the_day_its_goal_was_written(app, settings):
+    app.ok("/api/accounts", {"name": "Nest", "type": "investment"})
+    plan = {"model": "moneyguy", "born": "1991-03", "age": 65, "income": 6000000, "replace_pct": 80, "takeout": 4, "growth": None, "inflation": 3, "raises": 3, "goal": 90_000_000, "unseen": 40000, "accounts": []}
+    assert app.put("/api/retirement", json=plan).status_code == 200
+    d = app.get("/api/retirement").json()
+    assert (d["plan"]["rate"], d["plan"]["least"], d["plan"]["span"], d["plan"]["ease_age"]) == (25, "ira|match", 12, None) and d["work_plan"] == "none"
+    assert d["averages"]["12"] == d["saving"] == 40000 and len(d["history"]) == 36
+    with connect(settings.db_path) as conn:
+        conn.execute("UPDATE retirement SET set_on='2025-01-15'")
+    more = {"least": ["ira", "own", "ira"], "ease_age": 48.5, "span": 7, "rate": 20, "work_plan": "small", "match_pct": 4}
+    assert app.put("/api/retirement", json=plan | more).status_code == 200
+    d = app.get("/api/retirement").json()
+    assert d["plan"]["least"] == "ira|own" and d["plan"]["ease_age"] == 48.5 and d["work_plan"] == "small" and d["match_pct"] == 4 and "7" in d["averages"]
+    assert d["plan"]["set_on"] == "2025-01-15"                       # still the money of the day the number was written
+    app.put("/api/retirement", json=plan | {"goal": 95_000_000})
+    assert app.get("/api/retirement").json()["plan"]["set_on"] == date.today().isoformat()
+    for wrong in ({"least": ["boat"]}, {"span": 0}, {"rate": 0}, {"work_plan": "x"}):
+        assert app.put("/api/retirement", json=plan | wrong).status_code == 422
+
+
+def test_the_average_follows_the_months_chosen(app, settings, checking):
+    today, rows = date(2026, 12, 20), [(f"2026-{m:02}-10", "FUND CO", f"-{100 if m < 9 else 400}.00") for m in range(1, 12)]
+    app.send_file("a.csv", "Date,Description,Amount\n" + "\n".join(",".join(r) for r in rows), account_id=checking)
+    app.ok("/api/bulk", {"ids": [i["id"] for i in app.items()], "set": {"category": "Retirement contribution"}})
+    plan = {"model": "moneyguy", "born": "1991-03", "age": 65, "income": 6000000, "replace_pct": 80, "takeout": 4, "growth": 7, "inflation": 3, "raises": 3, "accounts": []}
+    from mono import retire
+    got = {}
+    for span in (3, 6, 12):
+        app.put("/api/retirement", json=plan | {"span": span})
+        with connect(settings.db_path) as conn:
+            d = retire.overview(conn, today.isoformat())
+        got[span] = d["saving"]
+        assert d["averages"][str(span)] == d["saving"] == d["history"][-1][str(span)]
+    assert got == {3: 40000, 6: 25000, 12: round((8 * 100 + 3 * 400) * 100 / 12)}
+    assert d["history"][0]["3"] is None                              # nothing is known that far back
+
+
+def test_limits_follow_the_age():
+    from mono import limits
+    assert [limits.own("simple", 2027, a) for a in (30, 50, 61, 64)] == [1750000, 2150000, 2275000, 2150000]
+    assert limits.own("none", 2026) is None and limits.own("401k", 2026, 40) == 2450000 and limits.own("simple", 1999) is None
+    assert limits.hsa(2026, False, 40) == 440000 and limits.hsa(2027, True, 56) == 1000000 and limits.hsa(2020, True) is None

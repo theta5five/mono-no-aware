@@ -1,13 +1,13 @@
-// Retirement: what to save, answered live. Sliders try things out; nothing is kept until "Keep these".
+// Retirement: what to save, answered live. Sliders try things out; nothing is kept until "Keep this plan".
 import { lines } from './chart.js'
-import { amt, api, ask, field, fromCents, h, pick, plain, toCents } from './lib.js'
-import { nest } from './nest.js'
+import { amt, api, ask, field, fromCents, h, pick, plain, svg, toCents } from './lib.js'
+import { aim, leastParts, nest } from './nest.js'
 
 const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const input = (value, more = {}) => h('input', { value: value ?? '', ...more })
 const r = (...x) => h('td', { class: 'r' }, ...x)
 const percent = (box, what) => { const n = Number(box.value.replace('%', '').replace('−', '-')); if (!box.value.trim() || !Number.isFinite(n)) throw new Error(`Write ${what} as a number, such as 3.`); return n }
-const body = (p, more) => ({ model: p.model, born: p.born, age: p.age, goal: p.goal, income: p.income, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, unseen: p.unseen, accounts: p.accounts ? p.accounts.split('|').filter(Boolean).map(Number) : [], ...more })
+const body = (p, more) => ({ model: p.model, born: p.born, age: p.age, goal: p.goal, income: p.income, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, unseen: p.unseen, accounts: p.accounts ? p.accounts.split('|').filter(Boolean).map(Number) : [], span: p.span, rate: p.rate, least: p.least?.split('|').filter(Boolean), extra: p.extra, match_pct: p.match_pct, work_plan: p.work_plan, ease_age: p.ease_age, ...more })
 let tried = null                 // what the sliders say, kept while you look at other pages
 
 /** A typed amount that the plan's statements speak against. */
@@ -19,13 +19,17 @@ function oddPart(app, d, money) {
 
 /** Where "you save" comes from, part by part, and what looks wrong in it. */
 function savingPart(app, d, money) {
-  const w = d.workplace
-  const rows = [...d.seen_parts.map(x => [x.category, 'left your bank accounts, a twelfth of the last 12 months', x.monthly]),
+  const w = d.recent
+  const rows = [...d.seen_parts.map(x => [x.category, `left your bank accounts, the average of the last ${d.span} months`, x.monthly]),
     d.unseen > 0 && ['Saved from pay before it arrives', d.unseen_by === 'you' ? 'the monthly amount you typed' : `${money(w.own)} of yours and ${money(w.employer)} from your employer, over ${w.months} months of ${w.account} statements`, d.unseen]].filter(Boolean)
   return h('section', {}, h('h2', {}, 'What you save now'),
     rows.length ? table(['Where', '>A month', '>Of income'], [...rows.map(([a, b, v]) => h('tr', {}, h('td', {}, a, h('div', { class: 'sub small' }, b)), r(money(v)), r(d.income ? `${(v * 1200 / d.income).toFixed(1)}%` : ''))), h('tr', { class: 'total' }, h('td', {}, 'Together'), r(money(d.saving)), r(d.saving_share == null ? '' : `${d.saving_share}%`))]) : h('p', {}, 'Nothing seen yet.'),
     h('p', { class: 'sub' }, `The percentage is this divided by ${d.plan.income ? 'the yearly income you wrote' : 'what came into your accounts'}, ${money(d.income)}. The guides count retirement savings this way, the employer’s part included.`))
 }
+
+const LINES = [['plan', 'Your plan', 'var(--line-plan)'], ['now', 'As you save now', 'var(--line-now)'], ['least', 'Only your minimum', 'var(--line-least)'], ['goal', 'Just enough for the goal', 'var(--ink)', '5 4'], ['high', 'Your plan, return 1 point higher', 'var(--line-plan)', '2 3'], ['low', 'Your plan, return 2 points lower', 'var(--line-plan)', '7 3']]
+const PARTS = { ira: ['IRA, Roth or traditional, filled up', 'One limit for both together. A Roth IRA takes money after tax, and what comes out later is tax-free.'], match: ['Your employer’s match', 'On top of your own limits, and before tax.'], own: ['The part of your pay that earns the match', 'Usually before tax. An employer who matches adds nothing without it.'],
+  rest: ['The rest of your pay up to the plan’s limit', 'Together with the line above, this fills your side of the workplace plan.'], hsa: ['HSA for yourself, filled up', 'Only with a health plan that allows one.'], family: ['HSA for a family, filled up', 'Takes the place of the line above.'], extra: ['Something else each month', 'Such as a brokerage account. It has no limit.'] }
 
 export async function retireView(app) {
   const d = await api('/retirement'), cur = app.status.currency, p = d.plan, money = v => plain(Math.round(v), cur), round = v => money(Math.round(v / 100) * 100).replace(/[.,]00$/, ''), each = n => n?.rising == null ? 'not possible any more' : n.rising <= 0 ? 'nothing more' : plain(n.rising, cur)
@@ -33,67 +37,144 @@ export async function retireView(app) {
   const accounts = !d.accounts.length ? h('div', { class: 'needs' }, h('p', {}, 'No investment account is here yet, so nothing counts as already saved. Add one with its balance, or its statements under Add files. Each new balance works out the monthly amount again.'), h('button', { onclick: () => app.go('accounts') }, 'Add an account')) : d.value == null ? h('p', { class: 'warn' }, 'The accounts chosen have no balance yet, so nothing counts as already saved.') : null
   if (!p) return [head, h('p', {}, 'How much to save follows from your income, your age and what your accounts are worth. It changes when one of them does. Start from the assumptions of The Money Guy Show or Fidelity, and change any of them.'), accounts, d.seen > 0 && h('p', {}, `About ${money(d.seen)} a month went from your accounts into retirement and investments over the last 12 months.`)]
   if (!d.need) return [head, accounts, h('p', {}, 'No income is known yet. Write what you earn a year under Change the plan.')]
-  const m = d.models[p.model], base = { value: d.value || 0, income: d.income, old: d.months_old, since: d.since, begun: Math.round(p.age * 12) - d.months_old - d.months, age: p.age, saving: d.saving, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, goal: p.goal }
-  const now = tried && tried.id === p.created_at + d.saving + d.value ? tried : { id: p.created_at + d.saving + d.value, ...base, spread: false }
+  const m = d.models[p.model], born = d.months_old, begun = Math.round(p.age * 12) - born - d.months, caps = d.limits
+  const kept = { age: p.age, saving: d.saving, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, goal: p.goal, rate: p.rate, ease_age: p.ease_age, least: p.least, extra: p.extra, match_pct: d.match_pct, work_plan: d.work_plan, span: p.span }
+  const id = p.created_at + d.saving + d.value, now = tried && tried.id === id ? tried : { id, ...kept, tilt: 0, after: false, on: { goal: true, plan: true, now: true, least: true } }
   tried = now
-  const live = h('div'), told = {}, born = d.months_old, year = months => { const [y, mo] = new Date().toISOString().split('-').map(Number), t = y * 12 + mo - 1 + months; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}` }
-  const ageAt = months => Math.floor((born + months) / 12)
-  const top = Math.max(d.saving * 2, d.income / 12 * .6, (d.need.rising || 0) * 2)
+  const months = age => Math.round(age * 12) - born - begun, ageAt = n => (born + begun + n) / 12, says = age => { const a = Math.round(age * 12); return a % 12 ? `${Math.floor(a / 12)} and ${a % 12} month${a % 12 === 1 ? '' : 's'}` : `${a / 12}` }
+  const brief = age => { const a = Math.round(age * 12); return `${Math.floor(a / 12)}${a % 12 ? ` y ${a % 12} m` : ''}` }
+  const year = n => { const [y, mo] = new Date().toISOString().split('-').map(Number), t = y * 12 + mo - 1 + n; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}` }
+  /** What the arithmetic takes. The month from which the minimum is enough, unless you fixed one, is where your rate leads from today's real worth. */
+  const facts = (from, more) => {
+    const q = { ...from, value: Math.round((d.value || 0) * (1 + (from.tilt || 0) / 100)), income: d.income, old: born, begun, since: from.goal === p.goal && from.other === p.other ? d.since : 0, least: from.least.split('|').filter(Boolean), ...more }
+    q.parts = leastParts(q, caps)
+    q.ease = from.ease_age != null ? months(from.ease_age) : from.tilt ? aim({ ...q, value: d.value || 0, ease: null }).byRate || null : null
+    return q
+  }
+  const live = h('div'), below = h('div'), told = {}, top = Math.max(d.saving * 2, d.income / 12 * .6)
   const sliders = [
+    ['rate', 'Save until the minimum is enough', 5, 60, 1, v => `${v}% of income`],
+    ['ease_age', 'Only the minimum from age', Math.ceil(d.age_now * 4) / 4, p.age, .25, v => `${brief(v)}${now.ease_age == null ? ', by the rate' : ''}`],
+    ['tilt', 'Try: accounts up or down', -60, 60, 5, v => v ? `${v > 0 ? '+' : '−'}${Math.abs(v)}%, ${round((d.value || 0) * (1 + v / 100))}` : 'as they are'],
+    ['saving', 'Try: what you put in now', 0, Math.ceil(top / 10000) * 10000, 2500, v => `${round(v)} a month (${(v * 1200 / d.income).toFixed(0)}%)`],
     ['age', 'Stop working at', Math.max(Math.ceil(d.age_now) + 1, 40), 75, 1, v => `${v}`],
-    ['saving', 'Save each month', 0, Math.ceil(top / 10000) * 10000, 2500, v => `${round(v)}${d.income ? ` (${(v * 1200 / d.income).toFixed(0)}%)` : ''}`],
     ['growth', 'Return a year, before inflation', 2, 12, .1, v => `${Number(v).toFixed(1)}%${now.growth == null ? ', by your age' : ''}`],
-    !p.goal && ['replace_pct', 'Spend then, of your last income', 30, 120, 1, v => `${v}%`],
-    ['other', 'From elsewhere then, a month, such as Social Security', 0, 400000, 5000, v => v ? round(v) : 'nothing'],
+    ['replace_pct', 'Spend then, of your last income', 30, 120, 1, v => now.goal ? 'your own number is used' : `${v}%`],
+    ['other', 'From elsewhere then, a month, such as Social Security', 0, 400000, 5000, v => now.goal ? 'your own number is used' : v ? round(v) : 'nothing'],
     ['raises', 'Your raises a year', 0, 8, .1, v => `${Number(v).toFixed(1)}%`],
-  ].filter(Boolean)
-  const shownAt = k => k === 'growth' && now.growth == null ? d.growth : now[k]
-  const boxes = sliders.map(([k, label, lo, hi, by, says]) => {
+  ]
+  let led = null, settle = null
+  const shownAt = k => k === 'growth' && now.growth == null ? d.growth : k === 'ease_age' && now.ease_age == null ? led ?? now.age : now[k]
+  const boxes = sliders.map(([k, label, lo, hi, by, words]) => {
     const box = h('input', { type: 'range', min: lo, max: hi, step: by, id: `s-${k}` }), out = h('output', { for: `s-${k}`, class: 'ink' })
-    box.value = shownAt(k)
-    told[k] = () => { box.value = shownAt(k); out.textContent = says(shownAt(k)) }
-    box.oninput = () => { now[k] = Number(box.value); out.textContent = says(now[k]); draw() }
-    out.textContent = says(shownAt(k))
+    told[k] = () => { if (k === 'ease_age') box.max = now.age; box.value = shownAt(k); out.textContent = words(shownAt(k)); if (k === 'replace_pct' || k === 'other') box.disabled = !!now.goal }
+    box.oninput = () => { now[k] = Number(box.value); if (k === 'age' && now.ease_age > now.age) now.ease_age = now.age; draw() }
     return h('div', { class: 'slide' }, h('label', { for: `s-${k}` }, label), out, box)
   })
-  const spread = h('input', { type: 'checkbox', checked: now.spread, onchange: e => { now.spread = e.target.checked; draw() } })
-  const changed = () => Object.keys(base).some(k => now[k] !== base[k])
-  const reset = h('button', { onclick: () => { Object.assign(now, base); Object.values(told).forEach(f => f()); draw() } }, 'Back to my plan')
-  const keep = h('button', { class: 'primary', onclick: () => app.act(() => api('/retirement', { method: 'PUT', body: body(p, { age: now.age, growth: now.growth, replace_pct: now.replace_pct, other: now.other, raises: now.raises }) }), 'Plan changed', () => { tried = null }) }, 'Keep these')
-  const tile = (label, value, says, tone) => h('div', { class: 'end' }, h('h2', {}, label), h('span', { class: `sum ${tone || ''}` }, value), h('p', { class: 'sub small' }, says))
+  const same = (a, b) => Object.keys(kept).every(k => a[k] === b[k])
+  const reset = h('button', { onclick: () => { Object.assign(now, kept, { tilt: 0 }); fill(); draw() } }, 'Back to my plan')
+  const keep = h('button', { class: 'primary', onclick: () => {
+    const save = k => now[k] === kept[k] ? p[k] : now[k]
+    app.act(() => api('/retirement', { method: 'PUT', body: body(p, { age: now.age, growth: now.growth, replace_pct: now.replace_pct, other: now.other, raises: now.raises, goal: now.goal, rate: now.rate, least: now.least.split('|').filter(Boolean), extra: now.extra, span: now.span, match_pct: save('match_pct'), work_plan: save('work_plan'), ease_age: settle }) }), 'Plan kept', () => { tried = null })
+  } }, 'Keep this plan')
+  const loose = h('button', { onclick: () => { now.ease_age = null; draw() } }, 'Let the rate decide the age')
+
+  // Boxes to type in, and the parts of the minimum
+  const typed = (value, label, read, more = {}) => { const box = input(value, { inputmode: 'decimal', 'aria-label': label, ...more }); box.onchange = () => { try { read(box.value.trim()); box.setCustomValidity('') } catch (e) { box.setCustomValidity(e.message); box.reportValidity(); return } draw() }; return box }
+  const goalBox = typed('', 'Retirement number, in today’s money', v => { now.goal = v ? toCents(v) || null : null }, { id: 'r-goal', placeholder: p.goal ? 'blank: from income' : `blank: ${round(d.goal)} from income` })
+  const extraBox = typed('', 'Something else each month', v => { now.extra = v ? Math.abs(toCents(v)) : 0 }, { size: 9 })
+  const matchBox = typed('', 'Percent of your pay the employer adds', v => { const n = Number(v.replace('%', '')); if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error('Write a percent, such as 3.'); now.match_pct = n }, { size: 4 })
+  const planPick = pick([...Object.entries(d.plans).map(([id, name]) => ({ id, name })), { id: 'none', name: 'No workplace plan' }], now.work_plan); planPick.id = 'r-plan'; planPick.onchange = () => { now.work_plan = planPick.value; draw() }
+  const spanPick = pick([...new Set([...Object.keys(d.averages).map(Number)])].sort((a, b) => a - b).map(n => ({ id: String(n), name: `the last ${n} months` })), String(now.span)); spanPick.id = 'r-span'; spanPick.onchange = () => { now.span = Number(spanPick.value); now.saving = d.averages[now.span]; draw() }
+  const cells = {}, picks = {}
+  const lineOf = k => {
+    const [name, note] = PARTS[k], tick = k === 'extra' ? null : h('input', { type: 'checkbox', id: `r-${k}`, onchange: e => { const on = new Set(now.least.split('|').filter(Boolean)); e.target.checked ? on.add(k) : on.delete(k); if (e.target.checked && k === 'hsa') on.delete('family'); if (e.target.checked && k === 'family') on.delete('hsa'); now.least = Object.keys(PARTS).filter(x => on.has(x)).join('|'); draw() } })
+    picks[k] = tick; cells[k] = ['month', 'year', 'done', 'next'].map(() => r())
+    return h('tr', {}, h('td', {}, tick, tick && ' ', h('label', tick ? { for: `r-${k}` } : {}, name), k === 'match' && h('span', { class: 'nowrap' }, ', ', matchBox, ' % of pay'), k === 'extra' && h('span', {}, ' ', extraBox), h('div', { class: 'sub small' }, note)), ...cells[k])
+  }
+  const sum = [r(), r()], parts = table(['Goes in', '>A month', `>A year, ${caps.year}`, `>In so far in ${caps.year}`, `>Limit in ${caps.year + 1}`], [...Object.keys(PARTS).map(lineOf), h('tr', { class: 'total' }, h('td', {}, 'Your minimum'), ...sum, r(), r())])
+  const fill = () => { goalBox.value = now.goal ? fromCents(now.goal) : ''; extraBox.value = now.extra ? fromCents(now.extra) : ''; matchBox.value = now.match_pct; planPick.value = now.work_plan; spanPick.value = String(now.span) }
+  const drawParts = q => {
+    const all = Object.fromEntries(leastParts({ ...q, least: ['ira', 'match', 'own', 'rest', 'hsa'] }, caps).map(([k, a]) => [k, a])), on = new Set(q.least), next = d.next_limits, room = q.work_plan === 'none' ? null : v => v.plans[q.work_plan]
+    all.family = caps.family ? caps.family / 12 : null; all.extra = now.extra
+    const most = { ira: next.ira, rest: room?.(next), hsa: next.hsa, family: next.family }, done = { ira: d.so_far.ira, own: d.so_far.own, hsa: d.so_far.hsa, family: d.so_far.hsa }
+    for (const k of Object.keys(PARTS)) {
+      if (picks[k]) { picks[k].checked = on.has(k); picks[k].disabled = all[k] == null && !on.has(k) }
+      const texts = [all[k] == null ? '–' : round(all[k]), all[k] == null ? '–' : round(all[k] * 12), done[k] == null ? '' : round(done[k]), most[k] ? round(most[k]) : '']
+      cells[k].forEach((c, i) => { c.textContent = texts[i] })
+    }
+    const total = q.parts.reduce((s, x) => s + x[1], 0); sum[0].textContent = round(total); sum[1].textContent = round(total * 12)
+  }
+
+  const swatch = ([, , colour, dash]) => svg('svg', { width: 22, height: 8, 'aria-hidden': 'true' }, svg('line', { x1: 0, x2: 22, y1: 4, y2: 4, stroke: colour, 'stroke-width': 2, ...(dash ? { 'stroke-dasharray': dash } : {}) }))
+  const toggles = h('div', { class: 'legend' }, LINES.map(l => h('label', {}, h('input', { type: 'checkbox', checked: !!now.on[l[0]], onchange: e => { now.on[l[0]] = e.target.checked; draw() } }), ' ', swatch(l), ' ', l[1])), h('label', {}, h('input', { type: 'checkbox', checked: now.after, onchange: e => { now.after = e.target.checked; draw() } }), ' The years after work, too'))
+  const tile = (label, value, note, tone) => h('div', { class: 'end' }, h('h2', {}, label), h('span', { class: `sum ${tone || ''}` }, value), h('p', { class: 'sub small' }, note))
   const guide = pick(Object.entries(d.models).map(([id, x]) => ({ id, name: x.name })), now.guide || (d.models[p.model] ? p.model : 'moneyguy')); guide.setAttribute('aria-label', 'Compare with'); guide.onchange = () => { now.guide = guide.value; draw() }
   const between = (marks, age) => { if (age <= marks[0][0]) return marks[0][1] * age / marks[0][0]; for (let i = 1; i < marks.length; i++) if (age <= marks[i][0]) { const [a, x] = marks[i - 1], [b, y] = marks[i]; return x + (y - x) * (age - a) / (b - a) } return marks.at(-1)[1] }
+
+  /** Worth after k months, between the points of a path. Money that runs out within a year is drawn down to 0, then the line ends. */
+  const near = (path, k) => { const j = path.findIndex(x => x.months >= k), b = path[j], c = path[j - 1], z = path.at(-1); return !b ? z.worth === 0 && k - z.months < 12 ? 0 : null : b.months === k || !c ? b.worth : c.worth + (b.worth - c.worth) * (k - c.months) / (b.months - c.months) }
+
   function draw() {
-    const g = nest(now), was = nest(base), low = nest({ ...now, shift: -2 }), high = nest({ ...now, shift: 1 }), gap = g.rising == null ? null : g.rising - now.saving, at = (n, k) => { const j = n.path.findIndex(x => x.months >= k), b = n.path[j], a = n.path[j - 1]; return !b ? null : b.months === k || !a ? b.worth : a.worth + (b.worth - a.worth) * (k - a.months) / (b.months - a.months) }
-    const months = [...new Set([g, ...(now.spread ? [low, high] : [])].flatMap(n => n.path.map(x => x.months)))].sort((a, b) => a - b).filter(k => at(g, k) != null || now.spread)
-    const points = months.map(k => ({ label: `Age ${ageAt(k)}, ${year(k)}`, tick: `age ${ageAt(k)}`, now: at(g, k) ?? null, goal: k <= g.left ? g.goal : null, low: at(low, k) ?? null, high: at(high, k) ?? null }))
-    const series = [['now', 'Your accounts', 'var(--band)'], ['goal', 'Needed when work ends', 'var(--pencil)', true], ...(now.spread ? [['high', 'Return 1 point higher', 'var(--good)', true], ['low', 'Return 2 points lower', 'var(--ask)', true]] : [])]
-    const diff = g.free != null && was.free != null ? g.free - was.free : 0, marks = d.models[guide.value].marks
-    reset.disabled = !changed(); keep.disabled = !Object.keys(base).some(k => k !== 'saving' && now[k] !== base[k])
+    const q = facts(now), g = nest(q), a = aim(q), dear = (1 + now.inflation / 100) ** (g.left / 12), full = (run, n) => now.after ? [...run.path, ...n.rest(run.reaches * dear).path] : run.path
+    led = ageAt(a.done ? 0 : a.ease); if (now.ease_age != null && now.ease_age * 12 - born <= 0) led = now.ease_age
+    Object.values(told).forEach(f => f()); drawParts(q)
+    const paths = { goal: nest({ ...q, saving: g.rising ?? 0 }).path.filter(x => x.months <= g.left), plan: full(a.plan, g), now: now.after ? g.path : g.path.filter(x => x.months <= g.left), least: full(a.only, g) }
+    // A better or worse market meets the same payments, so only the return differs
+    const market = s => { const n = nest({ ...q, shift: s }), r = n.rate / 1200, step = 1 + r, up = (1 + now.raises / 100) ** (1 / 12), cheap = (1 + now.inflation / 100) ** (1 / 12); let v = q.value; const path = []; for (let k = 0; k <= g.left; k++) { if (k % 12 === 0 || k === g.left) path.push({ months: k, worth: v / cheap ** k }); v = v * step + (k < a.ease ? Math.max(a.pay * up ** k, a.leastAt(k)) : a.leastAt(k)) } return full({ path, reaches: path.at(-1).worth }, n) }
+    if (now.on.high) paths.high = market(1)
+    if (now.on.low) paths.low = market(-2)
+    const shown = LINES.filter(([k]) => now.on[k])
+    const spots = [...new Set(shown.flatMap(([k]) => paths[k].map(x => x.months)))].filter(k => k % 12 === 0 && k <= g.left || (k - g.left) % 12 === 0 && k >= g.left).sort((x, y) => x - y)
+    const points = spots.map(k => ({ label: `Age ${Math.floor(ageAt(k))}, ${year(k)}`, tick: `age ${Math.floor(ageAt(k))}`, ...Object.fromEntries(shown.map(([n]) => [n, near(paths[n], k)])) }))
+    const short = a.pay == null ? null : a.pay - now.saving, bare = !q.parts.length
+    // The age is only fixed when there is one: not while the minimum is enough already, nor when the rate never gets there
+    settle = a.done || (now.ease_age == null && a.byRate == null) ? now.ease_age : Math.round(led * 1000) / 1000
+    reset.disabled = same(now, kept) && !now.tilt; keep.disabled = Object.keys(kept).every(k => k === 'saving' || now[k] === kept[k]) && settle === p.ease_age
+    loose.hidden = now.ease_age == null
+    const until = a.done ? 'Your minimum alone reaches the goal from here' : `${a.share.toFixed(1)}% of income, ${a.ease >= a.left ? 'until work ends' : `until age ${says(ageAt(a.ease))}. Then ${bare ? 'nothing' : 'only your minimum'}`}`
+    const rule = a.done ? `The accounts hold more than the ${round(a.enough)} that is enough for your minimum to do the rest. You can put in less from now on; if they fall below that, the amount here goes up again.`
+      : a.late ? `The age you set for easing off has passed, but the accounts hold less than the ${round(a.enough)} needed for that. So ${now.rate}% goes on ${a.byRate == null ? 'until work ends' : `until age ${says(ageAt(a.byRate))}`}.`
+      : a.byRate == null && now.ease_age == null ? `Saving ${now.rate}% doesn’t make the minimum enough before work ends. ${g.rising == null ? '' : `Reaching the goal takes ${g.needShare.toFixed(1)}% all the way.`}`
+      : now.ease_age == null && !now.tilt ? `Saving ${now.rate}% makes your minimum enough at age ${says(ageAt(a.ease))}. Keep the plan to hold on to that age. From then on a fall raises what to put in each month, and a gain lowers it.`
+      : `To ease off at age ${says(ageAt(a.ease))}, put in ${round(a.pay)} a month: ${Math.abs(a.pay - a.usual) < 500 ? `your usual ${now.rate}%` : a.pay > a.usual ? `${round(a.pay - a.usual)} more than your usual ${now.rate}%` : `${round(a.usual - a.pay)} less than your usual ${now.rate}%`}.${a.byRate === a.ease ? '' : a.byRate == null ? ` With ${now.rate}% the minimum isn’t enough before work ends.` : ` With ${now.rate}% you would ease off at age ${says(ageAt(a.byRate))} instead.`}`
     live.replaceChildren(
       h('div', { class: 'ends' },
-        tile('Needed each month', g.rising == null ? 'too late' : g.rising <= 0 ? 'nothing more' : round(g.rising), g.rising > 0 ? `${g.needShare.toFixed(1)}% of income, growing with your raises` : 'What is there grows to the goal by itself'),
-        tile(gap > 0 ? 'Short by' : 'Ahead by', gap == null ? '–' : round(Math.abs(gap)), gap > 0 ? 'a month, beside what the slider saves' : 'a month more than needed', gap > 0 ? 'warn' : 'goodtext'),
-        tile('Enough at age', g.free == null ? 'not reached' : `${ageAt(g.free)}`, g.free == null ? 'With these figures the goal keeps running ahead' : diff ? `${Math.abs(diff) < 12 ? `${Math.abs(diff)} months` : `${(Math.abs(diff) / 12).toFixed(1)} years`} ${diff < 0 ? 'earlier' : 'later'} than your plan` : `in ${year(g.free).slice(0, 4)}, if you stopped then`),
-        tile('Then to spend', round(g.spend), `a month in today’s money${now.other ? `, beside ${round(now.other)} from elsewhere` : ''}. ${g.gone == null ? 'It lasts past age 100' : `It lasts until age ${ageAt(g.gone)}`}`)),
-      lines(points, series, cur, 'Worth of the accounts at each age, before and after work ends, in today’s money'),
-      h('p', { class: 'sub' }, `At ${now.age} the accounts reach about ${round(g.reaches)} in today’s money; ${round(g.goal)} is needed. ${round(g.put)} of it is what you still put in. After that the line shows spending ${now.takeout}% in the first year and the same buying power from then on. Real years go up and down; the line is only the average that is assumed.`),
+        tile('Put in each month now', a.pay == null ? 'too late' : round(a.pay), a.pay == null ? 'Work ends this month' : until),
+        tile('You put in now', round(now.saving), `${now.saving === d.averages[now.span] ? `a month, average of ${now.span} months. ` : 'a month, tried out. '}${short == null ? '' : Math.abs(short) < 100 ? 'Just right' : short > 0 ? `${round(short)} less than the plan` : `${round(-short)} more than the plan`}`, short > 100 ? 'warn' : 'goodtext'),
+        tile('Your minimum', round(a.least), a.done ? 'a month. It is enough already' : `a month. Enough once the accounts hold ${round(a.enough)}; they hold ${round(q.value)}`),
+        tile('Retirement number', round(g.goal), `in today’s money, at age ${now.age}. ${round(g.spend)} a month to spend${now.other && !now.goal ? `, beside ${round(now.other)} from elsewhere` : ''}`)),
+      h('p', {}, rule), toggles,
+      shown.length ? lines(points, shown.map(([k, name, colour, dash]) => [k, name, colour, dash]), cur, 'Worth of the accounts at each age, in today’s money', false) : h('p', { class: 'sub' }, 'Tick a line to draw it.'),
+      h('p', { class: 'sub' }, `In today’s money. At ${now.age}: your plan ${round(a.plan.reaches)}, as you save now ${round(g.reaches)}, only the minimum ${round(a.only.reaches)}. As you save now, the minimum would be enough ${a.byNow == null ? 'at no age before work ends' : `from age ${says(ageAt(a.byNow))}`}. Real years go up and down; the lines are only the average that is assumed.`))
+    const marks = d.models[guide.value].marks, ages = [...new Set([30, 35, 40, 45, 50, 55, 60, 65, 70, now.age])].filter(x => x * 12 > born && x <= now.age).sort((x, y) => x - y)
+    const put = d.history.map(x => ({ label: x.month, avg: x[now.span], pay: a.pay, least: a.least }))
+    below.replaceChildren(
+      h('h2', {}, 'What you put in, month by month'),
+      lines(put, [['avg', `Average of the ${now.span} months before`, 'var(--line-now)'], ['pay', 'To put in now', 'var(--line-plan)', '5 4'], ['least', 'Your minimum now', 'var(--line-least)', '5 4']], cur, 'What went in each month on average over the last three years, beside what to put in now'),
+      h('p', { class: 'sub' }, `The dashed lines are today’s amounts, drawn back for comparison.${d.unseen_by === 'you' ? ' The amount you typed as saved from pay counts in every month.' : ''}`),
       h('div', { class: 'head' }, h('h2', {}, 'Stops on the way'), guide),
-      table(['At age', 'In', '>Your accounts', '>The guide', ''], [...new Set([30, 35, 40, 45, 50, 55, 60, 65, now.age])].filter(a => a * 12 > born && a <= now.age).sort((a, b) => a - b).map(a => {
-        const k = a * 12 - born, worth = nest({ ...now, age: a }).reaches, want = between(marks, a) * now.income * ((1 + now.raises / 100) / (1 + now.inflation / 100)) ** (k / 12)
-        return h('tr', {}, h('td', {}, a), h('td', {}, year(k)), r(round(worth)), r(round(want), h('div', { class: 'sub small' }, `${between(marks, a).toFixed(1)} × income`)), h('td', { class: worth >= want ? 'goodtext' : 'warn' }, worth >= want ? '✓ there' : `${round(want - worth)} below`))
+      table(['At age', 'In', '>Just enough', '>Your plan', '>As you save now', '>Only the minimum', '>The guide'], ages.map(x => {
+        const k = months(x), want = between(marks, x) * d.income * ((1 + now.raises / 100) / (1 + now.inflation / 100)) ** (k / 12)
+        return h('tr', {}, h('td', {}, x), h('td', {}, year(k)), ...['goal', 'plan', 'now', 'least'].map(n => r(round(near(paths[n], k)))), r(round(want), h('div', { class: 'sub small' }, `${between(marks, x).toFixed(1)} × income`)))
       })))
   }
-  draw()
-  return [head, accounts, oddPart(app, d, money),
-    h('p', {}, 'Move a slider and everything below answers. Nothing is changed until you keep it. What you save each month is only tried out: the plan takes it from your payments.'),
-    h('section', { class: 'sliders' }, boxes), h('div', { class: 'head' }, reset, keep, h('label', {}, spread, ' Show a better and a worse market')), live, savingPart(app, d, money),
-    h('section', {}, h('h2', {}, 'Your plan'), h('p', {}, `To save each month now: ${each(d.need)}${d.need.share > 0 ? `, ${d.need.share}% of income` : ''}, growing ${p.raises}% a year with your income. The same amount every month until then would be ${d.need.even > 0 ? money(d.need.even) : 'nothing'}.`),
+  fill(); draw()
+  const roth = caps.roth, small = text => h('p', { class: 'sub' }, text)
+  return [head, accounts, oddPart(app, d, money), live, h('div', { class: 'head' }, keep, reset, loose),
+    h('p', { class: 'sub' }, 'Move or tick anything below and the figures above answer. Nothing is changed until you keep it. The two marked “Try” are never kept.'),
+    h('section', { class: 'sliders' }, h('div', { class: 'slide' }, h('label', { for: 'r-goal' }, 'Your own retirement number, in today’s money'), h('span'), goalBox), h('div', { class: 'slide' }, h('label', { for: 'r-span' }, 'What you put in now is the average of'), h('span'), spanPick), ...boxes),
+    h('section', {}, h('h2', {}, 'Your minimum'), h('p', {}, 'Tick what always goes in, whatever the market does.'), h('p', {}, h('label', { for: 'r-plan' }, 'Workplace plan: '), planPick), parts,
+      small(`Three limits stand apart, and you may fill all of them: the IRA’s, the workplace plan’s and the HSA’s. A SIMPLE IRA is a workplace plan, so it doesn’t use up the limit for Roth and traditional IRAs. The employer’s match counts toward none of them. Limits come from the IRS${born >= 588 ? ', with what is added from age 50' : ''}, and are taken to rise with prices.`),
+      roth && small(`A Roth IRA also depends on income: in ${caps.year} what you may put in shrinks from ${round(roth[0])} for one person and from ${round(roth[2])} for a married couple filing together, and ends at ${round(roth[1])} and ${round(roth[3])}.`),
+      small('The amounts are counted as they go in. Money before tax is taxed when it comes out, so the same balance buys less than in a Roth IRA.')),
+    below, savingPart(app, d, money),
+    h('section', {}, h('h2', {}, 'The goal'), h('p', {}, `With the same share of income all the way to ${p.age}, and never easing off, it takes ${each(d.need)} a month now${d.need.share > 0 ? `, ${d.need.share}% of income` : ''}, growing ${p.raises}% a year. The same amount every month would be ${d.need.even > 0 ? money(d.need.even) : 'nothing'}.`),
       h('p', {}, p.goal ? `Your own goal is ${money(d.goal)} in today’s money` : `The goal is ${money(d.goal)} in today’s money: ${p.replace_pct}% of your last income${p.other ? `, less ${money(p.other)} a month from elsewhere,` : ''} with ${p.takeout}% used in the first year`, `, by ${d.end.slice(0, 7)} at age ${p.age}. In that year’s money it is about ${money(d.goal_then)}. Without another payment, what is there would be about ${money(d.alone)}.`),
       !p.income && !p.goal && h('p', { class: 'warn' }, `Income is what came into your accounts over the last 12 months, ${money(d.came)}. That is after tax and after anything saved from your pay. The models mean income before tax, so write yours under Change the plan.`),
       h('p', { class: 'sub' }, p.growth == null ? `The return goes by your age, as The Money Guy Show does it: 10% at 20 and 0.1 less for each year, so ${d.growth}% now. It drops a little each birthday, and the amount to save adjusts. That is a hopeful figure: US stocks came to about 10% before inflation from 1928 to 2025, and a mix with bonds to less.` : 'The return is before inflation. US stocks came to about 10% a year from 1928 to 2025, about 7% after inflation; a mix with bonds to less.')),
     h('section', {}, h('h2', {}, 'What the market changed'), d.checks.length ? [table(['Until', '>Worth', '>Put in', '>Was expected', '>Better or worse', '>To save each month then', '>Would have been'], d.checks.map(c => h('tr', {}, h('td', { class: 'nowrap' }, c.day), r(money(c.worth)), r(money(c.put_in)), r(money(c.expected)), r(amt(c.off, cur, 'ink')), r(each(c.need)), r(each(c.would))))), h('p', { class: 'sub' }, 'Was expected: the value before, grown at the assumed return, with what you put in since. When the accounts fall behind, the time left needs a little more each month; when they get ahead, a little less.')] : h('p', { class: 'sub' }, 'From the second balance on, each one is compared here with what the assumed return would have given.')),
-    h('p', { class: 'sub' }, `Assumptions: ${m ? `started from ${m.name}, ` : ''}prices +${p.inflation}% a year, income +${p.raises}% a year${''}. This is arithmetic, not advice. It leaves out taxes, fees and contribution limits. `, h('button', { class: 'link', onclick: () => app.act(() => api('/retirement', { method: 'DELETE' }), 'Taken away') }, 'Take it away'))]
+    h('p', { class: 'sub' }, `Assumptions: ${m ? `started from ${m.name}, ` : ''}prices +${p.inflation}% a year, income +${p.raises}% a year${''}. This is arithmetic, not advice. It leaves out taxes and fees. `, h('button', { class: 'link', onclick: () => app.act(() => api('/retirement', { method: 'DELETE' }), 'Taken away') }, 'Take it away'))]
 }
 
 function planForm(app, d) {
@@ -109,5 +190,5 @@ function planForm(app, d) {
       h('p', { class: 'sub' }, 'The Money Guy Show: 80% of income, 4% used a year, prices and pay +3%. Fidelity: 45% from savings, the rest from Social Security; it doesn’t publish its return, so 6.2% is the one that fits its published savings rates.')),
     boxes.length > 1 && h('fieldset', {}, h('legend', {}, 'Accounts that count'), boxes.map(([a, b]) => h('label', { class: 'tick' }, b, ' ', a.name)))], 'Save', async () => {
     const on = boxes.filter(([, b]) => b.checked).map(([a]) => a.id)
-    await api('/retirement', { method: 'PUT', body: { model: f.model.value, born: f.born.value, age: percent(f.age, 'the age'), income: cents(f.income), unseen: Math.round((cents(f.unseen) || 0) / +per.value), replace_pct: percent(f.replace_pct, 'the share'), takeout: percent(f.takeout, 'the part used'), other: cents(f.other) || 0, growth: f.growth.value.trim() ? percent(f.growth, 'the return') : null, inflation: percent(f.inflation, 'the price rise'), raises: percent(f.raises, 'the raise'), goal: cents(f.goal), accounts: on.length === boxes.length ? [] : on } }); await app.refresh() })
+    await api('/retirement', { method: 'PUT', body: body(p || {}, { model: f.model.value, born: f.born.value, age: percent(f.age, 'the age'), income: cents(f.income), unseen: Math.round((cents(f.unseen) || 0) / +per.value), replace_pct: percent(f.replace_pct, 'the share'), takeout: percent(f.takeout, 'the part used'), other: cents(f.other) || 0, growth: f.growth.value.trim() ? percent(f.growth, 'the return') : null, inflation: percent(f.inflation, 'the price rise'), raises: percent(f.raises, 'the raise'), goal: cents(f.goal), accounts: on.length === boxes.length ? [] : on }) }); await app.refresh() })
 }

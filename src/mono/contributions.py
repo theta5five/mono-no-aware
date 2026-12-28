@@ -11,7 +11,7 @@ from . import investments
 from .db import one, rows
 
 # irs.gov, "Retirement topics - IRA contribution limits" and Publication 590-A: under 50, and what is added from 50 on
-LIMITS = {**dict.fromkeys(range(2013, 2019), (550000, 100000)), **dict.fromkeys(range(2019, 2023), (600000, 100000)), 2023: (650000, 100000), 2024: (700000, 100000), 2025: (700000, 100000), 2026: (750000, 110000)}
+LIMITS = {**dict.fromkeys(range(2013, 2019), (550000, 100000)), **dict.fromkeys(range(2019, 2023), (600000, 100000)), 2023: (650000, 100000), 2024: (700000, 100000), 2025: (700000, 100000), 2026: (750000, 110000), 2027: (750000, 110000)}
 TAX = 6                                             # percent of what is over, for each year it stays in
 OTHER = r"\b(?:simple|sep|rollover|inherited|401|403|457)"
 NAMED = r"\b(20\d\d) (?:roth |traditional )?(?:ira )?contribution"

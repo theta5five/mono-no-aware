@@ -1,4 +1,7 @@
 """Cars and what they cost, projects such as brewing, prices and sales tax, and saving for retirement."""
+from datetime import date
+from typing import Literal
+
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
@@ -92,6 +95,13 @@ class Retirement(BaseModel):
     raises: float = Field(ge=-5, le=20)
     unseen: int = Field(0, ge=0, lt=10**10)
     accounts: list[int] = Field([], max_length=50)
+    span: int = Field(12, ge=1, le=60)
+    rate: float = Field(25, gt=0, le=100)
+    least: list[Literal["ira", "match", "own", "rest", "hsa", "family"]] = Field(["ira", "match"], max_length=6)
+    extra: int = Field(0, ge=0, lt=10**10)
+    match_pct: float | None = Field(None, ge=0, le=100)
+    work_plan: Literal["simple", "small", "401k", "none"] | None = None
+    ease_age: float | None = Field(None, ge=0, le=90)
 
 
 class ReceiptChoice(BaseModel):
@@ -300,16 +310,19 @@ def add(app, Db, settings, real_day):
     # Retirement
     @app.get("/api/retirement")
     def look_ahead(conn=Db):
-        return retire.overview(conn)
+        return retire.overview(conn) | retire.choices(conn)
 
     @app.put("/api/retirement")
     def plan(body: Retirement, conn=Db):
-        today = now()[:10]
+        today = date.today().isoformat()
         if retire.at_age(body.born, body.age) <= today:
             raise Conflict("That age is already past.")
         for a in body.accounts:
             known(conn, "account", a)
-        return put(conn, "retirement", "1=1", (), body.model_dump(exclude={"accounts"}) | {"accounts": "|".join(map(str, body.accounts)), "set_on": today, "created_at": now()}, "Set what retirement should have")
+        # A goal and other income are in the money of the day they were written, so changing something else must not move that day.
+        old = one(conn, "SELECT goal, other, set_on FROM retirement ORDER BY id DESC LIMIT 1")
+        since = old["set_on"] if old and (old["goal"], old["other"]) == (body.goal, body.other) else today
+        return put(conn, "retirement", "1=1", (), body.model_dump(exclude={"accounts", "least"}) | {"accounts": "|".join(map(str, body.accounts)), "least": "|".join(dict.fromkeys(body.least)), "set_on": since, "created_at": now()}, "Set what retirement should have")
 
     @app.delete("/api/retirement")
     def drop_plan(conn=Db):
