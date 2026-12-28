@@ -97,3 +97,22 @@ export function aim(p) {
   }
   return { left, leastAt, done, ease, byRate, byNow: reach(p.saving), usual, pay, least: leastAt(0), enough: enoughAt(0), share: pay != null && p.income ? pay * 1200 / p.income : null, plan: run(ease, pay || 0), only: run(0, 0), late: p.ease != null && p.ease <= 0 && !done }
 }
+
+/**
+ * What each target takes, and how to get there through pay. Each: {key, total, more (than now), own (of your pay into the workplace plan), ira (more into the IRA), over (fits in neither), from (the month the minimum is enough, or null)}.
+ * More goes into the workplace plan up to its limit, then into what is left of the IRA's. now: {own, ira}: what goes into each at present, a month.
+ */
+export function targets(p, caps, now) {
+  const a = aim(p), g = nest(p), cap = (caps.plans[p.work_plan] || 0) / 12, sum = parts => parts.reduce((s, x) => s + x[1], 0)
+  const full = sum(leastParts({ ...p, least: ['ira', 'match', 'own', 'rest'], extra: 0 }, caps)), roomOwn = Math.max(cap - now.own, 0), roomIra = Math.max((caps.ira || 0) / 12 - now.ira, 0)
+  const one = (key, total) => {
+    const more = total - p.saving, up = Math.max(more, 0), own = Math.min(up, roomOwn), ira = Math.min(up - own, roomIra)
+    return { key, total, more, own: now.own + own, ira, over: up - own - ira, from: aim({ ...p, saving: total }).byNow }
+  }
+  const out = [one('now', p.saving)]
+  if (g.rising > 0) out.push(one('goal', g.rising))
+  out.push(one('rate', a.usual))
+  if (a.pay != null && !a.done && Math.abs(a.pay - a.usual) >= 100) out.push(one('plan', a.pay))
+  if (full > 0) out.push(one('full', full))
+  return out
+}

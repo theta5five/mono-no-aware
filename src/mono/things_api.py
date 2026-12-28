@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import car, ledger, prices, projects, receipts, retire, steps
+from . import car, ledger, prices, projects, receipts, retire, social, steps
 from .db import Conflict, decide, now, one, rows
 
 DAY = r"^\d{4}-\d{2}-\d{2}$"
@@ -102,6 +102,18 @@ class Retirement(BaseModel):
     match_pct: float | None = Field(None, ge=0, le=100)
     work_plan: Literal["simple", "small", "401k", "none"] | None = None
     ease_age: float | None = Field(None, ge=0, le=90)
+    skip: list[str] = Field([], max_length=5)
+
+
+class SocialChoice(BaseModel):
+    claim: int | None = Field(None, ge=62, le=70)
+    share: float | None = Field(None, ge=0, le=100)
+    begun: int | None = Field(None, ge=1950, le=2100)
+
+
+class Earnings(BaseModel):
+    text: str | None = Field(None, max_length=20000)          # lines copied from the statement
+    years: dict[int, int | None] = Field({}, max_length=100)  # cents. None: not known again
 
 
 class ReceiptChoice(BaseModel):
@@ -322,7 +334,7 @@ def add(app, Db, settings, real_day):
         # A goal and other income are in the money of the day they were written, so changing something else must not move that day.
         old = one(conn, "SELECT goal, other, set_on FROM retirement ORDER BY id DESC LIMIT 1")
         since = old["set_on"] if old and (old["goal"], old["other"]) == (body.goal, body.other) else today
-        return put(conn, "retirement", "1=1", (), body.model_dump(exclude={"accounts", "least"}) | {"accounts": "|".join(map(str, body.accounts)), "least": "|".join(dict.fromkeys(body.least)), "set_on": since, "created_at": now()}, "Set what retirement should have")
+        return put(conn, "retirement", "1=1", (), body.model_dump(exclude={"accounts", "least", "skip"}) | {"skip": "|".join(x for x in retire.IN if x in body.skip), "accounts": "|".join(map(str, body.accounts)), "least": "|".join(dict.fromkeys(body.least)), "set_on": since, "created_at": now()}, "Set what retirement should have")
 
     @app.delete("/api/retirement")
     def drop_plan(conn=Db):
@@ -331,6 +343,41 @@ def add(app, Db, settings, real_day):
                 d.touch("retirement", r["id"])
             conn.execute("DELETE FROM retirement")
         return {"ok": True}
+
+    # Social Security
+    @app.get("/api/social")
+    def social_security(conn=Db):
+        return social.overview(conn)
+
+    @app.post("/api/social/choice")
+    def social_choice(body: SocialChoice, conn=Db):
+        with decide(conn, "edit", "Changed the Social Security estimate") as d:
+            for key, value in body.model_dump(exclude_unset=True).items():
+                key, value = f"social.{key}", "" if value is None else f"{value:g}"
+                old = one(conn, "SELECT id FROM preference WHERE key=?", key)
+                d.update("preference", old["id"], value=value) if old else d.insert("preference", key=key, value=value)
+        return {"ok": True}
+
+    @app.post("/api/social/earnings")
+    def social_earnings(body: Earnings, conn=Db):
+        found, left = social.read_statement(body.text) if body.text else ({}, [])
+        years, this = found | body.years, date.today().year
+        if not years:
+            raise HTTPException(422, "No line there starts with a year and an amount, such as 2019 $41,200.")
+        if any(not 1950 <= y <= this or (v is not None and not 0 <= v < 10**11) for y, v in years.items()):
+            raise HTTPException(422, f"Years go from 1950 to {this}, and amounts can’t be below 0.")
+        with decide(conn, "edit", "Wrote what was earned in " + (str(*years) if len(years) == 1 else f"{len(years)} years")) as d:
+            for y, v in years.items():
+                old = one(conn, "SELECT id FROM earning WHERE year=?", y)
+                if v is None:
+                    if old:
+                        d.touch("earning", old["id"])
+                        conn.execute("DELETE FROM earning WHERE id=?", (old["id"],))
+                elif old:
+                    d.update("earning", old["id"], amount=v)
+                else:
+                    d.insert("earning", year=y, amount=v, created_at=now())
+        return {"ok": True, "count": len(years), "left": left[:20]}
 
     # Receipts and everything bought
     @app.get("/api/receipts")

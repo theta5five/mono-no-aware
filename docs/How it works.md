@@ -345,7 +345,7 @@ How much to save follows from your income, your age and what the investment acco
 - **The Money Guy Show:** 80% of income, 4% used a year, prices and pay up 3% a year, and a return that goes by age: 10% at 20 and 0.1 less for each year. These give the savings rates the show publishes to within one point.
 - **Fidelity:** savings replace 45% of income and Social Security the rest, ten times income at 67. It doesn't publish its return; 6.2% fits its published savings rates.
 
-Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. Leave it empty and the plan account's statements supply it. If you typed a figure they speak against, such as a year's amount in the field for a month, the page says so and offers theirs. “What you save now” lists each part that the percentage is made of.
+Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. Leave it empty and the plan account's statements supply it. If you typed a figure they speak against, such as a year's amount in the field for a month, the page says so and offers theirs. “What you save now” lists each part that the percentage is made of. Untick a part that isn't meant for retirement, such as shares bought for something else; the average, the lines and the saving steps then leave it out.
 
 **Saving hard first, then only a minimum.** You set a retirement number and an age, or leave the number to your income. You tick what always goes in: a full IRA, the employer's match, your part of the pay that earns it, the rest of the workplace plan's limit, an HSA, or an amount of your own. Until that minimum is enough to reach the goal by itself, a share of income goes in, 25% to begin with. The page shows the age at which that changes.
 
@@ -355,9 +355,26 @@ Write your income before tax; left blank, what came in over the last 12 months i
 
 The chart draws your plan, what comes of saving as you do now, the minimum alone, and the path that just reaches the goal. Each line can be switched off, and a better or worse market and the years after work switched on. "As you save now" is the average a month over 3 to 36 months, 12 to begin with. A second chart shows that average over the last three years.
 
+**What to change** answers three things for each target: just enough for the goal, your usual share, your plan, and as much as the limits allow.
+
+- How much more a month that takes, and what share of pay it makes for the workplace plan. More goes there first, up to its limit, then into what is left of the IRA's.
+- How much of what you invest elsewhere would have to go to retirement instead. That is what you unticked under "What you save now".
+- When the minimum is enough, so when you can stop putting in more, and how much a month is free from then on.
+
 The IRA, the workplace plan and the HSA each have a limit of their own, and the employer's match counts toward none. A SIMPLE IRA is a workplace plan, so it leaves the limit for Roth and traditional IRAs alone. The limits are the IRS's for this year, with what is added from 50 on, and are taken to rise with prices. The app doesn't check whether your income still allows a Roth IRA; it shows where that ends.
 
 The sliders try things out, and nothing changes until you press **Keep this plan**. The two marked "Try", accounts up or down and what you put in now, are never kept. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+
+### Social Security
+
+An estimate of what Social Security might pay a month, by the formula in the law and in today's money. Each year's earnings are raised to today's pay level, the 35 best are averaged, and starting before or after the full age changes the amount. A table shows every age from 62 to 70.
+
+- **What you earned** decides most of it. Paste the earnings record from your statement at ssa.gov, or write single years. A year whose paycheck stubs run from January to December is filled in from them. The rest are guesses: as far above or below the country's average pay as your nearest known year.
+- Work is taken to go on at today's pay until the age in your retirement plan. Average wages are taken to rise only as fast as prices, which is on the careful side.
+- **In your retirement plan** counts the estimate there as income from elsewhere. If the plan asks savings for less than 60% of your last income, as Fidelity's does, it leaves Social Security out already, and the page says so instead of counting it twice.
+- You can count on less than all of it. The page names the trustees' own forecast of what could be paid once the fund's reserves run out.
+
+Left out: tax, Medicare premiums, a spouse's benefit, and earnings while drawing it early. The estimate on your statement at ssa.gov goes before this one.
 
 ### Saving steps
 

@@ -14,6 +14,7 @@ import { checkKey, checkView } from './check.js'
 import { move, nextUp, openItem } from './review.js'
 import { pricesView } from './outlook.js'
 import { purchasesView } from './receipts.js'
+import { socialView } from './social.js'
 import { stepsView } from './steps.js'
 import { retireView } from './retire.js'
 import { projectsView } from './things.js'
@@ -21,7 +22,7 @@ import { accountsView } from './accounts.js'
 import { accountForm, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', checkView], standing: ['Where it stands', standingView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
-  forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], steps: ['Saving steps', stepsView], retire: ['Retirement', retireView], purchases: ['Purchases', purchasesView], prices: ['Prices and tax', pricesView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], projects: ['Projects', projectsView], time: ['Time', timeView], places: [null, placesView],
+  forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], steps: ['Saving steps', stepsView], retire: ['Retirement', retireView], social: ['Social Security', socialView], purchases: ['Purchases', purchasesView], prices: ['Prices and tax', pricesView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], projects: ['Projects', projectsView], time: ['Time', timeView], places: [null, placesView],
   documents: ['Documents', documentsView], document: [null, documentView], rules: ['Rules', rulesView], rule: [null, ruleView], regular: [null, regularView], readrule: [null, readRuleView], categories: ['Categories', categoriesView], notes: ['Notes', notesView], decisions: ['Decisions', historyView], settings: ['Settings', settingsView], add: [null, addView], search: [null, searchView] }
 let view = 'review', arg = null, turn = 0
 

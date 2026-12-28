@@ -1,13 +1,13 @@
 // Retirement: what to save, answered live. Sliders try things out; nothing is kept until "Keep this plan".
 import { lines } from './chart.js'
 import { amt, api, ask, field, fromCents, h, pick, plain, svg, toCents } from './lib.js'
-import { aim, leastParts, nest } from './nest.js'
+import { aim, leastParts, nest, targets } from './nest.js'
 
 const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const input = (value, more = {}) => h('input', { value: value ?? '', ...more })
 const r = (...x) => h('td', { class: 'r' }, ...x)
 const percent = (box, what) => { const n = Number(box.value.replace('%', '').replace('−', '-')); if (!box.value.trim() || !Number.isFinite(n)) throw new Error(`Write ${what} as a number, such as 3.`); return n }
-const body = (p, more) => ({ model: p.model, born: p.born, age: p.age, goal: p.goal, income: p.income, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, unseen: p.unseen, accounts: p.accounts ? p.accounts.split('|').filter(Boolean).map(Number) : [], span: p.span, rate: p.rate, least: p.least?.split('|').filter(Boolean), extra: p.extra, match_pct: p.match_pct, work_plan: p.work_plan, ease_age: p.ease_age, ...more })
+export const body = (p, more) => ({ model: p.model, born: p.born, age: p.age, goal: p.goal, income: p.income, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, unseen: p.unseen, accounts: p.accounts ? p.accounts.split('|').filter(Boolean).map(Number) : [], span: p.span, rate: p.rate, least: p.least?.split('|').filter(Boolean), extra: p.extra, match_pct: p.match_pct, work_plan: p.work_plan, ease_age: p.ease_age, skip: p.skip?.split('|').filter(Boolean), ...more })
 let tried = null                 // what the sliders say, kept while you look at other pages
 
 /** A typed amount that the plan's statements speak against. */
@@ -20,10 +20,12 @@ function oddPart(app, d, money) {
 /** Where "you save" comes from, part by part, and what looks wrong in it. */
 function savingPart(app, d, money) {
   const w = d.recent
-  const rows = [...d.seen_parts.map(x => [x.category, `left your bank accounts, the average of the last ${d.span} months`, x.monthly]),
+  const count = (x, on) => app.act(() => api('/retirement', { method: 'PUT', body: body(d.plan, { skip: d.seen_parts.filter(y => y === x ? !on : !y.counts).map(y => y.category) }) }), on ? `${x.category} counts for retirement` : `${x.category} doesn’t count for retirement`)
+  const rows = [...d.seen_parts.map(x => [h('label', {}, h('input', { type: 'checkbox', checked: x.counts, onchange: e => count(x, e.target.checked) }), ' ', x.category), `left your everyday accounts, the average of the last ${d.span} months${x.counts ? '' : '. Not counted'}`, x.monthly, !x.counts]),
     d.unseen > 0 && ['Saved from pay before it arrives', d.unseen_by === 'you' ? 'the monthly amount you typed' : `${money(w.own)} of yours and ${money(w.employer)} from your employer, over ${w.months} months of ${w.account} statements`, d.unseen]].filter(Boolean)
   return h('section', {}, h('h2', {}, 'What you save now'),
-    rows.length ? table(['Where', '>A month', '>Of income'], [...rows.map(([a, b, v]) => h('tr', {}, h('td', {}, a, h('div', { class: 'sub small' }, b)), r(money(v)), r(d.income ? `${(v * 1200 / d.income).toFixed(1)}%` : ''))), h('tr', { class: 'total' }, h('td', {}, 'Together'), r(money(d.saving)), r(d.saving_share == null ? '' : `${d.saving_share}%`))]) : h('p', {}, 'Nothing seen yet.'),
+    rows.length ? table(['Where', '>A month', '>Of income'], [...rows.map(([a, b, v, off]) => h('tr', { class: off && 'idle' }, h('td', {}, a, h('div', { class: 'sub small' }, b)), r(money(v)), r(d.income ? `${(v * 1200 / d.income).toFixed(1)}%` : ''))), h('tr', { class: 'total' }, h('td', {}, 'Together'), r(money(d.saving)), r(d.saving_share == null ? '' : `${d.saving_share}%`))]) : h('p', {}, 'Nothing seen yet.'),
+    d.seen_parts.length > 0 && h('p', { class: 'sub' }, 'Untick what isn’t meant for retirement, such as shares bought for something else. What such an account already holds is left out under Change the plan, Accounts that count.'),
     h('p', { class: 'sub' }, `The percentage is this divided by ${d.plan.income ? 'the yearly income you wrote' : 'what came into your accounts'}, ${money(d.income)}. The guides count retirement savings this way, the employer’s part included.`))
 }
 
@@ -33,7 +35,7 @@ const PARTS = { ira: ['IRA, Roth or traditional, filled up', 'One limit for both
 
 export async function retireView(app) {
   const d = await api('/retirement'), cur = app.status.currency, p = d.plan, money = v => plain(Math.round(v), cur), round = v => money(Math.round(v / 100) * 100).replace(/[.,]00$/, ''), each = n => n?.rising == null ? 'not possible any more' : n.rising <= 0 ? 'nothing more' : plain(n.rising, cur)
-  const head = h('div', { class: 'head' }, h('h1', {}, 'Retirement'), h('span', { class: 'grow' }), h('button', { onclick: () => app.go('steps') }, 'Saving steps'), h('button', { class: p ? '' : 'primary', onclick: () => planForm(app, d) }, p ? 'Change the plan' : 'Start'))
+  const head = h('div', { class: 'head' }, h('h1', {}, 'Retirement'), h('span', { class: 'grow' }), h('button', { onclick: () => app.go('steps') }, 'Saving steps'), h('button', { onclick: () => app.go('social') }, 'Social Security'), h('button', { class: p ? '' : 'primary', onclick: () => planForm(app, d) }, p ? 'Change the plan' : 'Start'))
   const accounts = !d.accounts.length ? h('div', { class: 'needs' }, h('p', {}, 'No investment account is here yet, so nothing counts as already saved. Add one with its balance, or its statements under Add files. Each new balance works out the monthly amount again.'), h('button', { onclick: () => app.go('accounts') }, 'Add an account')) : d.value == null ? h('p', { class: 'warn' }, 'The accounts chosen have no balance yet, so nothing counts as already saved.') : null
   if (!p) return [head, h('p', {}, 'How much to save follows from your income, your age and what your accounts are worth. It changes when one of them does. Start from the assumptions of The Money Guy Show or Fidelity, and change any of them.'), accounts, d.seen > 0 && h('p', {}, `About ${money(d.seen)} a month went from your accounts into retirement and investments over the last 12 months.`)]
   if (!d.need) return [head, accounts, h('p', {}, 'No income is known yet. Write what you earn a year under Change the plan.')]
@@ -115,6 +117,24 @@ export async function retireView(app) {
   /** Worth after k months, between the points of a path. Money that runs out within a year is drawn down to 0, then the line ends. */
   const near = (path, k) => { const j = path.findIndex(x => x.months >= k), b = path[j], c = path[j - 1], z = path.at(-1); return !b ? z.worth === 0 && k - z.months < 12 ? 0 : null : b.months === k || !c ? b.worth : c.worth + (b.worth - c.worth) * (k - c.months) / (b.months - c.months) }
 
+  /** Answers in one place: how much more, through which account, and until when. */
+  function answers(q, a) {
+    const w = d.recent, work = now.work_plan !== 'none', name = d.plans[now.work_plan], pay = d.income / 12, off = d.seen_parts.filter(x => !x.counts), apart = off.reduce((s, x) => s + x.monthly, 0)
+    const put = { own: w ? w.own / w.months : 0, ira: Math.min(d.seen_parts.filter(x => x.counts && x.category === 'Retirement contribution').reduce((s, x) => s + x.monthly, 0), (caps.ira || 0) / 12) }
+    const rows = targets(q, caps, put), at = k => rows.find(x => x.key === k), label = { now: ['As you do now', ''], goal: ['Just enough for the goal', 'the same share of income until work ends'], rate: [`${now.rate}% of income`, 'your usual rate'], plan: ['Your plan', `to ease off at age ${says(ageAt(a.ease))}`], full: ['As much as the limits allow', work ? 'the IRA and your side of the workplace plan, with the match' : 'the IRA'] }
+    const when = x => a.done ? 'already' : x.from == null || x.from >= a.left ? 'not before work ends' : `age ${says(ageAt(x.from))}`
+    const own = x => x.key === 'now' || x.more < 100 ? [round(put.own), `${(put.own / pay * 100).toFixed(1)}% of pay, as now`] : [round(x.own), `${(x.own / pay * 100).toFixed(1)}% of pay${x.ira >= 100 ? `, and ${round(x.ira)} more into the IRA` : ''}${x.over >= 1000 ? `. ${round(x.over)} fits in neither` : ''}`]
+    const need = at('plan') || at('rate'), goal = at('goal'), short = need.more, extra = Math.round(a.pay / 100) - Math.round(a.least / 100)
+    const more = x => !x ? 'nothing more' : x.more < 100 ? `nothing more, you are ${round(-x.more)} a month past it` : `${round(x.more)} a month more`
+    return h('section', {}, h('h2', {}, 'What to change'),
+      table(['To reach', '>All together', '>More than now', ...(work ? [`>Your pay into the ${name}`] : []), '>Minimum enough from'], rows.map(x => h('tr', {}, h('td', {}, label[x.key][0], label[x.key][1] && h('div', { class: 'sub small' }, label[x.key][1])), r(round(x.total)), r(x.key === 'now' ? '' : x.more >= 100 ? round(x.more) : 'nothing'), work && (([v, note]) => r(v, h('div', { class: 'sub small' }, note)))(own(x)), r(when(x))))),
+      h('p', {}, h('b', { class: 'ink' }, 'How much more? '), a.done ? 'Nothing: your minimum is enough from here.' : `For ${need.key === 'plan' ? 'your plan' : `${now.rate}%`}, ${more(need)}. For just enough, ${more(goal)}.`),
+      apart > 0 && h('p', {}, h('b', { class: 'ink' }, 'From what you invest elsewhere? '), `${round(apart)} a month goes into investments that don’t count here. `, a.done || short < 100 ? 'None of it is needed for this.' : short >= apart ? `${need.key === 'plan' ? 'Your plan' : `${now.rate}%`} takes all of it${short - apart >= 100 ? `, and ${round(short - apart)} from other spending` : ''}.` : `${round(short)} of it would do; ${round(apart - short)} can stay where it goes.`),
+      !a.done && d.outside > 0 && h('p', {}, `Your other investment accounts hold ${round(d.outside)}. The retirement accounts are ${round(a.enough - q.value)} short of the point where your minimum is enough.`),
+      work && short >= 100 && h('p', { class: 'sub' }, `A workplace plan takes money only from your pay. What you hold elsewhere can’t be moved in; you raise the share held back from pay, and live on what you would have invested. Money put in before tax lowers your take-home pay by less than the amount.`),
+      h('p', {}, h('b', { class: 'ink' }, 'When can you stop? '), a.done ? `Now. Anything above ${round(a.least)} a month is free for other things.` : a.ease >= a.left ? 'With these figures, not before work ends.' : `At age ${says(ageAt(a.ease))}, in ${year(a.ease)}, or as soon as the accounts hold enough: ${round(a.enough)} today, a little more each month. From then on about ${round(extra * 100)} a month is free for other things.`))
+  }
+
   function draw() {
     const q = facts(now), g = nest(q), a = aim(q), dear = (1 + now.inflation / 100) ** (g.left / 12), full = (run, n) => now.after ? [...run.path, ...n.rest(run.reaches * dear).path] : run.path
     led = ageAt(a.done ? 0 : a.ease); if (now.ease_age != null && now.ease_age * 12 - born <= 0) led = now.ease_age
@@ -132,7 +152,7 @@ export async function retireView(app) {
     settle = a.done || (now.ease_age == null && a.byRate == null) ? now.ease_age : Math.round(led * 1000) / 1000
     reset.disabled = same(now, kept) && !now.tilt; keep.disabled = Object.keys(kept).every(k => k === 'saving' || now[k] === kept[k]) && settle === p.ease_age
     loose.hidden = now.ease_age == null
-    const until = a.done ? 'Your minimum alone reaches the goal from here' : `${a.share.toFixed(1)}% of income, ${a.ease >= a.left ? 'until work ends' : `until age ${says(ageAt(a.ease))}. Then ${bare ? 'nothing' : 'only your minimum'}`}`
+    const until = a.done ? 'Your minimum alone reaches the goal from here' : `${a.pay - a.least > 100 ? `in all: your minimum of ${round(a.least)} and ${round((Math.round(a.pay / 100) - Math.round(a.least / 100)) * 100)} more. ` : ''}${a.share.toFixed(1)}% of income, ${a.ease >= a.left ? 'until work ends' : `until age ${says(ageAt(a.ease))}. Then ${bare ? 'nothing' : 'only your minimum'}`}`
     const rule = a.done ? `The accounts hold more than the ${round(a.enough)} that is enough for your minimum to do the rest. You can put in less from now on; if they fall below that, the amount here goes up again.`
       : a.late ? `The age you set for easing off has passed, but the accounts hold less than the ${round(a.enough)} needed for that. So ${now.rate}% goes on ${a.byRate == null ? 'until work ends' : `until age ${says(ageAt(a.byRate))}`}.`
       : a.byRate == null && now.ease_age == null ? `Saving ${now.rate}% doesn’t make the minimum enough before work ends. ${g.rising == null ? '' : `Reaching the goal takes ${g.needShare.toFixed(1)}% all the way.`}`
@@ -141,12 +161,12 @@ export async function retireView(app) {
     live.replaceChildren(
       h('div', { class: 'ends' },
         tile('Put in each month now', a.pay == null ? 'too late' : round(a.pay), a.pay == null ? 'Work ends this month' : until),
-        tile('You put in now', round(now.saving), `${now.saving === d.averages[now.span] ? `a month, average of ${now.span} months. ` : 'a month, tried out. '}${short == null ? '' : Math.abs(short) < 100 ? 'Just right' : short > 0 ? `${round(short)} less than the plan` : `${round(-short)} more than the plan`}`, short > 100 ? 'warn' : 'goodtext'),
+        tile('You put in now', round(now.saving), `${now.saving === d.averages[now.span] ? `a month in all, average of ${now.span} months. ` : 'a month, tried out. '}${short == null ? '' : Math.abs(short) < 100 ? 'Just right' : short > 0 ? `${round(short)} less than the plan` : `${round(-short)} more than the plan`}`, short > 100 ? 'warn' : 'goodtext'),
         tile('Your minimum', round(a.least), a.done ? 'a month. It is enough already' : `a month. Enough once the accounts hold ${round(a.enough)}; they hold ${round(q.value)}`),
         tile('Retirement number', round(g.goal), `in today’s money, at age ${now.age}. ${round(g.spend)} a month to spend${now.other && !now.goal ? `, beside ${round(now.other)} from elsewhere` : ''}`)),
       h('p', {}, rule), toggles,
       shown.length ? lines(points, shown.map(([k, name, colour, dash]) => [k, name, colour, dash]), cur, 'Worth of the accounts at each age, in today’s money', false) : h('p', { class: 'sub' }, 'Tick a line to draw it.'),
-      h('p', { class: 'sub' }, `In today’s money. At ${now.age}: your plan ${round(a.plan.reaches)}, as you save now ${round(g.reaches)}, only the minimum ${round(a.only.reaches)}. As you save now, the minimum would be enough ${a.byNow == null ? 'at no age before work ends' : `from age ${says(ageAt(a.byNow))}`}. Real years go up and down; the lines are only the average that is assumed.`))
+      h('p', { class: 'sub' }, `In today’s money. At ${now.age}: your plan ${round(a.plan.reaches)}, as you save now ${round(g.reaches)}, only the minimum ${round(a.only.reaches)}. As you save now, the minimum would be enough ${a.byNow == null ? 'at no age before work ends' : `from age ${says(ageAt(a.byNow))}`}. Real years go up and down; the lines are only the average that is assumed.`), answers(q, a))
     const marks = d.models[guide.value].marks, ages = [...new Set([30, 35, 40, 45, 50, 55, 60, 65, 70, now.age])].filter(x => x * 12 > born && x <= now.age).sort((x, y) => x - y)
     const put = d.history.map(x => ({ label: x.month, avg: x[now.span], pay: a.pay, least: a.least }))
     below.replaceChildren(

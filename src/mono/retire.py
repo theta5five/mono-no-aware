@@ -166,9 +166,12 @@ def overview(conn, today=None):
     every, this = _items(conn, "0000", today), today[:7] + "-01"
     span, trades = plan["span"] if plan else 12, investments.trades(conn)
     year = [i for i in every if 1 <= months_between(i["date"][:7] + "-01", this) <= 12]
-    paid = [i for i in every if i["category"] in IN]
+    skip = set(plan["skip"].split("|")) if plan else set()
+    into = [i for i in every if i["category"] in IN]
+    paid = [i for i in into if i["category"] not in skip]
     lately = [i for i in paid if 1 <= months_between(i["date"][:7] + "-01", this) <= span]
     seen = round(-sum(i["amount"] for i in lately) / span)
+    asides = [i for i in into if 1 <= months_between(i["date"][:7] + "-01", this) <= span]
     came = sum(i["amount"] for i in year if i["amount"] > 0 and i["kind"] == "income")
     work, typed = workplace(conn, today, trades=trades), plan["unseen"] if plan else 0
     recent = work if span == 12 else workplace(conn, today, span, trades)
@@ -176,12 +179,15 @@ def overview(conn, today=None):
     # A figure typed in by hand goes first. It is held against the statements, where a year's amount written as a month's is easy to see.
     odd = typed and work and abs(typed - work["monthly"]) > work["monthly"] * .25
     parts = {}
-    for i in lately:
+    for i in asides:
         parts[i["category"]] = parts.get(i["category"], 0) - i["amount"]
     out = {"unseen": unseen, "unseen_by": "you" if typed else "statements" if recent else None, "workplace": work, "recent": recent, "span": span, "odd": {"typed": typed, "yearly": abs(typed / 12 - work["monthly"]) <= work["monthly"] * .25} if odd else None,
-           "seen_parts": [{"category": k, "monthly": round(v / span)} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
+           "seen_parts": [{"category": k, "monthly": round(v / span), "counts": k not in skip} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
     ids = {int(x) for x in plan["accounts"].split("|") if x} if plan else set()
     worth = _worth(conn, [a for a in accounts if not ids or a["id"] in ids])
+    # What other investment accounts hold: not counted, but there to compare with what is missing
+    apart = [w[-1]["amount"] for a in accounts if ids and a["id"] not in ids and not a["closed_on"] and (w := _worth(conn, [a]))]
+    out["outside"] = sum(apart)
     if worth:
         out |= {"value": worth[-1]["amount"], "as_of": worth[-1]["day"]}
     income = (plan["income"] or came) if plan else came

@@ -323,3 +323,33 @@ def test_limits_follow_the_age():
     assert [limits.own("simple", 2027, a) for a in (30, 50, 61, 64)] == [1750000, 2150000, 2275000, 2150000]
     assert limits.own("none", 2026) is None and limits.own("401k", 2026, 40) == 2450000 and limits.own("simple", 1999) is None
     assert limits.hsa(2026, False, 40) == 440000 and limits.hsa(2027, True, 56) == 1000000 and limits.hsa(2020, True) is None
+
+
+def test_saving_that_is_not_for_retirement_can_be_left_out(app, settings, checking):
+    app.send_file("a.csv", "Date,Description,Amount\n" + "\n".join(f"2026-{m:02}-10,{who},-{much}.00" for m in range(1, 13) for who, much in (("FUND CO", 300), ("SHARES CO", 200))), account_id=checking)
+    for who, category in (("FUND", "Retirement contribution"), ("SHARES", "Brokerage contribution")):
+        app.ok("/api/bulk", {"ids": [i["id"] for i in app.items(find=who)], "set": {"category": category}})
+    plan = {"model": "moneyguy", "born": "1991-03", "age": 65, "income": 6000000, "replace_pct": 80, "takeout": 4, "growth": 7, "inflation": 3, "raises": 3, "accounts": []}
+    from mono import retire
+    def look(**more):
+        app.put("/api/retirement", json=plan | more)
+        with connect(settings.db_path) as conn:
+            return retire.overview(conn, "2027-01-20")
+    both, one = look(), look(skip=["Brokerage contribution", "Boat"])
+    assert both["saving"] == 50000 and one["saving"] == one["averages"]["12"] == one["history"][-1]["12"] == 30000 and one["plan"]["skip"] == "Brokerage contribution"
+    assert {x["category"]: (x["monthly"], x["counts"]) for x in one["seen_parts"]} == {"Retirement contribution": (30000, True), "Brokerage contribution": (20000, False)}
+
+
+@node
+def test_each_target_says_what_to_add_and_where():
+    now, p = {"own": 15000, "ira": 58000}, SAVER | {"saving": 88000}
+    file = Path(__file__).parents[1] / "src/mono/static/nest.js"
+    code = f"import {{ aim, leastParts, targets }} from {json.dumps(file.as_uri())}; const c = {json.dumps(CAPS)}; console.log(JSON.stringify([{json.dumps(p)}, {json.dumps(p | {'rate': 60})}, {json.dumps(p | {'work_plan': 'none'})}].map(p => {{ p.parts = leastParts(p, c); return targets(p, c, {json.dumps(now)}) }})))"
+    usual, hard, none = [{x["key"]: x for x in t} for t in json.loads(subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True).stdout)]
+    assert usual["now"]["more"] == 0 and usual["now"]["own"] == 15000
+    assert usual["rate"]["more"] == pytest.approx(125000 - 88000) and usual["rate"]["own"] == pytest.approx(15000 + 37000) and usual["rate"]["ira"] == usual["rate"]["over"] == 0
+    assert usual["full"]["total"] == pytest.approx(62500 + 1700000 / 12 + 15000)
+    assert usual["full"]["from"] < usual["rate"]["from"] < (usual["now"]["from"] or 10 ** 6)               # the more goes in, the sooner the minimum is enough
+    over = hard["rate"]                                             # 300000: past the plan's limit, then the rest of the IRA, then nowhere
+    assert over["own"] == pytest.approx(1700000 / 12) and over["ira"] == pytest.approx(4500) and over["over"] == pytest.approx(300000 - 88000 - (1700000 / 12 - 15000) - 4500)
+    assert none["full"]["total"] == 62500 and none["rate"]["own"] == 15000
