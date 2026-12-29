@@ -60,6 +60,16 @@ export function toast(text, action) {
   $('#toast').replaceChildren(text, ...(action ? [h('button', { class: 'link', onclick: action.run }, action.label)] : []))
   timer = setTimeout(() => $('#toast').replaceChildren(), action ? 9000 : 5000)
 }
+// The parts every page is made of. A page never makes its own version of one of these, so that all of them look and work alike.
+/** heads: a word each, with ">" before it when the column holds amounts, or an element. kind: a class for the table. */
+export const table = (heads, rows, kind) => h('div', { class: 'scroll' }, h('table', { class: kind }, h('thead', {}, h('tr', {}, heads.map(x => typeof x === 'string' ? h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', '')) : h('th', {}, x)))), h('tbody', {}, rows)))
+/** A cell for an amount, and a line in small print. */
+export const r = (...x) => h('td', { class: 'r' }, ...x)
+export const sub = (...x) => h('div', { class: 'sub small' }, ...x)
+/** A row of choices of which one is on. options: [[key, words]] */
+export const seg = (options, value, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: () => set(k) }, t)))
+/** What stands on a page that has nothing to show yet. */
+export const empty = (title, text, ...more) => h('div', { class: 'empty' }, h('h1', {}, title), h('p', {}, text), ...more)
 export const field = (label, id, control) => { control.id = id; return [h('label', { for: id }, label), h('div', {}, control)] }
 export const pick = (options, value, blank) => h('select', { value: value ?? '' }, blank != null && h('option', { value: '' }, blank),
   options.map(o => h('option', { value: o.id ?? o }, o.name ?? o)))

@@ -15,7 +15,7 @@ Keep information from any source without having to fix it first, then work out w
 
 It isn't a ledger that breaks when an import is wrong or incomplete (You, 12 October). Not knowing is a normal state here, not an error.
 
-Outside its purpose: ads, subscriptions, sharing by itself, and acting without your check (You, 30 July). It also isn't a backup system (You, 3 August).
+Outside its purpose: ads, subscriptions, sharing by itself, and acting without your check (You, 30 July). It isn't a backup system for your files (You, 3 August), though it keeps copies of its own records and what you added to it (You, 29 December).
 
 ## The path
 
@@ -118,8 +118,8 @@ Everything the app holds is one of these. Mixing two of them is the most common 
 | Reported | "About $50 on gas last week" | When confirmed, marked rough until then | `record` with role `typed` |
 | Derived | The balance on 30 November | No, it is worked out | nowhere |
 | Expected | Water, about $60, on 8 January | No | `expectation`, `prediction` |
-| Intended | At most $450 on groceries | No | `budget`, `goal` |
-| Supposed | What if I had used the other card? | No | not built yet |
+| Intended | At most $450 on groceries | No | `budget`, `goal`, `future`, `retirement` |
+| Supposed | What if I saved 5% more, or began a business? | No | nowhere: only on the page, in Retirement and “Would it pay?”. Scenarios you can name and keep aren't built |
 
 ## Intake questions for a new feature
 
@@ -134,7 +134,7 @@ Everything the app holds is one of these. Mixing two of them is the most common 
 ## Not settled
 
 1. **Several candidates.** You described three gas stations at one place (6 August). Today a question offers only the best match.
-2. **Who and what.** One item can point at one car or house. Who paid, who used it and who was there aren't modelled (You, 6 August).
+2. **Who and what.** One item can point at one car or house, one activity and a project. Who paid, who used it and who was there aren't modelled (You, 6 August).
 3. **Planner.** Nothing yet picks the cheapest next step, or offers to fix a whole batch of wrong timestamps at once (You, 1 August).
 4. **Observations of their own.** Needed once two readers look at one photo and disagree.
 5. **Graph database.** You said the graph does need to be a graph database in some form (8 August). Today tables are in charge and the graph is drawn from them, so this is **not yet what you asked for**. A graph database can be filled from the same data later.

@@ -226,3 +226,47 @@ def test_typing_after_the_bank_joins_and_can_be_undone(app, checking):
     assert next(i for i in app.items() if i["id"] == r["id"])["amount"] == -2050
     app.ok(f"/api/decisions/{app.get('/api/decisions').json()[0]['id']}/undo")
     assert len(app.get(f"/api/items/{r['id']}").json()["evidence"]) == 1
+
+
+def test_a_page_works_things_out_once_and_a_change_makes_it_forget(settings):
+    from mono.db import connect, insert, migrate, once
+    conn, asked = connect(settings.db_path), []
+    migrate(conn)
+    count = lambda: once(conn, "accounts", lambda: asked.append(1) or conn.execute("SELECT COUNT(*) FROM account").fetchone()[0])
+    assert (count(), count(), len(asked)) == (0, 0, 2)              # off unless a request that reads turned it on
+    conn.remembers = True
+    assert (count(), count(), len(asked)) == (0, 0, 3)
+    insert(conn, "account", name="Checking", type="checking", currency="USD")
+    assert (count(), count(), len(asked)) == (1, 1, 4)
+
+
+def test_what_one_part_of_a_page_changes_does_not_reach_the_next(app, checking, settings):
+    from mono.db import connect
+    from mono.ledger import accounts
+    from mono.trust import accepted
+    conn = connect(settings.db_path)
+    conn.remembers = True
+    accounts(conn)[0]["name"] = "Changed"
+    accepted(conn)[1] = "Changed"
+    assert accounts(conn)[0]["name"] == "Checking" and accepted(conn) == {}
+
+
+def test_figures_are_worked_out_one_page_after_another(app, monkeypatch):
+    import threading
+    import time
+    from mono import api
+    busy, most, codes = [], [], []
+
+    def slow(*_, **__):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(.05)
+        busy.pop()
+        return {}
+    monkeypatch.setattr(api.standing, "overview", slow)
+    threads = [threading.Thread(target=lambda: codes.append(app.get("/api/standing").status_code)) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert codes == [200] * 5 and max(most) == 1

@@ -1,9 +1,7 @@
 // Receipts: which purchases have one, which should, and everything that was bought, line by line.
-import { amt, api, ask, field, fromCents, h, pick, plain, post, toCents } from './lib.js'
+import { amt, api, ask, field, fromCents, h, pick, plain, post, r, table, toCents } from './lib.js'
 
 const state = { open: new Set(), more: 25, year: '', find: '', category: '', show: 'bought', rows: 150 }
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
-const r = (...x) => h('td', { class: 'r' }, ...x)
 const count = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`
 const part = (a, b) => b ? Math.round(a / b * 100) : 0
 

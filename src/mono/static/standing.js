@@ -1,8 +1,7 @@
 // Where your money is, now and at each month's end, and how far it goes.
 import { lines } from './chart.js'
-import { amt, api, ask, field, h, plain, post, toast } from './lib.js'
+import { amt, api, ask, field, h, plain, post, table, toast } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 let span = 12
 const row = (label, value, cls, note) => h('tr', {}, h('td', {}, label, note && h('div', { class: 'sub' }, note)), h('td', { class: `r ${cls || ''}` }, value))
 

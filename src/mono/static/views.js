@@ -6,29 +6,31 @@ import { badge } from './rules.js'
 import { again } from './reading.js'
 import { selectionBar } from './select.js'
 import { partOf, readingPart, readingVerdict, verdictPart } from './pageview.js'
-import { $, amt, api, ask, categoryBox, categorySelect, distance, field, fromCents, groupsOf, h, institutionInput, kindTag, KINDS, NEEDS, pick, plain, post, svg, toCents, today, toast, trustOf, when, whyLine } from './lib.js'
+import { backupPart, noteLine, startPart, themePart } from './upkeep.js'
+import { $, KINDS, NEEDS, amt, api, ask, categoryBox, categorySelect, distance, empty, field, fromCents, groupsOf, h, institutionInput, kindTag, pick, plain, post, seg, svg, table, toCents, toast, today, trustOf, when, whyLine } from './lib.js'
 
 export const showItemsOf = source_id => Object.assign(state, { level: 'item', source_id, account_id: null, find: null, start: null, end: null, category: null, trust: 'all', sel: new Set() })
 const LEVELS = [['month', 'Months'], ['category', 'Categories'], ['item', 'Purchases'], ['line', 'Receipt lines']]
-const state = { level: 'month', trust: 'all', start: null, end: null, category: null, currency: null, sel: new Set(), source_id: null, account_id: null, find: null, lens: 'exact' }
+const PLAIN = { level: 'month', trust: 'all', start: null, end: null, category: null, currency: null, source_id: null, account_id: null, find: null, lens: 'exact' }
+const state = { ...PLAIN, sel: new Set() }
 const LENSES = [['exact', 'As it happened'], ['cash', 'When cash moved'], ['spread', 'Spread out']]
 const LENS_SAYS = { cash: 'Card purchases are left out, and paying the card counts instead.', spread: 'Yearly and quarterly costs are shared over the months they are for. This is only a view: no item changes.' }
 const groupTrust = r => r.rough ? 'guess' : r.unconfirmed_count ? 'pencil' : 'ink'
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => typeof x === 'string' ? h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', '')) : h('th', {}, x)))), h('tbody', {}, rows)))
-const seg = (options, value, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: () => set(k) }, t)))
-export const empty = (title, text, ...more) => h('div', { class: 'empty' }, h('h1', {}, title), h('p', {}, text), ...more)
 
 export const stepLevel = n => { const at = LEVELS.findIndex(l => l[0] === state.level) + n; if (LEVELS[at]) { state.level = LEVELS[at][0]; state.category = null; return true } }
 
-export async function ledgerView(app) {
-  const set = patch => { Object.assign(state, patch); app.redraw() }
+export async function ledgerView(app, arg) {
+  if (arg) Object.assign(state, PLAIN, arg.year ? { level: 'item', start: `${arg.year}-01-01`, end: `${arg.year}-12-31`, category: arg.category } : arg)
+  const now = patch => Object.fromEntries(Object.entries({ ...state, ...patch }).filter(([k, v]) => k in PLAIN && v !== PLAIN[k]))       // what differs from the plain page
+  app.here(now())
+  const set = patch => { Object.assign(state, patch); app.here(now()); app.redraw(true) }, into = patch => app.go('ledger', now(patch))
   const params = new URLSearchParams(Object.entries({ level: state.level, trust: state.trust, start: state.start, end: state.end, currency: state.currency, source_id: state.source_id, account_id: state.account_id, find: state.find, lens: ['month', 'category'].includes(state.level) ? state.lens || 'exact' : 'exact' }).filter(([, v]) => v != null && v !== ''))
   const [d, sources] = await Promise.all([api('/ledger?' + params), api('/sources')]), cur = d.currency, rows = state.category ? d.rows.filter(r => r.category === state.category) : d.rows, s = d.summary
   const open = r => app.go('review', { kind: 'item', id: r.item_id ?? r.id })
   const body = {
-    month: () => table(['Month', '>Income', '>Spent', '>Saved', '>Left over', 'Amounts proven'], rows.map(r => h('tr', { class: 'go', onclick: () => set({ level: 'category', start: r.month + '-01', end: lastDay(r.month) }) },
+    month: () => table(['Month', '>Income', '>Spent', '>Saved', '>Left over', 'Amounts proven'], rows.map(r => h('tr', { class: 'go', onclick: () => into({ level: 'category', start: r.month + '-01', end: lastDay(r.month) }) },
       h('td', {}, h('button', { class: 'link' }, r.month)), h('td', { class: 'r' }, amt(r.in, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.out, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.saved, cur, groupTrust(r))), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', {}, meter(r))))),
-    category: () => table(['Category', 'Group', 'Kind', '>Total', '>Lines', 'Amounts proven'], rows.map(r => h('tr', { class: 'go', onclick: () => set({ level: 'line', category: r.category }) },
+    category: () => table(['Category', 'Group', 'Kind', '>Total', '>Lines', 'Amounts proven'], rows.map(r => h('tr', { class: 'go', onclick: () => into({ level: 'line', category: r.category }) },
       h('td', {}, h('button', { class: 'link' }, r.category), r.guessed_count > 0 && h('div', { class: 'sub', title: 'The amounts may be proven, but these categories are suggestions until you or a rule of yours choose them' }, `${r.guessed_count} of ${r.count} suggested`)), h('td', { class: 'sub' }, r.group === r.category ? '' : r.group), h('td', {}, kindTag(r.kind), r.need && h('span', { class: 'sub' }, ' ' + NEEDS[r.need])), h('td', { class: 'r' }, amt(r.total, cur, groupTrust(r))), h('td', { class: 'r' }, r.count), h('td', {}, meter(r))))),
     item: () => table([h('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: rows.length > 0 && rows.every(r => state.sel.has(r.id)), onchange: e => { rows.forEach(r => e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id)); app.redraw() } }), 'Date', 'Who', 'Category', 'Kind', 'Account', '>Documents', '>Amount'], rows.map(r => h('tr', { class: 'go', onclick: () => open(r) },
       h('td', { onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', class: 'tick', 'aria-label': `Select ${r.merchant}`, checked: state.sel.has(r.id), onchange: e => { e.target.checked ? state.sel.add(r.id) : state.sel.delete(r.id); drawBar() } })),
@@ -120,12 +122,17 @@ export async function assetsView(app) {
   const [list, own] = await Promise.all([api('/assets'), api('/cars').catch(() => null)]), cur = app.status.currency
   const odo = a => { const f = { at: h('input', { type: 'date', value: today() }), value: h('input', { inputmode: 'decimal', required: true }) }; ask(`Odometer for ${a.name}`, h('div', { class: 'fields' }, field('Date', 'o-d', f.at), field(`Reading (${a.distance_unit})`, 'o-v', f.value)), 'Add reading', async () => { await post(`/assets/${a.id}/odometer`, { at: f.at.value, value: Number(f.value.value.replace(/,/g, '')) }); await app.refresh() }) }
   const worth = a => { const f = { v: h('input', { inputmode: 'decimal', required: true, value: a.values[0] ? fromCents(a.values[0].amount) : '' }), on: h('input', { type: 'date', value: today(), max: today() }), n: h('input', { placeholder: 'Where the figure comes from', maxlength: 300 }) }; ask(`What ${a.name} is worth`, [h('p', {}, 'An estimate of yours, used in Where it stands from that day on.'), h('div', { class: 'fields' }, field('Worth', 'w-v', f.v), field('On', 'w-d', f.on), field('Note', 'w-n', f.n))], 'Save', async () => { const c = toCents(f.v.value); if (c == null || c < 0) throw new Error('Write the amount like 8000.00.'); await post(`/assets/${a.id}/value`, { amount: c, as_of: f.on.value, note: f.n.value.trim() || null }); await app.refresh() }) }
+  const rename = a => { const n = h('input', { required: true, maxlength: 80, value: a.name }); ask(`Rename ${a.name}`, h('div', { class: 'fields' }, field('Name', 'a-n', n)), 'Rename', async () => { await api(`/assets/${a.id}`, { method: 'PATCH', body: { name: n.value } }); await app.refresh() }) }
+  const remove = a => app.act(() => api(`/assets/${a.id}`, { method: 'DELETE' }), `${a.name} removed`)
+  const worths = a => a.values.length > 0 && h('details', {}, h('summary', {}, `What you said it’s worth (${a.values.length})`), table(['On', '>Worth', 'Note', ''], a.values.map(v => h('tr', {}, h('td', { class: 'nowrap' }, v.as_of), h('td', { class: 'r' }, amt(v.amount, cur, 'guess')), h('td', { class: 'sub' }, v.note), h('td', {}, h('button', { class: 'link small', onclick: () => app.act(() => api(`/values/${v.id}`, { method: 'DELETE' }), 'Worth taken away') }, 'Take away'))))))
   const ahead = await Promise.all(list.map(a => api(`/forecast?months=3&asset_id=${a.id}`)))
   return [h('div', { class: 'head' }, h('h1', {}, 'Car, house and other'), h('span', { class: 'grow' }), h('button', { onclick: () => assetForm(app) }, 'Add one')),
     own && carsPart(app, own),
-    list.length ? list.map((a, n) => own && a.kind === 'car' && !a.trips.length ? null : h('section', {}, h('div', { class: 'head' }, h('h2', {}, a.name), h('span', {}, 'Spent ', amt(a.summary.out, cur, groupTrust(a.summary))),
+    list.length ? list.map((a, n) => own && a.kind === 'car' && !a.trips.length ? h('section', {}, h('div', { class: 'head' }, h('h3', {}, `${a.name}, as something you own`), a.values[0] && h('span', {}, 'Worth ', amt(a.values[0].amount, cur, 'guess'), ` on ${a.values[0].as_of}`), h('span', { class: 'grow' }), h('button', { onclick: () => worth(a) }, 'Say what it’s worth'), h('button', { onclick: () => remove(a) }, 'Remove')), worths(a))
+      : h('section', {}, h('div', { class: 'head' }, h('h2', {}, a.name), h('span', {}, 'Spent ', amt(a.summary.out, cur, groupTrust(a.summary))),
         a.cost_per_distance && h('span', {}, `${plain(a.cost_per_distance.cents, cur)} per ${a.distance_unit} over ${a.cost_per_distance.distance.toLocaleString()} ${a.distance_unit}${a.cost_per_distance.confirmed ? '' : ', not all confirmed'}`),
-        a.values[0] && h('span', {}, 'Worth ', amt(a.values[0].amount, cur, 'guess'), ` on ${a.values[0].as_of}`), ahead[n].ready && h('span', {}, 'Next full month ', amt(-ahead[n].months[1].expected, cur, 'guess')), h('span', { class: 'grow' }), h('button', { onclick: () => worth(a) }, 'Say what it’s worth'), a.kind === 'car' && h('button', { onclick: () => odo(a) }, 'Add odometer reading')),
+        a.values[0] && h('span', {}, 'Worth ', amt(a.values[0].amount, cur, 'guess'), ` on ${a.values[0].as_of}`), ahead[n].ready && h('span', {}, 'Next full month ', amt(-ahead[n].months[1].expected, cur, 'guess')), h('span', { class: 'grow' }), h('button', { onclick: () => worth(a) }, 'Say what it’s worth'), a.kind === 'car' && h('button', { onclick: () => odo(a) }, 'Add odometer reading'), h('button', { onclick: () => rename(a) }, 'Rename'), h('button', { onclick: () => remove(a) }, 'Remove')),
+      worths(a),
       own && a.kind === 'car' ? null : a.categories.length ? table(['Category', '>Total', '>Items', 'Confirmed'], a.categories.map(c => h('tr', {}, h('td', {}, c.category), h('td', { class: 'r' }, amt(c.total, cur, groupTrust(c))), h('td', { class: 'r' }, c.count), h('td', {}, meter(c))))) : h('p', {}, `No costs yet. In Review, set “For” to ${a.name} on anything that belongs to it.`),
       a.trips.length > 0 && table(['Trip', '>Distance', '>Top speed', '>Peak coolant', 'Fault codes'], a.trips.slice(0, 15).map(t => h('tr', {}, h('td', {}, when(t.started_at)), h('td', { class: 'r' }, h('span', { class: trustOf(t) }, distance(t.distance_m, a.distance_unit))), h('td', { class: 'r' }, t.data.max_kmh != null ? distance(t.data.max_kmh * 1000, a.distance_unit) + '/h' : ''), h('td', { class: 'r' }, t.data.max_coolant_c != null ? `${Math.round(t.data.max_coolant_c)} °C` : ''), h('td', { class: 'warn' }, (t.data.codes || []).join(' ')))))))
       : empty('Nothing tracked yet', 'Add your car or house, then point purchases, OBD2 logs and odometer readings at it to see what it really costs.')]
@@ -236,7 +243,7 @@ const CARE = [['location', 'Where things happened', 'Off: places in photos, trac
   ['account', 'Accounts', 'Off: items without an account are not pointed out.'], ['asset', 'What each purchase was for', 'On: items not tied to your car, house or other thing are pointed out.'],
   ['prices', 'Crypto prices', 'On: about once a day, when you open the app, it gets Coinbase’s public list of prices for all coins. Nothing about you or your coins is sent.']]
 export async function settingsView(app) {
-  const [folders, ignored] = await Promise.all([api('/folders'), api('/ignored')])
+  const [folders, ignored, copies, start] = await Promise.all([api('/folders'), api('/ignored'), api('/backups'), api('/start')])
   const set = async (key, on) => { try { await post('/prefs', { [key]: on }); await app.refresh() } catch (e) { app.fail(e) } }
   const look = async f => {
     const sum = { added: 0, matched: 0 }
@@ -251,22 +258,23 @@ export async function settingsView(app) {
   }
   const change = async (f, on) => { try { await api(`/folders/${f.id}`, { method: 'PATCH', body: { path: f.path, read_photos: on } }); app.redraw() } catch (e) { app.fail(e) } }
   const drop = async (path, said) => { try { await api(path, { method: 'DELETE' }); await app.refresh(); toast(said) } catch (e) { app.fail(e) } }
-  return [h('div', { class: 'head' }, h('h1', {}, 'Settings')),
+  return [h('div', { class: 'head' }, h('h1', {}, 'Settings')), backupPart(app, copies), startPart(start), themePart(app),
     h('section', {}, h('h2', {}, 'What to keep track of'), table(['', 'What', ''], CARE.map(([k, name, text]) => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', id: `care-${k}`, checked: app.status.prefs[k], onchange: e => set(k, e.target.checked) })), h('td', {}, h('label', { for: `care-${k}` }, name)), h('td', { class: 'sub' }, text))))),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Folders looked at in place'), h('span', { class: 'grow' }), h('button', { onclick: add }, 'Add a folder')),
       folders.length ? table(['Folder', 'Read text in photos', 'Last looked', ''], folders.map(f => h('tr', {}, h('td', {}, f.path), h('td', {}, h('input', { type: 'checkbox', 'aria-label': `Read text in photos in ${f.path}`, checked: !!f.read_photos, onchange: e => change(f, e.target.checked) })), h('td', {}, f.last_look ? new Date(f.last_look).toLocaleString() : 'Not yet'), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => look(f) }, 'Look now'), h('button', { onclick: () => drop(`/folders/${f.id}`, 'Taken off the list. What was read stays.') }, 'Take off the list')))))) : h('p', {}, 'None yet. The app only looks when you press the button.')),
     h('section', {}, h('h2', {}, 'Don’t add again'), ignored.length ? table(['File', 'Since', ''], ignored.map(i => h('tr', {}, h('td', {}, i.name), h('td', {}, i.at.slice(0, 10)), h('td', {}, h('button', { onclick: () => drop(`/ignored/${i.id}`, 'It can be added again') }, 'Allow again'))))) : h('p', {}, 'Nothing here. Tick “Don’t add this file again” when you remove a document. Only its fingerprint is kept, not the file.'))]
 }
 
-export async function notesView() {
+export async function notesView(app) {
   const list = await api('/observations')
   return [h('div', { class: 'head' }, h('h1', {}, 'Notes')), h('p', { class: 'sub' }, 'What you noticed or remember. Notes appear next to related items but never change a figure.'),
-    list.length ? table(['Written', 'Note', 'About'], list.map(o => h('tr', {}, h('td', {}, o.created_at.slice(0, 10)), h('td', {}, o.text), h('td', {}, o.merchant || o.about_date || '')))) : empty('No notes yet', 'Type in the bar below and press Enter. If an item is open in Review, the note is attached to it.')]
+    list.length ? table(['Written', 'Note', 'About', ''], list.map(o => h('tr', {}, h('td', {}, o.created_at.slice(0, 10)), h('td', {}, o.text), h('td', {}, o.item_id ? h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: o.item_id }) }, o.merchant) : o.about_date || ''), h('td', {}, noteLine(app, o))))) : empty('No notes yet', 'Type in the bar below and press Enter. If an item is open in Review, the note is attached to it.')]
 }
 
 export async function historyView(app) {
-  const list = await api('/decisions')
-  return [h('div', { class: 'head' }, h('h1', {}, 'Decisions')), list.length ? table(['When', 'What you decided', ''], list.map(d => h('tr', {}, h('td', {}, new Date(d.at).toLocaleString()), h('td', { class: d.undone_at && 'sub' }, d.summary), h('td', {}, d.undone_at ? 'Undone' : h('button', { onclick: () => app.undo(d.id) }, 'Undo')))))
+  const list = await api('/decisions'), row = d => h('tr', {}, h('td', {}, new Date(d.at).toLocaleString()), h('td', { class: d.undone_at && 'sub' }, d.summary), h('td', {}, d.undone_at ? 'Undone' : h('button', { onclick: () => app.undo(d.id) }, 'Undo')))
+  const older = h('button', { onclick: async () => { try { const next = await api(`/decisions?before=${list.at(-1).id}`); list.push(...next); $('#main tbody').append(...next.map(row)); older.hidden = next.length < 300 } catch (e) { app.fail(e) } } }, 'Show older ones')
+  return [h('div', { class: 'head' }, h('h1', {}, 'Decisions')), list.length ? h('div', {}, table(['When', 'What you decided', ''], list.map(row)), list.length === 300 && older)
     : empty('No decisions yet', 'Everything you confirm, reject, merge or type is listed here and can be undone.')]
 }
 

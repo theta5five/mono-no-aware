@@ -1,9 +1,8 @@
 // Cars: loan, fuel, upkeep and cost per mile, with photos to read from. Projects: brewing and the like, with batches.
 import { lines } from './chart.js'
 import { ideaPart } from './idea.js'
-import { amt, api, ask, field, fromCents, groupsOf, h, pick, plain, post, toCents, today } from './lib.js'
+import { amt, api, ask, field, fromCents, groupsOf, h, pick, plain, post, table, toCents, today } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const input = (value, more = {}) => h('input', { value: value ?? '', ...more })
 const number = (text, what) => { const n = Number(String(text).replace(/,/g, '')); if (!(n > 0)) throw new Error(`Write ${what} as a number.`); return n }
 const item = (app, i, text) => h('button', { class: 'link', onclick: () => app.go('review', { kind: 'item', id: i }) }, text)
@@ -41,7 +40,7 @@ function loanPart(app, l) {
   if (!l.payments.length) return h('p', { class: 'sub' }, `${l.name}: no payments yet.`)
   let paid = 0, interest = 0
   const points = l.payments.map(p => ({ label: p.date.slice(0, 7), owed: p.owed ?? null, paid: paid += p.principal, interest: interest += p.interest }))
-  return h('section', {}, h('h3', {}, l.name), h('div', { class: 'sum' }, h('span', {}, 'Principal ', plain(t.principal, cur)), h('span', {}, 'Interest ', plain(t.interest, cur)), t.other > 0 && h('span', {}, 'Insurance and fees ', plain(t.other, cur)), l.rate && h('span', {}, `About ${l.rate}% a year`), l.closed_on ? h('span', { class: 'goodtext' }, `Paid off ${l.closed_on}`) : l.last && h('span', {}, 'Still owed ', plain(-l.last.amount, cur))),
+  return h('section', {}, h('div', { class: 'head' }, h('h3', {}, l.name), h('span', { class: 'grow' }), !l.closed_on && h('button', { onclick: () => app.go('loan', l.id) }, 'Pay it off sooner')), h('div', { class: 'sum' }, h('span', {}, 'Principal ', plain(t.principal, cur)), h('span', {}, 'Interest ', plain(t.interest, cur)), t.other > 0 && h('span', {}, 'Insurance and fees ', plain(t.other, cur)), l.rate && h('span', {}, `About ${l.rate}% a year`), l.closed_on ? h('span', { class: 'goodtext' }, `Paid off ${l.closed_on}`) : l.last && h('span', {}, 'Still owed ', plain(-l.last.amount, cur))),
     l.agrees === true && h('p', { class: 'goodtext' }, `✓ Every payment and charge from ${l.first.as_of} to ${l.last.as_of} leads exactly to the balance on the statement.`), l.agrees === false && h('p', { class: 'warn' }, 'The payments here don’t lead to the last balance, so something is missing.'),
     l.first && h('p', { class: 'sub' }, `The first statement here is from ${l.first.as_of}, when ${plain(-l.first.amount, cur)} was owed. ${l.before ? '' : 'What was paid before that isn’t known. If those payments share a word, write it under “What belongs to it”.'}`),
     l.before && beforePart(app, l.before, cur),

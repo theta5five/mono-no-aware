@@ -15,3 +15,9 @@ def test_links_between_the_documents_lead_somewhere():
     docs = {p.stem: p.read_text() for p in (ROOT / "docs").glob("*.md")}
     links = {(name, target) for name, text in docs.items() for target in re.findall(r"\[\[([^\]|#]+)", text)}
     assert not {(a, b) for a, b in links if b not in docs}
+
+
+def test_every_file_is_in_the_guide_to_the_code():
+    guide, code = (ROOT / "docs/Working on the code.md").read_text(), ROOT / "src/mono"
+    files = {f.name for pattern in ("*.py", "ingest/*.py", "static/*.js") for f in code.glob(pattern)}
+    assert len(files) > 90 and not {n for n in files if f"`{n}`" not in guide}

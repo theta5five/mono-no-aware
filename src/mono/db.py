@@ -10,16 +10,39 @@ MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
           "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count",
           "expectation", "prediction", "budget", "goal", "asset_value", "detail", "shop_choice", "region", "holding", "trade", "tracker_name", "coin_choice", "transfer_rule", "employer", "regular", "regular_answer",
-          "activity", "spot", "usual", "day_off", "stretch", "pay_plan", "item_activity", "past_name", "fill", "project", "project_item", "batch", "batch_use", "tax_rate", "price_index", "retirement", "receipt_choice", "step_answer", "earning", "future"}
+          "activity", "spot", "usual", "day_off", "stretch", "pay_plan", "item_activity", "past_name", "fill", "project", "project_item", "batch", "batch_use", "tax_rate", "price_index", "retirement", "receipt_choice", "step_answer", "earning", "future", "snooze"}
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class Connection(sqlite3.Connection):
+    """Can remember what was worked out while one page is put together. Only requests that read turn this on."""
+    remembers = False
+
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self.known, self.known_at = {}, 0
+
+
+def once(conn, key, make):
+    """make(), or what it gave before in this request. Any write through this connection forgets everything.
+
+    The answer is shared, so whoever changes what it gets has to copy it first.
+    """
+    if not getattr(conn, "remembers", False):
+        return make()
+    if conn.known_at != conn.total_changes:
+        conn.known, conn.known_at = {}, conn.total_changes
+    if key not in conn.known:
+        conn.known[key] = make()
+    return conn.known[key]
+
+
 def connect(path) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=15, check_same_thread=False, isolation_level=None)
+    conn = sqlite3.connect(path, timeout=15, check_same_thread=False, isolation_level=None, factory=Connection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")

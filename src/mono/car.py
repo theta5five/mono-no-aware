@@ -68,6 +68,17 @@ def loan(conn, account_id):
     return out
 
 
+def owed(conn, account_id, today=None):
+    """A loan as it stands: what is owed now, what is usually paid a month, and its rate. For working out what paying more would do."""
+    today, l = today or date.today().isoformat(), loan(conn, account_id)
+    last, months = l["last"], {}
+    now = max(-last["amount"] - sum(p["principal"] for p in l["payments"] if p["date"] > last["as_of"]), 0) if last else None
+    for p in l["payments"]:
+        months[p["date"][:7]] = months.get(p["date"][:7], 0) + p["paid"]
+    usual = sorted(v for m, v in sorted((m, v) for m, v in months.items() if m < today[:7])[-6:])
+    return {**{k: l[k] for k in ("id", "name", "closed_on", "rate", "agrees")}, "owed": now, "as_of": max([last["as_of"]] + [p["date"] for p in l["payments"]]) if last else None, "usual": usual[len(usual) // 2] if usual else None}
+
+
 def _days(a, b):
     return (date.fromisoformat(b) - date.fromisoformat(a)).days
 

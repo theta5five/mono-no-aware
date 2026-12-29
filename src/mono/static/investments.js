@@ -1,8 +1,7 @@
 // Investments: what each account holds, what went in, and what the market did. Apart from spending and income.
 import { lines } from './chart.js'
-import { amt, api, h, plain } from './lib.js'
+import { amt, api, h, plain, table } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const count = q => q == null ? '' : Number(q).toLocaleString(undefined, { maximumFractionDigits: 4 })
 const price = p => p == null ? '' : `$${Number(p).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
 const cash = v => v == null ? '' : plain(v)

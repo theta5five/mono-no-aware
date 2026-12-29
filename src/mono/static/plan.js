@@ -1,7 +1,6 @@
 // What you mean to spend, and what you are saving for. Compared with the records, never mixed into them.
-import { amt, api, ask, categorySelect, field, fromCents, h, NEEDS, pick, plain, post, toCents, toast } from './lib.js'
+import { NEEDS, amt, api, ask, categorySelect, field, fromCents, h, pick, plain, post, table, toCents, toast } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 let month = null
 const step = (m, n) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1 + n, 1)); return d.toISOString().slice(0, 7) }
 const bar = (x, cur) => {

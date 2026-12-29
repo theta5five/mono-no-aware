@@ -1,12 +1,10 @@
 // Retirement: what to save, answered live. Sliders try things out; nothing is kept until "Keep this plan".
 import { lines } from './chart.js'
-import { amt, api, ask, field, fromCents, h, pick, plain, post, slider, svg, toCents } from './lib.js'
+import { amt, api, ask, field, fromCents, h, pick, plain, post, r, slider, svg, table, toCents } from './lib.js'
 import { asideAt, extraAt } from './future.js'
 import { aim, leastParts, nest, pace, sparing, targets } from './nest.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const input = (value, more = {}) => h('input', { value: value ?? '', ...more })
-const r = (...x) => h('td', { class: 'r' }, ...x)
 const percent = (box, what) => { const n = Number(box.value.replace('%', '').replace('−', '-')); if (!box.value.trim() || !Number.isFinite(n)) throw new Error(`Write ${what} as a number, such as 3.`); return n }
 export const body = (p, more) => ({ model: p.model, born: p.born, age: p.age, goal: p.goal, income: p.income, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, unseen: p.unseen, accounts: p.accounts ? p.accounts.split('|').filter(Boolean).map(Number) : [], span: p.span, rate: p.rate, least: p.least?.split('|').filter(Boolean), extra: p.extra, match_pct: p.match_pct, work_plan: p.work_plan, ease_age: p.ease_age, skip: p.skip?.split('|').filter(Boolean), ...more })
 let tried = null                 // what the sliders say, kept while you look at other pages

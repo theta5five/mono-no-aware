@@ -1,6 +1,6 @@
 # Feature reference
 
-What Finlynq and other finance services offer, and how each thing fits the [[Foundation]]. Checked 19 December 2026 against the pages under Sources, which are mostly the makers' own descriptions. None of the services was tried. "Most" is general knowledge, not checked one by one. Services change, so check again before relying on a detail.
+What Finlynq and other finance services offer, and how each thing fits the [[Foundation]]. Checked 19 December 2026 against the pages under Sources, which are mostly the makers' own descriptions. None of the services was tried. "Most" is general knowledge, not checked one by one. Services change, so check again before relying on a detail. The column **Here** was brought up to date on 29 December 2026.
 
 **Status:** ✅ in the app · 🟡 partly · ⬜ not built · 🚫 doesn't fit
 
@@ -10,7 +10,7 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 
 - Most features are **derived views** over items and balances. They need nothing new from the foundation.
 - Budgets and goals needed a kind of statement the August design lacked: **intended** (R1). Bills use **expected**, which was in the design but not built (R2). Both are in now.
-- What-if tools need a third, **supposed**. That is the next change to the foundation.
+- What-if tools need a third, **supposed**. Retirement and “Would it pay?” do it while the page is open. Scenarios that can be named and kept are the next change to the foundation.
 - What no service looked at here advertises is the part this app is built around: showing why a figure is believed, and what is missing.
 
 ## Recording and importing
@@ -25,7 +25,7 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Skipping repeats on import | Finlynq: fingerprint of payee and bank ID | F4, F5. Here unclear ones become a question | ✅ |
 | Bank connection | Finlynq through SimpleFIN; Rocket Money | Observed, through an outside service. F15 | ⬜ Optional. See [[Plan]] |
 | Statements by email | Finlynq hosted | Same readers, another way in | ⬜ Later: watching a mail folder |
-| Moving from another app | Finlynq; PocketSmith, from YNAB | Observed, with that app as the source | 🟡 Through CSV only |
+| Moving from another app | Finlynq; PocketSmith, from YNAB | Observed, with that app as the source | ✅ From Mint, with its rows placed beside the bank's. Others through CSV |
 | Combined statements, one part per account | Not found in the documents read | F9 | ✅ |
 | Editable rules for reading statements | Finlynq has import templates | F12 | ✅ |
 
@@ -36,7 +36,9 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Categories in groups | Most | Derived from rules, or your choice | ✅ |
 | Rules | Finlynq, Firefly III, Actual | F12, F13 | ✅ With if/and/or/not, expected amounts and a preview |
 | Splitting a transaction | Finlynq | F14, R7 | ✅ New: **Divide it** on any item |
-| Tags | Finlynq, Firefly III | Reported, a free label on an item | ⬜ Small. Needed for trips |
+| Tags | Finlynq, Firefly III | Reported, a free label on an item | 🟡 Projects gather payments across categories. No free tags, so nothing for trips |
+| Finding anything | Most | Derived | 🟡 By name. Not by amount, category or receipt line |
+| Saving as a spreadsheet | Most | A view, taken out | 🟡 Hours only |
 | Transfers between own accounts | Finlynq | F5 | ✅ By rules you can see and change. Asks, unless you let a rule settle it |
 | Reconciling with a statement | Finlynq | F9 | ✅ Automatic, with the size of any gap |
 | Bulk edits | Finlynq | F13 | ✅ |
@@ -50,9 +52,10 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Rollover | YNAB, Monarch, Copilot | Intended, plus derived | ✅ New |
 | Envelope budgeting, where every dollar gets a job | YNAB, Actual | Intended. Needs exact cash, so it's only as good as the balances | 🟡 Goals set money aside. Full envelopes aren't built |
 | Savings goals, "piggy banks" | Finlynq, Firefly III, Monarch | Intended. R5 | ✅ New |
+| What money is for, and large costs ahead | Your request, 28 December | Intended. R5 | ✅ **Piles** |
 | Bills and subscriptions | Finlynq, Firefly III, Monarch, Copilot, Rocket Money | Expected. R2, R3 | ✅ New: **Coming up**. Suggested from your records, with price changes |
 | Cancelling or haggling for you | Rocket Money, for 35 to 60% of the first year's saving when haggling | Acting for you | 🚫 No acting without your check |
-| Reminders | Rocket Money | Expected | ⬜ The app shows what is late, but sends nothing |
+| Reminders | Rocket Money | Expected | ✅ At the top of Review, for what is late, missing or grown old. Nothing is sent to a phone |
 
 ## Looking ahead
 
@@ -61,8 +64,11 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Daily balance forecast | PocketSmith, up to 30 years; Finlynq has a forecast page | Expected, plus derived | ✅ New: per account, with its lowest day |
 | Typical spending ahead | PocketSmith, Finlynq | Derived, shown with best and worst | ✅ |
 | How close predictions were | Not found in the documents read | R2 | ✅ New |
-| What-if scenarios | PocketSmith, ProjectionLab; Finlynq has a scenarios page | Supposed | ⬜ Needs the next foundation change |
-| Independence date, Monte Carlo | Finlynq, ProjectionLab; Ghostfolio (date only) | Supposed | ⬜ After what-if |
+| What-if scenarios | PocketSmith, ProjectionLab; Finlynq has a scenarios page | Supposed | 🟡 For retirement and for a business idea, not for bills and plans in general |
+| Independence date | Finlynq, ProjectionLab, Ghostfolio | Supposed | ✅ **Retirement**: when saving could ease off or stop, and what to change |
+| Monte Carlo | Finlynq, ProjectionLab | Supposed | ⬜ A better and a worse market are shown instead |
+| Social Security estimate | Your request, 27 December | Derived, with guessed years marked | ✅ |
+| Would a business pay? | Your request, 28 December | Supposed | ✅ On the Projects page |
 
 ## Balances and wealth
 
@@ -71,9 +77,10 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | Net worth over time | Finlynq, Monarch, Copilot, Rocket Money | Derived. F9, F10 | ✅ New: **Where it stands**. Never fills in what isn't known |
 | Worth of a house or car | Monarch; Copilot (house) | Reported. R6 | ✅ New, typed by you |
 | Cash by how soon you can use it, spare money, how long cash lasts | Your snapshot idea, 23 March | Derived, with a buffer you choose | ✅ New |
-| Loans with a payment schedule | Finlynq | Expected, plus continuity between payments | ⬜ |
+| Loans with a payment schedule | Finlynq | Expected, plus continuity between payments | 🟡 What is owed, and each payment split into principal and interest, from statements. No schedule ahead |
 | Paying debts off in the best order | Finlynq | Supposed | ⬜ After loans and what-if |
-| Stocks and funds: holdings, gains, dividends | Finlynq, Ghostfolio | Observed quantities and prices | 🟡 Schwab only, no price lookup |
+| Stocks and funds: holdings, gains, dividends | Finlynq, Ghostfolio | Observed quantities and prices | 🟡 Schwab, LPL, Quicken files and stocks at Coinbase. Values come from the files, with no price lookup |
+| IRA contributions beside the limit | Your files | Observed, compared with a yearly limit | ✅ |
 | Crypto | Finlynq, Ghostfolio, Copilot | Same | ✅ Stablecoins as savings, the rest apart |
 | Several currencies in one total | Finlynq, PocketSmith, Firefly III | Derived, with an outside rate | 🟡 Kept apart, not converted |
 
@@ -85,7 +92,10 @@ What Finlynq and other finance services offer, and how each thing fits the [[Fou
 | As it happened, when cash moved, spread out | Your lenses, 21 February | Derived. R4 | ✅ New, in the ledger |
 | What counts as necessary | Your notes, 10 June 2025 | A property of the category | ✅ |
 | What a car really costs, per mile | LubeLogger (all costs of a vehicle) | Derived from items and odometer readings | ✅ |
-| Fuel economy and service reminders | LubeLogger, Fuelly | Derived, and expected by distance instead of date | 🟡 Gallons are read from receipts. No reminders |
+| Fuel economy and service reminders | LubeLogger, Fuelly | Derived, and expected by distance instead of date | 🟡 Miles per gallon from full tank to full tank. No reminders |
+| Prices of the same thing over time, and your own inflation | Your request, 26 December | Derived from receipt lines and bills | ✅ **Prices and tax** |
+| Projects and batches, with the cost of one bottle | Your request, 26 December | Derived | ✅ |
+| Where hours go, and the pay they should bring | Your request, 25 December | Observed positions, expected pay | ✅ **Time** |
 | Best card for each purchase | Your notes, 5 June. Card reward apps exist | Supposed | ⬜ |
 | Taxes, fees and rewards per purchase | Your notes, 5 June | Derived from receipt lines, plus your card's terms | 🟡 Tax only |
 | Saving steps of well-known guides, filled in | Your request, 27 December | Derived. Answers no file holds are asked | ✅ |

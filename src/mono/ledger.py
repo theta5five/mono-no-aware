@@ -4,7 +4,7 @@ from datetime import date
 
 from .categories import kind_of, kinds
 from .continuity import LIVE, POSTED, anchors, chain, odometer
-from .db import one, rows
+from .db import once, one, rows
 from .review import lines_for
 from .rules import reasons
 from .trust import accepted, official
@@ -169,6 +169,10 @@ def accounts(conn, today=None):
     nothing from a document is as recent; it never becomes a transaction.
     """
     today = today or date.today().isoformat()
+    return [dict(a) for a in once(conn, ("accounts", today), lambda: _accounts(conn, today))]
+
+
+def _accounts(conn, today):
     out, fine = [], accepted(conn, today)
     for a in rows(conn, "SELECT a.*, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY n.name IS NULL, n.name, a.name"):
         history = rows(conn, "SELECT b.*, s.name source_name FROM balance b LEFT JOIN source s ON s.id=b.source_id WHERE b.account_id=? "

@@ -29,7 +29,8 @@ flowchart LR
 | Sufficiency, requirement profile (32, 35) | `PURPOSES` in `assess.py` | Each task says what it needs and gets a list of what falls short |
 | Reported information (23) | typed entries, exact or rough | |
 | Prediction (22) | `expectation`, `prediction`, `expect.py` | Written down before the date, matched each time |
-| Intent (not in the August design) | `budget`, `goal`, `plan.py` | Compared with items, never mixed in |
+| Intent (not in the August design) | `budget`, `goal`, `future`, `retirement`, `project`, `plan.py`, `piles.py`, `retire.py` | Compared with items, never mixed in |
+| Supposition (not in the August design) | sliders in `static/retire.js`, `static/idea.js` | Worked out on the page and forgotten, unless you keep it as a plan |
 | State without movements | `asset_value`, `standing.py` | Counts from the day you say it |
 | Blacklisting (42) | `ignored` | Fingerprint only. Means unwanted, not untrue |
 | Retention (46, 47) | `_forget` in `ingest/` | Replaced readings are kept only if a decision rested on them |
@@ -48,6 +49,8 @@ F1 to F18 and R1 to R7 in [[Foundation]], each with the tests that check it.
 **Levels have gaps.** How sure runs 0 to 50 in tens, so a level can go between two others without renumbering. 35 ("you confirmed it, no document") already does.
 
 **Acceptance is worked out, not stored.** `trust.py` decides each time, so a new conflict takes it back without anything having to be undone.
+
+**A page works things out once.** Several parts of one page need the same proofs and balances. `once()` in `db.py` shares them within a single request that reads, and forgets them at any write. Nothing is kept between requests, so an answer can't go stale (F10). Figures for several pages are worked out one after another, since side by side they slow each other down.
 
 ## Still open
 

@@ -16,9 +16,10 @@ export const badge = (state, text) => h('span', { class: `badge ${state}` }, { p
 
 let tab = 'category'
 export const openTab = t => { tab = t }
-const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['regular', 'Regular'], ['transfers', 'Transfers'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; app.redraw() } }, t)))
+const tabs = app => h('div', { class: 'seg', role: 'group', 'aria-label': 'Which rules' }, [['category', 'Categories'], ['regular', 'Regular'], ['transfers', 'Transfers'], ['shops', 'Remembered names'], ['reading', 'Reading documents']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => app.go('rules', { tab: k }) }, t)))
 export async function rulesView(app, arg) {
   if (arg?.tab) { tab = arg.tab; shopWord = arg.find || ''; delete arg.tab }
+  app.here({ tab, ...(tab === 'shops' && shopWord && { find: shopWord }) })
   if (tab === 'reading') return readingView(app, tabs(app))
   if (tab === 'shops') return shopsView(app, tabs(app))
   if (tab === 'transfers') return transfersView(app)

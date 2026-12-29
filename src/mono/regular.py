@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from statistics import median
 
 from . import wages
-from .db import Conflict, one, rows
+from .db import Conflict, once, one, rows
 
 SAID = ("yes", "no", "bonus", "correction")
 BONUS = "Bonus or commission"
@@ -52,6 +52,10 @@ def _off(a, b):
 
 def stubs(conn):
     """Every paycheck stub with a net pay: [{source_id, name, net, gross, date, text}]"""
+    return [dict(s) for s in once(conn, "stubs", lambda: _stubs(conn))]
+
+
+def _stubs(conn):
     out = []
     for s in rows(conn, "SELECT s.id, s.name, s.text, a.judged FROM source s JOIN analysis a ON a.id=(SELECT MAX(id) FROM analysis WHERE source_id=s.id) WHERE s.kind='paystub'"):
         pay = json.loads(s["judged"] or "{}").get("pay") or {}

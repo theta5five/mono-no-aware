@@ -141,7 +141,7 @@ def follow(conn, today=None, ahead=AHEAD, items=None):
     worked = hours.expected(conn, items, today)                 # pay that hours point to, instead of the usual amount
     for e in load(conn):
         ruled = {k: v["item"] for k, v in regular.run(conn, e, items, today)[0].items()} if e["rule_id"] else None      # one finder, so every page agrees
-        window, mine = e["late"] if e["rule_id"] else EVERY[e["every"]][3], [] if e["rule_id"] else [i for i in items if fits(e, i) and _near_enough(e, i["amount"])]
+        window, mine = e["late"] if e["rule_id"] else EVERY[e["every"]][3], [] if e["rule_id"] else [i for i in items if _near_enough(e, i["amount"]) and fits(e, i)]
         seen_to = newest.get(e["account_id"], "") if e["account_id"] else max(newest.values(), default="")
         series = []
         for due in due_dates(e, "0000", end):

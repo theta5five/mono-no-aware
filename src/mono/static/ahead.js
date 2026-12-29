@@ -1,8 +1,7 @@
 // What is expected: bills, pay, subscriptions and one-off plans, and where that takes each account.
 import { lines } from './chart.js'
-import { amt, api, ask, categorySelect, field, fromCents, h, pick, plain, post, toCents, today, toast } from './lib.js'
+import { amt, api, ask, categorySelect, field, fromCents, h, pick, plain, post, table, toCents, toast, today } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const STATE = { coming: ['', ''], late: ['warn', 'Not seen, and your files cover those days'], 'no data': ['sub', 'Can’t tell yet: no file covers those days'], skipped: ['sub', 'Skipped'] }
 let reach = 60
 

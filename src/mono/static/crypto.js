@@ -1,8 +1,7 @@
 // Crypto: stablecoins seen as savings, and the other coins kept apart from the money.
 import { again } from './reading.js'
-import { amt, api, ask, field, h, pick, plain, post, toast, today } from './lib.js'
+import { amt, api, ask, field, h, pick, plain, post, table, toast, today } from './lib.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const coins = q => { const [a, b = ''] = q.replace('-', '').split('.'); return (q.startsWith('-') ? '−' : '') + a.replace(/\B(?=(\d{3})+$)/g, ',') + (b ? '.' + b : '') }
 const dollars = v => { const n = Number(v); return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n >= 1 ? 2 : 6 })}` }
 const FROM = { lookup: 'looked up', file: 'from your file' }
@@ -30,7 +29,7 @@ export async function cryptoView(app) {
   const lens = async (c, yes) => { try { const r = await api(`/crypto/coins/${c.id}`, { method: 'PATCH', body: { cash: yes } }); await reread(app, r.again) } catch (e) { app.fail(e) } }
   const head = h('div', { class: 'head' }, h('h1', {}, 'Crypto'), h('span', { class: 'grow' }), d.coins.length > 0 && h('button', { onclick: look }, 'Look up prices now'), h('button', { onclick: add }, 'Add one by hand'))
   if (!d.coins.length) return [head, h('div', { class: 'empty' }, h('h1', {}, 'No crypto yet'), h('p', {}, 'Add a transaction history from Coinbase as CSV, or type one in. Stablecoins such as USDC are shown as savings. Other coins stay on this page, apart from your money.'))]
-  const basis = c => [c.counted ? `You counted ${coins(c.counted.quantity)} on ${c.counted.as_of}` : `Files since ${c.first}, not counted yet`, c.negative && h('div', { class: 'warn' }, 'Less than nothing: part of the history is missing.'),
+  const basis = c => [c.counted ? [`You counted ${coins(c.counted.quantity)} on ${c.counted.as_of}`, ' ', h('button', { class: 'link small', onclick: () => app.act(() => api(`/crypto/counts/${c.counted.id}`, { method: 'DELETE' }), 'Count taken back') }, 'Take it back')] : `Files since ${c.first}, not counted yet`, c.negative && h('div', { class: 'warn' }, 'Less than nothing: part of the history is missing.'),
     c.gaps.map(g => h('div', { class: 'warn' }, `${g.gap.startsWith('-') ? 'Short by' : 'Over by'} ${coins(g.gap.replace('-', ''))} between ${g.from} and ${g.to}`))]
   const held = c => [h('span', { class: c.sure ? 'ink' : 'pencil' }, coins(c.held)), c.away && h('div', { class: 'sub' }, `and ${coins(c.away)} in your own wallet`)]
   const SAY = { receive: 'From my own wallet', income: 'A reward, gift or payment to me', buy: 'I bought it elsewhere', send: 'To my own wallet', spend: 'I paid or gave it away', ignore: 'Leave it out', upgrade: 'It’s the same coin under a new name' }

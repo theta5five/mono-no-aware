@@ -1,4 +1,5 @@
 """HTTP surface. Thin: every rule lives in the modules it calls."""
+import asyncio
 import base64
 import calendar
 import hashlib
@@ -13,15 +14,17 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers
+from . import backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
 from .ingest import ingest, look, needs, original as find_original, outdated, reread, trial
 from .ingest.structure import KIND_NAMES, ROLE_NAMES
 from .ingest.photo import preview
+from .ingest import shared
 from .ingest.shared import FORMAT
 from .prefs import DEFAULTS, prefs
 from .text import money
@@ -432,16 +435,26 @@ class Share(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
+    async def tend():
+        await asyncio.sleep(60)                     # opening the app comes first
+        while True:
+            await run_in_threadpool(backups.tend, settings)
+            await asyncio.sleep(1800)
+
     @asynccontextmanager
     async def lifespan(app):
         conn = connect(settings.db_path)
         migrate(conn, settings.data_dir / "backups")
         conn.close()
+        tending = asyncio.create_task(tend())
         yield
+        tending.cancel()
 
     app = FastAPI(title="mono-no-aware", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
     if "*" not in settings.hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.hosts))
+
+    turn = asyncio.Semaphore(1)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -459,7 +472,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Other sites can't set this header without permission, which blocks forged requests.
         if request.method not in ("GET", "HEAD") and not phone and request.headers.get("x-mono") != "1":
             return JSONResponse({"detail": "Missing X-Mono header."}, 403)
-        response = await call_next(request)
+        path = request.url.path
+        if request.method == "GET" and path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/sources/"):
+            async with turn:            # figures one after another: side by side they hold each other up and all take longer. Files and pictures of pages needn't wait
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if not request.url.path.startswith(("/api/docs", "/api/sources")):
@@ -472,8 +490,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def conflict(_, e):
         return JSONResponse({"detail": str(e)}, 409)
 
-    def db():
+    def db(request: Request):
         conn = connect(settings.db_path)
+        conn.remembers = request.method == "GET"            # several parts of a page ask for the same balances and proofs
         try:
             yield conn
         finally:
@@ -1387,8 +1406,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/decisions")
-    def decisions(conn=Db):
-        return rows(conn, "SELECT id,at,action,summary,undone_at FROM decision ORDER BY id DESC LIMIT 300")
+    def decisions(before: int = 2**62, conn=Db):
+        return rows(conn, "SELECT id,at,action,summary,undone_at FROM decision WHERE id<? ORDER BY id DESC LIMIT 300", before)
 
     @app.post("/api/decisions/{decision_id}/undo")
     def undo_decision(decision_id: int, conn=Db):
@@ -1823,19 +1842,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/share")
     def share(body: Share, conn=Db):
-        """Only confirmed items, and never account names, notes or original files."""
-        items = []
+        """Only confirmed items and those a bank's balances prove, and never account names, notes or original files.
+
+        Each carries how it is known and a name of its own, so an update of the same item can be told from a second one.
+        """
+        items, sure = [], trust.accepted(conn)
         for i in body.ids:
             item = review.get_item(conn, i)
-            if item["status"] != "confirmed":
-                raise Conflict(f"{item['merchant']} isn't confirmed. Only confirmed items can be shared.")
+            if item["status"] != "confirmed" and i not in sure:
+                raise Conflict(f"{item['merchant']} isn't confirmed or proven yet. Only those can be shared.")
             items.append({k: item[k] for k in ("date", "amount", "currency", "merchant", "category")} | {
+                "id": shared.name_of(conn, i), "known": "confirmed" if item["status"] == "confirmed" else "proven",
                 "lines": [{"description": n["description"], "amount": n["amount"]} for n in review.lines_for(conn, i)] if body.include_lines else []})
         return Response(json.dumps({"format": FORMAT, "from": settings.owner, "items": items}, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="shared-{date.today()}.json"'})
 
     time_api.add(app, Db, settings)
     things_api.add(app, Db, settings, real_day)
+    upkeep_api.add(app, Db, settings)
 
     @app.get("/static/{stamp}/{name}")
     def screen(stamp: str, name: str):

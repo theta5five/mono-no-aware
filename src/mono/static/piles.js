@@ -1,11 +1,9 @@
 // What the money is for, pile by pile, what could be moved, and what may cost money one day.
 import { lines } from './chart.js'
-import { api, ask, field, fromCents, h, pick, plain, post, toCents, toast, today } from './lib.js'
+import { api, ask, field, fromCents, h, pick, plain, post, r, sub, table, toCents, toast, today } from './lib.js'
 import { asideAt, asideFor, extraAt, home, wornIn } from './future.js'
 import { aim, kept } from './nest.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
-const r = (...x) => h('td', { class: 'r' }, ...x), sub = (...x) => h('div', { class: 'sub small' }, ...x)
 const monthIn = n => { const [y, m] = today().split('-').map(Number), t = y * 12 + m - 1 + n; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}` }
 const LIKELY = [['plan', 'Planned'], ['maybe', 'Maybe'], ['no', 'Not for me']]
 let years = 10
@@ -51,7 +49,7 @@ export async function pilesView(app) {
       Object.entries(d.missing).map(([k, v]) => h('p', {}, h('b', { class: 'ink' }, `${names[k]} is still ${money(v)} short `), 'after these moves.')),
       sum > 0 && h('p', { class: 'sub' }, 'A workplace plan takes money only from pay. To get more into it, raise the share held back from your pay and live on what is idle here. How much an IRA takes also depends on what you earned and, for a Roth, on your income.'),
       d.slow.length > 0 && h('p', {}, h('b', { class: 'ink' }, 'Between your own savings: '), d.slow.map(x => `${x.name} earned ${x.rate}% while ${d.best.name} earned ${d.best.rate}%. Its ${money(x.amount)} would bring about ${money(x.more)} more a year there.`).join(' ')),
-      d.loans.some(l => l.owed) && h('p', {}, h('b', { class: 'ink' }, 'Or pay off a loan: '), `${d.loans.map(l => `${l.name}, ${money(l.owed)}${l.rate != null ? ` at ${l.rate}%` : ''}`).join('; ')}. Paying one off earns its rate for certain.`))
+      d.loans.some(l => l.owed) && h('p', {}, h('b', { class: 'ink' }, 'Or pay off a loan: '), `${d.loans.map(l => `${l.name}, ${money(l.owed)}${l.rate != null ? ` at ${l.rate}%` : ''}`).join('; ')}. Paying one off earns its rate for certain. `, ...d.loans.filter(l => l.owed && l.id).map(l => h('button', { class: 'link', onclick: () => app.go('loan', l.id) }, `Try ${l.name}`)).flatMap((b, n) => n ? [', ', b] : [b])))
   }
 
   function aheadPart() {

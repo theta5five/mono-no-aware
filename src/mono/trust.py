@@ -13,7 +13,7 @@ the amount, or it is only a rough entry. One export on its own is never enough.
 from datetime import date
 
 from .continuity import LIVE, chain
-from .db import rows
+from .db import once, rows
 
 
 def official(source):
@@ -25,6 +25,10 @@ def official(source):
 def accepted(conn, today=None):
     """{item_id: why} for every item that needs no confirmation."""
     today = today or date.today().isoformat()
+    return dict(once(conn, ("accepted", today), lambda: _accepted(conn, today)))
+
+
+def _accepted(conn, today):
     sources = {s["id"]: s for s in rows(conn, "SELECT id, name, kind, trusted FROM source")}
     held = {}
     for e in rows(conn, "SELECT l.item_id, r.source_id, r.role, json_extract(r.data,'$.amount') amount FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected'"):

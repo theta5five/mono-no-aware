@@ -1,8 +1,7 @@
 // Accounts: what each holds, arranged so that what belongs together stands together, and when each one lived.
-import { amt, api, ask, field, fromCents, h, pick, plain, post, toCents, today } from './lib.js'
+import { amt, api, ask, empty, field, fromCents, h, pick, plain, post, table, toCents, today } from './lib.js'
 import { coverageOf } from './coverage.js'
-import { table } from './timekit.js'
-import { accountForm, chainOf, closeForm, empty } from './views.js'
+import { accountForm, chainOf, closeForm } from './views.js'
 
 const KINDS = [['Everyday', ['checking', 'cash']], ['Savings', ['savings']], ['Investments and retirement', ['investment']], ['Cards', ['credit']], ['Loans', ['loan']]]
 const ORDERS = [{ id: 'kind', name: 'What they are for' }, { id: 'institution', name: 'Institution' }, { id: 'amount', name: 'Largest first' }, { id: 'recent', name: 'Last activity' }]
@@ -71,7 +70,7 @@ export async function accountsView(app) {
     h('td', {}, life(a, from, to)),
     h('td', { class: 'r' }, a.closed_on ? h('span', { class: 'sub' }, 'closed') : amt(a.estimate, a.currency, cls[a.trust])),
     h('td', { class: 'based' }, a.closed_on ? a.held ? h('div', { class: 'warn' }, `The app still counts ${plain(Math.abs(a.held), a.currency)} in it from before`) : '' : why(a)),
-    h('td', {}, h('details', { class: 'more' }, h('summary', { 'aria-label': `Change ${a.name}` }, 'Change'), h('div', { class: 'rowacts' }, !a.closed_on && h('button', { onclick: () => typeIn(app, a) }, 'Type current amount'),
+    h('td', {}, h('details', { class: 'more' }, h('summary', { 'aria-label': `Change ${a.name}` }, 'Change'), h('div', { class: 'rowacts' }, !a.closed_on && h('button', { onclick: () => typeIn(app, a) }, 'Type current amount'), a.anchor?.basis === 'manual' && h('button', { onclick: () => app.act(() => api(`/balances/${a.anchor.id}`, { method: 'DELETE' }), `Took back the amount typed for ${a.name}`) }, 'Take back what you typed'), a.type === 'loan' && !a.closed_on && h('button', { onclick: () => app.go('loan', a.id) }, 'Pay it off sooner'),
       h('button', { onclick: () => closeForm(app, a) }, a.closed_on ? 'Change the day' : 'Close…'), a.closed_on && h('button', { onclick: () => app.act(() => api(`/accounts/${a.id}/closed`, { method: 'DELETE' }), `${a.name} is open again`) }, 'Open again'), h('button', { onclick: () => linkForm(app, a, every) }, 'Went on in…'))))),
     chain && h('tr', {}, h('td', { colspan: 5, class: inside + deep ? 'inset' : '' }, chain)),
     ...moves.filter(m => m.account_id === a.id).map(m => h('tr', { class: 'askrow' }, h('td', { colspan: 5 }, h('div', { class: 'offer' }, h('p', {}, `Did ${a.name} go on in ${m.to_name}? `, h('span', { class: 'sub' }, `${m.why.join('; ').replace(/^./, c => c.toUpperCase())}.`)), h('div', { class: 'rowacts' }, movedButtons(app, m))))))].filter(Boolean)

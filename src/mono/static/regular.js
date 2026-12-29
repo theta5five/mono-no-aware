@@ -1,11 +1,10 @@
 // Regular payments and paychecks: the list with what is proposed, and the editor with every payday it finds.
-import { amt, api, categorySelect, field, fromCents, h, pick, plain, post, toast, toCents, today, trustOf } from './lib.js'
+import { amt, api, categorySelect, field, fromCents, h, pick, plain, post, table, toCents, toast, today, trustOf } from './lib.js'
 
 const EVERY = [['weekly', 'Every week'], ['2weeks', 'Every 2 weeks'], ['twice', 'Twice a month'], ['monthly', 'Every month'], ['quarterly', 'Every 3 months'], ['halfyear', 'Every 6 months'], ['yearly', 'Every year']].map(([id, name]) => ({ id, name }))
 const DAYS = Array.from({ length: 31 }, (_, n) => ({ id: String(n + 1), name: n === 30 ? 'Last day' : `Day ${n + 1}` }))
 const HOW = { usual: ['goodtext', 'As usual'], stub: ['goodtext', 'Proven by a stub'], yes: ['goodtext', 'You said so'], unusual: ['warn', 'Not the usual amount'], waiting: ['sub', 'Not here yet'], missing: ['warn', 'Nothing found'] }
 const SAID = { yes: 'Regular', bonus: 'Bonus', correction: 'Correction' }
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 const tag = (state, text) => h('span', { class: `badge ${state}` }, text)
 
 export async function regularTab(app, tabs) {

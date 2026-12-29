@@ -8,6 +8,7 @@ import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, 
 import { selectionBar } from './select.js'
 import { movedButtons } from './accounts.js'
 import { closingButtons } from './views.js'
+import { noteLine } from './upkeep.js'
 
 let current = null, order = [], chosen = new Set()
 const finding = { word: '', category: '', account: '', source: '', start: '', end: '', way: '', low: '', high: '', unchosen: false, open: false }
@@ -202,7 +203,7 @@ async function itemDesk(app, q, _, id) {
   if (!ro && i.amount < 0) out.push(h('p', {}, h('button', { onclick: () => projectPick(app, id, b.divided ? [] : b.lines).catch(app.fail) }, 'Part of a project'), h('span', { class: 'sub' }, ' Such as brewing. Its category stays as it is.')))
   if (!ro) out.push(assessed(b.assessment))
   if (held.length) out.push(worked(id))
-  if (b.observations.length) out.push(h('section', {}, h('h2', {}, 'Your notes'), h('ul', { class: 'notes' }, b.observations.map(o => h('li', {}, o.text)))))
+  if (b.observations.length) out.push(h('section', {}, h('h2', {}, 'Your notes'), h('ul', { class: 'notes' }, b.observations.map(o => h('li', {}, o.text, ' ', noteLine(app, o))))))
   if (b.trips.length || b.related.length) out.push(h('section', {}, h('h2', {}, 'From the same days'),
     b.trips.map(t => h('p', {}, `${t.asset || 'Trip'}, ${when(t.started_at)}, ${distance(t.distance_m)}`)), h('div', { class: 'docs' }, b.related.map(s => docCard(s, h('span', {}, when(s.occurred_at)))))))
   if (b.history.length) out.push(h('section', {}, h('h2', {}, 'Earlier with the same name'), h('table', {}, b.history.map(x => h('tr', { class: 'go', onclick: () => app.go('review', { kind: 'item', id: x.id }) }, h('td', {}, x.date), h('td', {}, x.category), h('td', { class: 'r' }, amt(x.amount, x.currency, trustOf(x))))))))

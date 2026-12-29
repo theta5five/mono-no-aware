@@ -1,9 +1,7 @@
 // Social Security: what it might pay a month, by the age it starts, and whether the retirement plan counts it.
-import { api, ask, fromCents, h, plain, post, slider, toCents, toast } from './lib.js'
+import { api, ask, fromCents, h, plain, post, r, slider, table, toCents, toast } from './lib.js'
 import { body } from './retire.js'
 
-const r = (...x) => h('td', { class: 'r' }, ...x)
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 
 export async function socialView(app) {
   const d = await api('/social'), cur = app.status.currency, money = v => plain(Math.round(v / 100) * 100, cur).replace(/[.,]00$/, ''), p = d.plan

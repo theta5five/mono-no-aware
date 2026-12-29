@@ -23,6 +23,7 @@ from . import contributions, retire, standing, steps
 from .db import one, rows
 from .plan import goals
 
+LOOKED_UP = "2026-12-28"
 PILES = {"everyday": "Everyday money", "emergency": "Emergency fund", "short": "Things to buy", "invest": "Other investments", "retire": "Retirement"}
 SPANS = (3, 6, 12)
 SOON = 60                   # months. Money needed sooner than this is commonly kept out of the stock market

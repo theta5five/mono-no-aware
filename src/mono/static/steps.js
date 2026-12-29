@@ -1,10 +1,9 @@
 // Saving steps: well-known guides, filled in from what is here.
-import { api, ask, field, fromCents, h, pick, plain, post, toCents } from './lib.js'
+import { api, ask, field, fromCents, h, pick, plain, post, table, toCents } from './lib.js'
 
 const state = { guide: 'moneyguy' }
 const SIGN = { done: ['✓', 'Done', 'yes'], part: ['◐', 'Under way', 'half'], not: ['○', 'Still to do', 'no'], ask: ['?', 'Can’t tell yet', 'unsure'], skip: ['–', 'Not counted', 'unsure'] }
 const PLACES = { standing: 'Where it stands', accounts: 'Accounts', investments: 'Investments', retire: 'Retirement' }
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
 
 export async function stepsView(app) {
   const d = await api('/steps'), cur = app.status.currency, money = v => plain(v, cur).replace(/[.,]00$/, ''), g = d.guides.find(x => x.key === state.guide) || d.guides[0]

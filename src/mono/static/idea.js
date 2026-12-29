@@ -1,11 +1,9 @@
 // "Would it pay?" on the Projects page: try out a business, with its costs, its hours and the pay it costs you, before putting money into it.
 import { lines } from './chart.js'
-import { api, h, pick, plain, post, slider, toast, today } from './lib.js'
+import { api, h, pick, plain, post, r, slider, sub, table, toast, today } from './lib.js'
 import { asideAt, extraAt } from './future.js'
 import { month, venture } from './venture.js'
 
-const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
-const r = (...x) => h('td', { class: 'r' }, ...x), sub = (...x) => h('div', { class: 'sub small' }, ...x)
 const EXAMPLE = { start: 300000, resale: 30, ramp: 6, price: 4500, cost: 1500, sales: 30, fixed: 8000, each: .75, other: 3, off: 0, tax: 30, years: 5 }
 let open = null                  // the idea being tried, kept while you look at other pages
 

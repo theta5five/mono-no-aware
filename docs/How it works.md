@@ -72,6 +72,7 @@ Its other totals, the statements before and after, and other documents may be un
 - **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides.
 - **Older**: everything before that, in groups with the same name, direction and category. One answer settles a group; "Show each" lets you treat some differently.
 - **Transfers**: older pairs, grouped by the accounts they went between.
+- **Receipts**: which purchases have one and which should, see Receipts and purchases below.
 - **Needs a look**: what doesn't add up, may be a duplicate, or needs an answer. Amounts that only wait for a statement are listed there but not counted.
 
 On the keyboard: J and K move, C agrees, E changes the category. Every answer can be undone, a whole group at once.
@@ -182,7 +183,7 @@ Neither changes any amount, and both can be undone in Decisions.
 
 Each has a group and a kind: income, expense, debt payment, saving, or transfer between your own accounts. Transfers count as neither spending nor income. A refund in an expense category lowers spending. Expenses are also marked necessary and predictable, necessary but varying, or optional.
 
-Picking a category teaches the app: other items from that shop get it as a suggestion. **Review** shows what still needs one. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name.
+Picking a category teaches the app: other items from that shop get it as a suggestion. **Review** shows what still needs one. To change many at once, tick them under Purchases in the Ledger, where you can filter by document, account or name, or see Finding and changing many items below.
 
 ## Rules
 
@@ -190,7 +191,7 @@ A rule sets a category, and optionally what the purchase was for, on every trans
 
 **Where a suggestion comes from** is shown under the category. The order is: regular rules, your other rules, transfers between your accounts, what you chose for that shop before, starter rules, and what your bank called it.
 
-**Starter rules** came with the app, about 90 of them, such as Chevron meaning Fuel. They are listed at the bottom of the Rules page. Each can be changed, switched off or deleted, and they only suggest.
+**Starter rules** came with the app, almost 100 of them, such as Chevron meaning Fuel. They are listed at the bottom of the Rules page. Each can be changed, switched off or deleted, and they only suggest.
 
 **Conditions** can look at who, amount, money in or out, institution, account, day, weekday, month, date, the bank's own category, the document, receipts and their lines, notes, and what it's for. Each takes several values, meaning any of them, and can be turned into "is not". Groups combine them as all, any or none, and can sit inside each other.
 
@@ -228,6 +229,10 @@ Files you add by hand are copied. Folders added in Settings are not: files are n
 
 "Type current amount" sets the starting point for estimates. It never creates a transaction. When a statement with the same or a later date arrives, the statement takes over and the typed amount stays in history.
 
+## Taking back what you typed
+
+Most of what you typed yourself can be taken away where it is shown: a current amount, what a car or house is worth, a count of coins, a fill-up, a note. A car or house can be removed once nothing belongs to it. Every one of these can be undone in Decisions, which goes back to the beginning.
+
 ## Notes
 
 Notes are observations. They appear beside related items and never change a figure.
@@ -236,7 +241,9 @@ Notes are observations. They appear beside related items and never change a figu
 
 Each person runs their own instance. "Share selected" in the Ledger saves a file with confirmed items. Account names, notes and originals are left out. The other person adds that file like any document, and it arrives unconfirmed.
 
-### Reading rules
+Each shared item says whether you confirmed it or a bank's balances prove it, and carries a name made up for it that stays the same. So a later file can tell an update of an item from a second one. The app that receives it keeps both, and still counts the item as unconfirmed.
+
+## Reading rules
 
 Rules, on the tab **Reading documents**, say how to read PDF and text statements:
 
@@ -251,7 +258,7 @@ The first rule that fits wins, yours before the starter rules. A printed sign or
 
 Still built in, not rules: finding the opening and closing balance, the period, columns and section headings.
 
-### Crypto
+## Crypto
 
 Coinbase's transaction history (CSV) is read in full precision. There are two lenses, chosen per coin:
 
@@ -268,7 +275,7 @@ Cost and gain go first in, first out, with fees, and say when part of the histor
 
 Coinbase uses "Receive" and "Send" for several things, so the Crypto page asks what each larger one was. Coins sent to your own wallet are still yours and keep their cost. One answer counts for one move, whatever the word means otherwise. The page also says when your files stop and what your bank paid Coinbase after that.
 
-### Investments
+## Investments
 
 What happens inside a brokerage or retirement account is never spending or income. Only the account's value counts, in Accounts and Where it stands. A retirement account is marked as money you can't reach now.
 
@@ -276,13 +283,13 @@ IRA contributions are checked against the yearly limit, tax year by tax year. A 
 
 Each year shows what was put in, dividends, fees and what the market did. The market is what is left when the rest is taken off, so it only appears when statements cover every day between. The monthly statement of federal student loans (Aidvantage) is read with a column for each loan: its payments, their interest and the principal still owed. The monthly statement of stocks held at Coinbase is read as an investment account; the monthly PDF of its coins only shows what was held, since the CSV has the rows. LPL's printed statements are read too, for each account in them, and checked against the value, the holdings and every total they print. At the end of a quarter they list the whole quarter; a row that is also in a monthly statement counts once. A Quicken file (.qfx or .ofx) from a broker such as LPL gives the holdings of the day, their value and what happened in the period, for each account in it. Cash moving in and out of the broker's own cash account is left out, since it stays in the account. Rows that are also in a history export or in Mint count once: the statement goes first, then Schwab's export, then Mint. A row whose words the app doesn't know is listed with its name, and not counted.
 
-### Old records from Mint
+## Old records from Mint
 
 Mint's rows are copies of what a bank said, so they prove nothing (F4). A row that a statement also has adds only its category, even if Mint dated it some days off. A row no statement covers becomes an unconfirmed item. A row the bank's own balances have no room for is left out, and comes back if that statement is removed. Mint wrote loan payments with either sign, so the words decide which way they count. An account in it is only matched to one here by the rows they share; the rest wait for you.
 
 The names Mint came with have a place here already. Names you made up there wait on the file's page until you choose one.
 
-### Expecting
+## Expecting
 
 **Coming up** holds what should happen: bills, pay, subscriptions and one-off plans. Charges that have repeated three times on a steady schedule are suggested, and nothing is expected until you say so. When the real one arrives, the two are put side by side by name, direction, account, date and amount.
 
@@ -290,15 +297,15 @@ The names Mint came with have a place here already. Names you made up there wait
 - What is expected for the next 45 days is written down, so changing a bill later doesn't change how close earlier predictions were.
 - **Day by day** shows each account going only by what is expected, with its lowest day. The dashed line adds your usual other spending and income.
 
-### Planning
+## Planning
 
 **Plan** compares what you mean to spend with your records, down to receipt lines. A plan holds from its month on, and earlier months keep theirs. A category inside a planned group counts as part of that group. "Still expected" comes from Coming up. Money set aside for a goal is a label: nothing moves.
 
-### Where it stands
+## Where it stands
 
 Month-end balances are worked out from each account's nearest known balance and the items in between, forwards or backwards, never past the first item. "Could go elsewhere" is cash you can reach within days, minus cards, a buffer of necessary spending and what you set aside. Crypto other than stablecoins is shown apart.
 
-### Three ways to count time
+## Three ways to count time
 
 In the ledger by month or category:
 
@@ -308,7 +315,7 @@ In the ledger by month or category:
 
 None of these change an item.
 
-### Bills that don't come every month
+## Bills that don't come every month
 
 A yearly insurance or registration belongs to all the months it pays for. So every average counts an equal part of it each month, while the calendar and your cash balance keep the day it falls. Coming up lists these bills, what they come to per month, which of the next 12 months each falls in, and what you would have set aside by now.
 
@@ -320,7 +327,7 @@ For something that is just starting, open its first payment and choose "This com
 - **Where it stands** and what **Plan** calls usual count the monthly part, whichever month the bill was paid in. A plan for such a category is best carried over from month to month.
 - **As it happened** in the ledger, and every balance, keep the real day and the whole amount.
 
-### Prices, sales tax and inflation
+## Prices, sales tax and inflation
 
 **Prices and tax** looks below categories, so there can be few of them. It compares the same line on receipts from the same shop (by the piece when the receipt says how many), bills that keep coming at a price that sometimes changes, and fuel per gallon. A year is compared with the country's prices once at least 3 things can be.
 
@@ -328,14 +335,14 @@ For something that is just starting, open its first payment and choose "This com
 
 **Inflation in the forecast.** Everyday spending without a fixed amount moves by one rate over the next 12 months and then stays there. The rate is halfway between the last 12 months of consumer prices (CPI-U) and the long-run rate forecasters expect (2.5%), and stays between −2% and 6%. Unusual inflation is taken to fade, as central banks and forecasters do, so it is never carried on for years. Falling prices lower the rate. You can choose your own rate or none. Fixed bills keep their amounts. New index figures are typed in; the app fetches nothing.
 
-### What a car costs
+## What a car costs
 
 Under **Car and house**, say which categories and loans belong to a car. Costs then come together by year and per mile, without marking each payment.
 - **Loan:** each payment is split into principal, interest and other charges from the loan's own statements, and checked against their balances. Payments to a loan without statements are shown as “split not known”. When a loan's first statement here is not its beginning, write words your bank used for the older payments: they are worked out backwards from the first balance at the same interest rate, as an estimate, until the older statements are added. When the loan's own payments are here from Mint, back to the day the money was lent, it is followed forwards from there, and the page says how close that comes to the first statement.
 - **Photos:** a photo of the odometer or a gas receipt waits there with the numbers that could be read, for you to check. A fill-up finds its payment by amount and date, up to 6 days later.
 - **Miles per gallon** counts from one full tank to the next, with part tanks in between. **Per mile** needs two odometer readings; a bill for several months counts only for the days in between them.
 
-### Projects
+## Projects
 
 A project brings payments together for one purpose, such as brewing, over all categories. Each payment, or one line of its receipt, is equipment, ingredients, packaging or other. Names with your words in them are proposed; nothing joins by itself. A **batch** takes a part of what was bought, which gives the cost of one bottle, with and without a share of all the equipment.
 
@@ -349,7 +356,7 @@ A project brings payments together for one purpose, such as brewing, over all ca
 
 Tax is self-employment tax plus income tax at the rate you give. A loss brings no tax back and starting costs aren't deducted, so the real tax may be lower. Keeping an idea puts the money it takes under What's ahead in Piles. What it might earn is in no projection. The return it should beat starts at the one your retirement plan assumes, but a business is riskier.
 
-### Retirement
+## Retirement
 
 How much to save follows from your income, your age and what the investment accounts are worth now. It rises after a fall in the accounts or a raise in pay, and drops after a gain. The goal is a share of your last income, divided by the part of the savings used in the first year. Two guides fill in the assumptions, and each can be changed:
 - **The Money Guy Show:** 80% of income, 4% used a year, prices and pay up 3% a year, and a return that goes by age: 10% at 20 and 0.1 less for each year. These give the savings rates the show publishes to within one point.
@@ -383,7 +390,7 @@ The IRA, the workplace plan and the HSA each have a limit of their own, and the 
 
 Every slider has a box beside it to type the number in, and a typed number may go past the slider's end. The sliders try things out, and nothing changes until you press **Keep this plan**. The two marked "Try", accounts up or down and what you put in now, are never kept. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
 
-### Piles
+## Piles
 
 Every account belongs to one pile: everyday money, emergency fund, things to buy, other investments, or retirement. The kind of account decides, until you choose. Money set aside for a goal counts under things to buy, wherever it is kept, and what is owed on cards comes off everyday money.
 
@@ -396,7 +403,31 @@ Every account belongs to one pile: everyday money, emergency fund, things to buy
 
 No money moves and no item changes. Typical prices are national averages looked up on 2026-12-28; they don't update by themselves. This is arithmetic, not advice.
 
-### Social Security
+## Paying a loan off sooner
+
+Accounts, a car's loan and Piles lead to a page for one loan. It starts from what is owed, what you usually pay a month and the rate the charged interest comes to. Sliders for an extra amount each month and a sum at once show when it would be paid off and how much interest that saves. Interest is counted once a month at a rate that stays. Nothing there is saved.
+
+## A year for taxes
+
+Prices and tax leads to one page per year: pay and what was taken off it, interest and dividends, crypto and investments sold, what went into retirement, and spending a return can ask about. Every figure says what it rests on. Solid ones are proven, fainter ones not yet, and those with a ~ are worked out. The page doesn't judge what counts for you, and it isn't a tax return. The latest full year opens until the middle of October, then the current one.
+
+## Reminders
+
+"Worth knowing" at the top of Review names a bill or pay that didn't come, statements that are missing, backups that failed or stopped, and yearly figures in the app that have grown old: IRS limits, Social Security, typical prices, sales tax rates and consumer prices. Put one off for two weeks or for good; it returns only when something new happened. A payment counts as not come only when your bank's file reaches past its day, and for 60 days.
+
+## Copies and going back
+
+While the app runs it makes a copy about once a day: all records, and every file you added. Each is read back before it counts. The last 7 days are kept, then one a week for 5 weeks and one a month for a year. Copies made another way are never cleared by themselves; Settings lists them with their size, and removes the ones you tick.
+
+"Go back to it" makes everything what it was at that moment, after making a copy of now, so you can go forward again. Added files that went missing come back too. Where copies go isn't part of what is restored.
+
+Copies on the same disk undo a mistake but don't survive a broken disk. Settings says so, and lets you choose another folder.
+
+## Addresses and Back
+
+Every page, document, item, loan and step into the Ledger has an address. Back and Forward work, and any of them can be bookmarked or opened in a second tab. Drafts that aren't saved have none.
+
+## Social Security
 
 An estimate of what Social Security might pay a month, by the formula in the law and in today's money. Each year's earnings are raised to today's pay level, the 35 best are averaged, and starting before or after the full age changes the amount. A table shows every age from 62 to 70.
 
@@ -407,7 +438,7 @@ An estimate of what Social Security might pay a month, by the formula in the law
 
 Left out: tax, Medicare premiums, a spouse's benefit, and earnings while drawing it early. The estimate on your statement at ssa.gov goes before this one.
 
-### Saving steps
+## Saving steps
 
 The steps of three guides, filled in from your records: The Money Guy Show's Financial Order of Operations, Dave Ramsey's baby steps, and Fidelity's 60/30/10 with emergency savings. Each step is done, under way, still to do, or can't be told yet. The figures behind it stand beside it.
 
@@ -415,7 +446,7 @@ The steps of three guides, filled in from your records: The Money Guy Show's Fin
 - A few things aren't in any file: your insurance deductible, up to what percent the employer matches, whether you can use an HSA, a loan's rate. The step asks for them. Each answer can be changed or undone.
 - Accounts without a known balance are named and not counted.
 
-### Receipts and purchases
+## Receipts and purchases
 
 **Review, Receipts** shows how complete they are. Not every payment needs one: a purchase in a shop does, a bill or a subscription doesn't. That goes by category. You can say otherwise for a category, for a shop, or for one purchase; the narrower answer wins. There can also be a least amount.
 
@@ -427,7 +458,7 @@ A receipt finds its payment by amount, shop and date. The end of the card number
 
 **Purchases** lists everything bought: each line of a receipt, and the whole payment where there is no receipt. The tax is shared over the lines by price, since receipts rarely say which were taxed.
 
-### Documents over time
+## Documents over time
 
 Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day. The month an account closed has a thick edge, with the day beside it, and no boxes follow.
 
@@ -435,7 +466,7 @@ Accounts that belong together share one set of boxes, so that a move or a merger
 
 Below each account, "Rates, totals for the year and fees its statements state" lists figures such as the APY, interest or dividends this year and overdraft fees, with how each changed from one statement to the next. They are exactly as printed and are never used to work anything out.
 
-### How a document was read
+## How a document was read
 
 Nothing has to be done for a document to be read. The app decides what it is (statement, receipt, paycheck stub, bill, tax form or something else), reads it that way and looks for proof. The top of a document's page says what it took it for, why, and what proves it or doesn't:
 
@@ -464,14 +495,14 @@ The kind of table comes from its title first, then its column names. Rows in sum
 
 **To correct a part**, choose what it or one of its columns is, or press "Adjust boxes" to drag the edges of the table and its columns (arrow keys work too). "Draw a box" marks a table the app missed, and "Draw a column" adds a column inside it. After every change the app works out the rest again around what you said, and shows what it does to the whole document. Nothing changes until you press "Keep this", and Decisions can undo it.
 
-What you say about a table also holds for tables with the same headings on the document's other pages. It doesn't carry over to other documents yet. Boxes are kept apart from the reading and used again each time the file is read, as are corrections of single rows, which go last.
+What you say about a table also holds for tables with the same headings on the document's other pages. Other statements from the same bank can follow it too, as described above, when that makes them add up. Boxes are kept apart from the reading and used again each time the file is read, as are corrections of single rows, which go last.
 
 To say what many documents are at once, tick them under Documents. Print that looks like a statement (a period, balances, an account number) is no longer read as a receipt.
 
-### Remembered names
+## Remembered names
 
-When you choose a category for one item, others with the same name and direction get it as a suggestion. Rules > Remembered names lists every such name: change its category, stop it, or turn it into a rule. Names that only say how money moved, such as "Mobile deposit" or "Zelle payment", aren't used unless you set a category there, and One by one doesn't tick "do the same for the rest" for them.
+When you choose a category for one item, others with the same name and direction get it as a suggestion. Rules > Remembered names lists every such name: change its category, stop it, or turn it into a rule. Names that only say how money moved, such as "Mobile deposit" or "Zelle payment", aren't used unless you set a category there.
 
-### Finding and changing many items
+## Finding and changing many items
 
-Review has a search box and more filters: category, account, document, dates, money in or out, amount, and only categories you didn't choose. Tick what you want, then set a category, an account, confirm them, or make a rule. Tick "and for new ones" before choosing a category to open a rule drafted from the ticked items, so later ones get it too.
+**Review, Needs a look** has a search box and more filters: category, account, document, dates, money in or out, amount, and only categories you didn't choose. Tick what you want, then set a category, an account, confirm them, or make a rule. Tick "and for new ones" before choosing a category to open a rule drafted from the ticked items, so later ones get it too.

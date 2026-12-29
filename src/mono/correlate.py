@@ -8,6 +8,7 @@ import json
 import re
 from datetime import date, timedelta
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from .categories import BANK_NAMES, UNKNOWN, kinds
 from .db import insert, now, one, rows, update
@@ -23,9 +24,10 @@ PREFER = {"amount": ("bank", "copy", "receipt", "shared", "typed"), "date": ("re
 COPY_WINDOW, FAR = 7, 45     # days between a bank's row and another tool's copy of it; the same words may be further off, since dates could be changed there
 
 
+@lru_cache(maxsize=20000)          # the same few thousand names are compared over and over
 def tokens(merchant):
     words = re.findall(r"[a-z']+", re.sub(r"[*#._/-]", " ", merchant.lower()))
-    return [w.replace("'", "") for w in words if len(w) > 1 and w not in NOISE]
+    return tuple(w.replace("'", "") for w in words if len(w) > 1 and w not in NOISE)
 
 
 def merchant_key(merchant):
@@ -44,6 +46,7 @@ def general(key):
     return bool(words) and all(w in GENERAL for w in words)
 
 
+@lru_cache(maxsize=50000)
 def similar(a, b):
     """0 to 1. Bank names are truncated and padded, so prefixes count as hits."""
     ta, tb = tokens(a), tokens(b)

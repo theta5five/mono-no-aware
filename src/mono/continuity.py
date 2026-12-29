@@ -6,7 +6,7 @@ is a fact on its own, and usually a good clue. The same idea applies to an odome
 """
 from datetime import date, timedelta
 
-from .db import one, rows
+from .db import once, one, rows
 from .text import money
 
 # The day the bank counted it, which can be later than the purchase date on a receipt.
@@ -32,7 +32,7 @@ def chain(conn, account_id, today=None, firm=None):
     stops = [b for b in anchors(conn, account_id, today) if not firm or (b["basis"] == "statement" and b["source_id"] and firm(b))]
     if not stops:
         return []
-    items = rows(conn, f"SELECT i.id, i.amount, i.status, i.approx, i.merchant, {POSTED} posted FROM item i WHERE {LIVE} AND account_id=?", account_id)
+    items = once(conn, ("posted", account_id), lambda: rows(conn, f"SELECT i.id, i.amount, i.status, i.approx, i.merchant, {POSTED} posted FROM item i WHERE {LIVE} AND account_id=?", account_id))
     # What investments are worth changes without anything happening in the account.
     moves_by_itself = one(conn, "SELECT type FROM account WHERE id=?", account_id)["type"] == "investment"
     out = []

@@ -1,5 +1,5 @@
 // Where time goes: one day, totals, hours worked, pay to come, activities, places and the phone that reports.
-import { amt, api, ask, field, fromCents, h, pick, plain, post, seg, svg, table, toast, toCents, today, trustOf } from './timekit.js'
+import { amt, api, ask, field, fromCents, h, pick, plain, post, seg, svg, table, toast, toCents, today, trustOf } from './lib.js'
 
 const TABS = [['day', 'Day'], ['totals', 'Totals'], ['hours', 'Hours'], ['pay', 'Pay'], ['activities', 'Activities'], ['places', 'Places'], ['phone', 'Phone'], ['past', 'Past']]
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], MODES = { drive: 'Driving or riding', walk: 'On foot', cycle: 'Cycling', fly: 'Flying' }
@@ -18,7 +18,8 @@ export const toMinutes = text => { const t = String(text).trim().toLowerCase(), 
 
 export async function timeView(app, arg) {
   if (arg?.tab) { Object.assign(s, arg); for (const k of Object.keys(arg)) delete arg[k] }
-  const go = (tab, more = {}) => { Object.assign(s, more, { tab }); app.redraw() }
+  app.here({ tab: s.tab, ...(s.tab === 'day' && s.day && { day: s.day }) })
+  const go = (tab, more = {}) => { if (tab !== s.tab) return app.go('time', { ...more, tab }); Object.assign(s, more); app.redraw() }
   const d = await api('/time/activities'), head = (...more) => h('div', { class: 'head' }, h('h1', {}, 'Time'), seg(TABS, s.tab, t => go(t), 'What to show'), h('span', { class: 'grow' }), more)
   if (!d.activities.length && !['phone', 'past'].includes(s.tab)) return [head(), h('div', { class: 'empty' }, h('h1', {}, 'Where your time goes'), h('p', {}, 'Your phone can report where you are through OwnTracks, and the app works out visits, trips and hours. It also works without a phone: say which days you usually work, and correct what was different.'),
     h('p', {}, 'Start with a few activities: Home, Work, Sleep, Self-employment, Hobby and Exercise. You can rename, delete or add any.'), h('div', { class: 'pair' }, h('button', { class: 'primary', onclick: () => app.act(() => post('/time/activities/starters'), 'Activities added').then(() => go('activities')) }, 'Add these activities'), h('button', { onclick: () => go('phone') }, 'Connect a phone'), h('button', { onclick: () => go('past') }, 'Bring in Life Cycle, Moves or Arc')))]
