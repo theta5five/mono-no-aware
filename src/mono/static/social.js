@@ -1,5 +1,5 @@
 // Social Security: what it might pay a month, by the age it starts, and whether the retirement plan counts it.
-import { api, ask, fromCents, h, plain, post, toCents, toast } from './lib.js'
+import { api, ask, fromCents, h, plain, post, slider, toCents, toast } from './lib.js'
 import { body } from './retire.js'
 
 const r = (...x) => h('td', { class: 'r' }, ...x)
@@ -12,13 +12,8 @@ export async function socialView(app) {
   if (!d.ages.length) return [head, h('p', {}, 'You are past 70, so there is nothing left to estimate.')]
   let claim = Math.max(d.claim, d.ages[0].age), share = d.share
   const live = h('div'), change = (what, said) => app.act(() => post('/social/choice', what), said)
-  const slide = (id, label, lo, hi, by, value, words, set, keep) => {
-    const box = h('input', { type: 'range', id, min: lo, max: hi, step: by, value }), out = h('output', { for: id, class: 'ink' }, words(value))
-    box.value = value
-    box.oninput = () => { set(Number(box.value)); out.textContent = words(Number(box.value)); draw() }
-    box.onchange = () => keep(Number(box.value))
-    return h('div', { class: 'slide' }, h('label', { for: id }, label), out, box)
-  }
+  let waiting
+  const slide = (id, label, min, max, step, value, words, set, keep) => slider({ id, label, min, max, step, value, words, whole: true, set: v => { set(v); draw(); clearTimeout(waiting); waiting = setTimeout(() => keep(v), 900) } }).el
   const tile = (label, value, note) => h('div', { class: 'end' }, h('h2', {}, label), h('span', { class: 'sum' }, value), h('p', { class: 'sub small' }, note))
   const span = months => months % 12 ? `${Math.floor(months / 12)} and ${months % 12} months` : `${months / 12}`
 
@@ -52,8 +47,8 @@ export async function socialView(app) {
   draw()
   return [head, h('p', {}, 'What Social Security might pay you each month when you stop working, by the formula in the law. ', guesses ? h('b', { class: 'ink' }, `${guesses} of your past years are guesses, so this is rough until you add your earnings record.`) : ''),
     live, h('section', { class: 'sliders' },
-      slide('so-claim', 'Start at age', d.ages[0].age, 70, 1, claim, v => `${v}`, v => { claim = v }, v => change({ claim: v }, `Social Security from ${v}`)),
-      slide('so-share', 'Count on this much of it', 0, 100, 1, share, v => `${v}%`, v => { share = v }, v => change({ share: v }, `Counting on ${v}%`))),
+      slide('so-claim', 'Start at age', d.ages[0].age, 70, 1, claim, null, v => { claim = Math.round(v) }, v => change({ claim: Math.round(v) }, `Social Security from ${Math.round(v)}`)),
+      slide('so-share', 'Count on this much of it, %', 0, 100, 1, share, null, v => { share = v }, v => change({ share: v }, `Counting on ${v}%`))),
     h('p', { class: 'sub' }, `In 2026 the trustees expected the retirement fund’s reserves to end in ${d.short.year}, and income to cover ${d.short.percent}% of what is promised from then on, unless the law changes. Lower the second slider to plan for that.`),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'What you earned'), h('span', { class: 'grow' }), h('button', { class: guesses ? 'primary' : '', onclick: paste }, 'Paste your earnings record')),
       h('p', {}, h('label', { for: 'so-begun' }, 'First year of work: '), begun, h('span', { class: 'sub' }, d.begun_by ? '' : ' taken as the year you turned 22')),

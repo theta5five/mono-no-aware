@@ -95,7 +95,7 @@ export function aim(p) {
     }
     return { path, reaches: path.at(-1).worth }
   }
-  return { left, leastAt, done, ease, byRate, byNow: reach(p.saving), usual, pay, least: leastAt(0), enough: enoughAt(0), share: pay != null && p.income ? pay * 1200 / p.income : null, plan: run(ease, pay || 0), only: run(0, 0), late: p.ease != null && p.ease <= 0 && !done }
+  return { left, r, leastAt, enoughAt, stopAt: m => g.goal_then / (1 + r) ** (left - m), done, ease, byRate, byNow: reach(p.saving), usual, pay, least: leastAt(0), enough: enoughAt(0), share: pay != null && p.income ? pay * 1200 / p.income : null, plan: run(ease, pay || 0), only: run(0, 0), late: p.ease != null && p.ease <= 0 && !done }
 }
 
 /**
@@ -115,4 +115,41 @@ export function targets(p, caps, now) {
   if (a.pay != null && !a.done && Math.abs(a.pay - a.usual) >= 100) out.push(one('plan', a.pay))
   if (full > 0) out.push(one('full', full))
   return out
+}
+
+/**
+ * One pace of saving, walked month by month, and the two points on it: `ease`, the first month from which the minimum alone reaches the goal, and `stop`, the first
+ * from which nothing more has to go in at all. a: from aim(). payAt(m): what goes in at the end of month m, in the money of that month.
+ */
+export function pace(value, a, inflation, payAt) {
+  const dear = 1 + monthly(inflation), worth = [value]
+  let ease = null, stop = null
+  for (let m = 0; m <= a.left; m++) {
+    if (ease == null && worth[m] >= a.enoughAt(m)) ease = m
+    if (stop == null && worth[m] >= a.stopAt(m)) stop = m
+    if (m < a.left) worth.push(worth[m] * (1 + a.r) + payAt(m))
+  }
+  /** From month `at` on, three ways: at the same pace, with only the minimum, with nothing. Each is a path in today's money, null before the split. */
+  const split = at => {
+    const run = pay => { const path = worth.map((v, m) => m < at ? null : v); for (let m = at; m < a.left; m++) path[m + 1] = path[m] * (1 + a.r) + pay(m); return path.map((v, m) => v == null ? null : v / dear ** m) }
+    return { before: worth.map((v, m) => m > at ? null : v / dear ** m), on: run(payAt), least: run(a.leastAt), none: run(() => 0) }
+  }
+  return { ease, stop, reaches: worth[a.left] / dear ** a.left, split }
+}
+
+/**
+ * What is left over each month if all of it went to retirement: income rises with raises; spending, with the cushion on top, and what is planned rise with prices.
+ * p: {income, spending (both what reaches and leaves the bank now, a month), unseen (saved from pay before that), cushion (percent), raises, inflation}, plans: m => cents in today's money.
+ */
+export function sparing(p, plans = () => 0) {
+  const up = 1 + monthly(p.raises), dear = 1 + monthly(p.inflation)
+  return m => p.unseen * up ** m + Math.max(p.income * up ** m - (p.spending * (1 + p.cushion / 100) + plans(m)) * dear ** m, 0)
+}
+
+/** The least each month is made of, for the plan as it is kept, and all that the arithmetic takes. d: what /retirement sends. */
+export function kept(d) {
+  const p = d.plan, begun = Math.round(p.age * 12) - d.months_old - d.months
+  const q = { ...p, value: d.value || 0, income: d.income, old: d.months_old, begun, since: d.since, saving: d.saving, least: p.least.split('|').filter(Boolean), match_pct: d.match_pct, work_plan: d.work_plan, ease: p.ease_age != null ? Math.round(p.ease_age * 12) - d.months_old - begun : null }
+  q.parts = leastParts(q, d.limits)
+  return q
 }

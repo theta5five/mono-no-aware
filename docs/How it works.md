@@ -339,6 +339,16 @@ Under **Car and house**, say which categories and loans belong to a car. Costs t
 
 A project brings payments together for one purpose, such as brewing, over all categories. Each payment, or one line of its receipt, is equipment, ingredients, packaging or other. Names with your words in them are proposed; nothing joins by itself. A **batch** takes a part of what was bought, which gives the cost of one bottle, with and without a share of all the equipment.
 
+**Would it pay?**, on the same page, tries out a business before money goes into it. Give what it takes to begin, what a sale brings and costs, how many sales a month, the hours, and how many of those hours come out of your job. It answers:
+
+- What is left for you each month after its costs, tax and the pay you give up, and what an hour of it earns beside an hour of your job.
+- The return a year on the money, when it is all paid back, and the same with your free hours paid at the value you give them.
+- The least sales, income and price for it to cover its costs, make up for lost pay, bring the return you ask for, and pay for your time too.
+- What it takes at its lowest point, beside what lies idle in your piles and what is free each month, and the most worth paying to begin.
+- The same with half to double the sales.
+
+Tax is self-employment tax plus income tax at the rate you give. A loss brings no tax back and starting costs aren't deducted, so the real tax may be lower. Keeping an idea puts the money it takes under What's ahead in Piles. What it might earn is in no projection. The return it should beat starts at the one your retirement plan assumes, but a business is riskier.
+
 ### Retirement
 
 How much to save follows from your income, your age and what the investment accounts are worth now. It rises after a fall in the accounts or a raise in pay, and drops after a gain. The goal is a share of your last income, divided by the part of the savings used in the first year. Two guides fill in the assumptions, and each can be changed:
@@ -346,6 +356,8 @@ How much to save follows from your income, your age and what the investment acco
 - **Fidelity:** savings replace 45% of income and Social Security the rest, ten times income at 67. It doesn't publish its return; 6.2% fits its published savings rates.
 
 Write your income before tax; left blank, what came in over the last 12 months is used. What is saved from your pay before it reaches the bank, with the employer's part, has its own field. Leave it empty and the plan account's statements supply it. If you typed a figure they speak against, such as a year's amount in the field for a month, the page says so and offers theirs. “What you save now” lists each part that the percentage is made of. Untick a part that isn't meant for retirement, such as shares bought for something else; the average, the lines and the saving steps then leave it out.
+
+**The amount you want.** Write it at the top of the page in today's money, in the money of the year you stop, or as a month's spending. The page turns each into the others, and a table shows what an amount in that year is worth today. It is kept in today's money. Without one, the goal comes from your income.
 
 **Saving hard first, then only a minimum.** You set a retirement number and an age, or leave the number to your income. You tick what always goes in: a full IRA, the employer's match, your part of the pay that earns it, the rest of the workplace plan's limit, an HSA, or an amount of your own. Until that minimum is enough to reach the goal by itself, a share of income goes in, 25% to begin with. The page shows the age at which that changes.
 
@@ -355,6 +367,10 @@ Write your income before tax; left blank, what came in over the last 12 months i
 
 The chart draws your plan, what comes of saving as you do now, the minimum alone, and the path that just reaches the goal. Each line can be switched off, and a better or worse market and the years after work switched on. "As you save now" is the average a month over 3 to 36 months, 12 to begin with. A second chart shows that average over the last three years.
 
+**When you could ease off, or stop** shows two points. From the first, your minimum alone reaches the goal. From the second, growth alone does, and nothing more has to go in. A table gives the age of both at three paces: your usual share, as you save now, and all you can spare. A chart splits the chosen pace in three from either point, or from an age you pick: going on, only the minimum, nothing more.
+
+**What living costs, and what is left** takes the last 3, 6 or 12 full months. Bills that come less often count a part each month. If everything left over went to retirement, with part of your spending kept back, it shows the monthly amount and both points. Income rises with your raises; spending and what is kept back rise with prices. What you plan under Piles is paid first, unless you untick that. What fits in neither the IRA nor the workplace plan is named.
+
 **What to change** answers three things for each target: just enough for the goal, your usual share, your plan, and as much as the limits allow.
 
 - How much more a month that takes, and what share of pay it makes for the workplace plan. More goes there first, up to its limit, then into what is left of the IRA's.
@@ -363,7 +379,20 @@ The chart draws your plan, what comes of saving as you do now, the minimum alone
 
 The IRA, the workplace plan and the HSA each have a limit of their own, and the employer's match counts toward none. A SIMPLE IRA is a workplace plan, so it leaves the limit for Roth and traditional IRAs alone. The limits are the IRS's for this year, with what is added from 50 on, and are taken to rise with prices. The app doesn't check whether your income still allows a Roth IRA; it shows where that ends.
 
-The sliders try things out, and nothing changes until you press **Keep this plan**. The two marked "Try", accounts up or down and what you put in now, are never kept. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+Every slider has a box beside it to type the number in, and a typed number may go past the slider's end. The sliders try things out, and nothing changes until you press **Keep this plan**. The two marked "Try", accounts up or down and what you put in now, are never kept. “What the market changed” compares each new balance with the one expected. This is arithmetic, not advice, and leaves out taxes and fees.
+
+### Piles
+
+Every account belongs to one pile: everyday money, emergency fund, things to buy, other investments, or retirement. The kind of account decides, until you choose. Money set aside for a goal counts under things to buy, wherever it is kept, and what is owed on cards comes off everyday money.
+
+- **Meant to hold** is a month of spending for everyday money, and the months of necessary spending you chose for emergencies. Things to buy should hold what you plan within five years. Retirement shows the two points above instead.
+- **Earned** is the interest of the last 12 months beside the average balance.
+- **What could move** takes what lies above that, first to piles that are short, then to what an IRA still takes this year, then to investments. It shows what that might earn at the return your retirement plan assumes. In December next year's IRA limit is named too.
+- **What's ahead** lists what may cost money one day: a car, land, a home, rent, groceries, a wedding, a child, college, education, a year of bad health. Say planned, maybe or not for me. Each starts from a typical price with its source, and your own figure replaces it. A home is worked out from its price and loan, and a car's date from its miles.
+- A monthly cost takes the place of what the same thing costs you now. Without a date it is listed, but counts in no projection.
+- **What life would cost** shows what is left over each month as the planned things begin, with and without the maybes.
+
+No money moves and no item changes. Typical prices are national averages looked up on 2026-12-28; they don't update by themselves. This is arithmetic, not advice.
 
 ### Social Security
 

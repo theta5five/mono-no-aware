@@ -49,7 +49,7 @@ def month_ends(today, n):
     return [(date.fromisoformat(month_after(this, 1 - k) + "-01") - timedelta(days=1)).isoformat() for k in range(n, 0, -1)]
 
 
-def overview(conn, months=12, currency="USD", today=None):
+def overview(conn, months=12, currency="USD", today=None, spans=(3,)):
     today, fine = today or date.today().isoformat(), accepted(conn)
     now_ = [a for a in accounts(conn, today) if a["currency"] == currency]
     access = {a["id"]: a["access"] or BY_TYPE[a["type"]] for a in rows(conn, "SELECT id, access, type FROM account")}
@@ -74,7 +74,7 @@ def overview(conn, months=12, currency="USD", today=None):
         owned = sum(t["values"][n]["amount"] for t in things if t["values"][n])
         sums.append({"day": d, "tiers": tiers, "things": owned, "total": sum(tiers.values()) + owned, "missing": [a["name"] for a in table if not a["values"][n]],
                      "sure": all(a["values"][n] and a["values"][n]["sure"] for a in table) and not owned})
-    return {"days": days, "accounts": table, "things": things, "sums": sums, "access": ACCESS, "measures": measures(conn, table, currency, today), "aside": put_aside(conn, sorted({d[:7] for d in days}), currency), "crypto": crypto(conn), "other_currencies": sorted({a["currency"] for a in accounts(conn, today)} - {currency})}
+    return {"days": days, "accounts": table, "things": things, "sums": sums, "access": ACCESS, "measures": measures(conn, table, currency, today, spans), "aside": put_aside(conn, sorted({d[:7] for d in days}), currency), "crypto": crypto(conn), "other_currencies": sorted({a["currency"] for a in accounts(conn, today)} - {currency})}
 
 
 def crypto(conn):
@@ -84,37 +84,63 @@ def crypto(conn):
     return sum(w for w in worth if w is not None) if worth else None
 
 
-def measures(conn, table, currency, today):
-    """What living costs, how long the cash lasts, and how much could go elsewhere."""
+def costs(conn, currency, today, spans=(3,)):
+    """{span: what comes in and what living costs a month} over so many full months before today, or as many as there are. Empty: not one full month yet.
+
+    by: what each category of spending takes a month, debts included."""
     earliest = (one(conn, "SELECT MIN(date) d FROM item WHERE status IN ('confirmed','unconfirmed') AND currency=?", currency) or {}).get("d")
     newest = (one(conn, "SELECT MAX(date) d FROM item WHERE status IN ('confirmed','unconfirmed') AND currency=?", currency) or {}).get("d")
-    full = [m for m in (month_after(today[:7], -n) for n in range(1, 13)) if earliest and (m > earliest[:7] or (m == earliest[:7] and earliest[8:] <= "07")) and m <= newest[:7]][:3]
-    need = {r["name"]: r["need"] for r in rows(conn, "SELECT name, need FROM category")}
+    every = [m for m in (month_after(today[:7], -n) for n in range(1, 13)) if earliest and (m > earliest[:7] or (m == earliest[:7] and earliest[8:] <= "07")) and m <= newest[:7]][:max(spans)]
+    if not every:
+        return {}
+    from .rare import shares
+    leave, spread = shares(conn, currency, today)
+    need, kind, months = {r["name"]: r["need"] for r in rows(conn, "SELECT name, need FROM category")}, kinds(conn), {m: {"parts": {}, "by": {}, "n": 0, "rough": 0} for m in every}
+    where = lambda of, category: {"income": "income", "debt": "debt", "saving": "saved"}.get(of) or (need.get(category) or "unsorted" if of == "expense" else None)
+    for i in _items(conn, every[-1] + "-01", every[0] + "-31", by_month=True):
+        if i["currency"] != currency or i["counts"][:7] not in months:
+            continue
+        m = months[i["counts"][:7]]
+        m["n"], m["rough"] = m["n"] + 1, m["rough"] + (not i["true"])
+        if i["id"] in leave:                           # a bill that comes less often: each month carries its part, below
+            continue
+        for r in detail_rows(conn, i, kind):
+            if part := where(r["kind"], r["category"]):
+                m["parts"][part] = m["parts"].get(part, 0) + (r["amount"] if part == "income" else -r["amount"])
+                if part not in ("income", "saved"):
+                    m["by"][r["category"]] = m["by"].get(r["category"], 0) - r["amount"]
+    out = {}
+    for span in spans:
+        full = every[:span]
+        parts, by = {k: sum(months[m]["parts"].get(k, 0) for m in full) for k in ("fixed", "variable", "choice", "unsorted", "debt", "income", "saved")}, {}
+        for m in full:
+            for c, v in months[m]["by"].items():
+                by[c] = by.get(c, 0) + v
+        for category, of, amount in spread:
+            part = {"debt": "debt", "saving": "saved"}.get(of) or need.get(category) or "unsorted"
+            parts[part] -= amount * len(full)
+            if part != "saved":
+                by[category] = by.get(category, 0) - amount * len(full)
+        each = {k: round(v / len(full)) for k, v in parts.items()}
+        necessary = each["fixed"] + each["variable"] + each["debt"]
+        spending, n = necessary + each["choice"] + each["unsorted"], sum(months[m]["n"] for m in full)
+        out[span] = {"months": full, "each": each, "seldom": round(-sum(a for _, _, a in spread)), "necessary": necessary, "spending": spending, "free": each["income"] - spending, "by": {c: round(v / len(full)) for c, v in by.items()},
+                     "unconfirmed_share": round(sum(months[m]["rough"] for m in full) / n, 2) if n else 0}
+    return out
+
+
+def measures(conn, table, currency, today, spans=(3,)):
+    """What living costs, how long the cash lasts, and how much could go elsewhere. spans: 3 months, and others to have beside it under `living`."""
     liquid = sum(a["values"][-1]["amount"] for a in table if a["access"] in ("now", "days") and a["values"][-1])
     owed = -sum(min(a["values"][-1]["amount"], 0) for a in table if a["type"] == "credit" and a["values"][-1])
     aside = one(conn, "SELECT COALESCE(SUM(g.set_aside),0) n FROM goal g LEFT JOIN account a ON a.id=g.account_id WHERE g.done=0 AND (a.id IS NULL OR COALESCE(a.access, CASE WHEN a.type IN ('checking','cash') THEN 'now' WHEN a.type='savings' THEN 'days' END) IN ('now','days'))")["n"]
     buffer = buffer_months(conn)
-    out = {"months": full, "liquid": liquid, "owed": owed, "set_aside": aside, "buffer_months": buffer, "missing": [a["name"] for a in table if not a["values"][-1]]}
-    if not full:
-        return out | {"ready": False}
-    from .rare import shares
-    leave, spread = shares(conn, currency, today)
-    kind, parts, rough, n = kinds(conn), {"fixed": 0, "variable": 0, "choice": 0, "unsorted": 0, "debt": 0, "income": 0, "saved": 0}, 0, 0
-    for i in _items(conn, full[-1] + "-01", full[0] + "-31", by_month=True):
-        if i["currency"] != currency or i["counts"][:7] not in full:
-            continue
-        n, rough = n + 1, rough + (not i["true"])
-        if i["id"] in leave:                           # a bill that comes less often: each month carries its part, below
-            continue
-        for r in detail_rows(conn, i, kind):
-            where = {"income": "income", "debt": "debt", "saving": "saved"}.get(r["kind"]) or (need.get(r["category"]) or "unsorted" if r["kind"] == "expense" else None)
-            if where:
-                parts[where] += r["amount"] if where == "income" else -r["amount"]
-    for category, of, amount in spread:
-        parts[{"debt": "debt", "saving": "saved"}.get(of) or need.get(category) or "unsorted"] -= amount * len(full)
-    each = {k: round(v / len(full)) for k, v in parts.items()}
-    necessary = each["fixed"] + each["variable"] + each["debt"]
-    spending = necessary + each["choice"] + each["unsorted"]
+    every = costs(conn, currency, today, spans)
+    found = every.get(3)
+    out = {"months": found["months"] if found else [], "liquid": liquid, "owed": owed, "set_aside": aside, "buffer_months": buffer, "missing": [a["name"] for a in table if not a["values"][-1]]}
+    if not found:
+        return out | {"ready": False, "living": {}}
+    necessary, spending = found["necessary"], found["spending"]
     keep = round(necessary * buffer)
-    return out | {"ready": True, "each": each, "seldom": round(-sum(a for _, _, a in spread)), "necessary": necessary, "spending": spending, "free": each["income"] - spending, "keep": keep, "spare": liquid - owed - keep - aside,
-                  "lasts_necessary": round((liquid - owed) / necessary, 1) if necessary > 0 else None, "lasts_usual": round((liquid - owed) / spending, 1) if spending > 0 else None, "unconfirmed_share": round(rough / n, 2) if n else 0}
+    return out | {k: v for k, v in found.items() if k != "by"} | {"ready": True, "living": {str(n): v for n, v in every.items()} if len(spans) > 1 else {}, "keep": keep, "spare": liquid - owed - keep - aside,
+                  "lasts_necessary": round((liquid - owed) / necessary, 1) if necessary > 0 else None, "lasts_usual": round((liquid - owed) / spending, 1) if spending > 0 else None}

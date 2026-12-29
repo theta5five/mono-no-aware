@@ -251,3 +251,5 @@ tr.joined td { border-bottom: 0; }
 .end .sum.warn { color: var(--ask); } .end .sum.goodtext { color: var(--good); } button:disabled { opacity: .45; cursor: default; }
 :root { --line-plan: #338ced; --line-now: #e76624; --line-least: #00a888; } @media (prefers-color-scheme: light) { :root { --line-plan: #257de0; --line-now: #e0601c; --line-least: #009a7c; } }
 .slide { grid-template-columns: minmax(0, 1fr) auto; align-content: start; } .slide > input:not([type=range]), .slide > select { grid-column: 1 / -1; } .legend label { white-space: nowrap; }
+.slide > input.typed:not([type=range]) { grid-column: auto; width: 7.5rem; min-height: 2.1rem; padding: .2rem .5rem; text-align: right; } .slide > output.sub { grid-column: 1 / -1; white-space: normal; }
+@media (max-width: 800px) { .slide > input.typed:not([type=range]) { font-size: 16px; min-height: 2.6rem; } .slide > input[type=range] { min-height: 2.4rem; } }

@@ -1,11 +1,12 @@
 """Cars and what they cost, projects such as brewing, prices and sales tax, and saving for retirement."""
+import json
 from datetime import date
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import car, ledger, prices, projects, receipts, retire, social, steps
+from . import car, ledger, piles, prices, projects, receipts, retire, social, steps
 from .db import Conflict, decide, now, one, rows
 
 DAY = r"^\d{4}-\d{2}-\d{2}$"
@@ -109,6 +110,37 @@ class SocialChoice(BaseModel):
     claim: int | None = Field(None, ge=62, le=70)
     share: float | None = Field(None, ge=0, le=100)
     begun: int | None = Field(None, ge=1950, le=2100)
+
+
+class Spare(BaseModel):
+    cushion: float | None = Field(None, ge=0, le=100)         # percent of spending kept back when all that is left over goes to retirement
+    over: Literal[3, 6, 12] | None = None                     # months that living costs are the average of
+    room: bool | None = None                                  # whether what is planned under Piles is paid first
+
+
+class PileChoice(BaseModel):
+    account_id: int
+    pile: Literal["everyday", "emergency", "short", "invest", "retire"] | None = None
+
+
+class Everyday(BaseModel):
+    months: float = Field(ge=0, le=24)
+
+
+class Future(BaseModel):
+    kind: Literal[(*piles.KINDS, "other")]
+    name: str = Field(min_length=1, max_length=80)
+    likely: Literal["plan", "maybe", "no"]
+    amount: int = Field(0, ge=0, lt=10**12)
+    monthly: int = Field(0, ge=0, lt=10**10)
+    by: str | None = Field(None, pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")
+    until: str | None = Field(None, pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")
+    data: dict[Literal["price", "down", "rate", "years", "tax", "upkeep", "miles", "a_year", "last", "raise", "start", "resale", "ramp", "cost", "sales", "fixed", "each", "other", "off", "wage", "match", "mine", "want", "inflation"], float] = Field({}, max_length=20)
+
+
+class SetAside(BaseModel):
+    account_id: int | None = None
+    set_aside: int = Field(0, ge=0, lt=10**12)
 
 
 class Earnings(BaseModel):
@@ -322,7 +354,19 @@ def add(app, Db, settings, real_day):
     # Retirement
     @app.get("/api/retirement")
     def look_ahead(conn=Db):
-        return retire.overview(conn) | retire.choices(conn)
+        cost = piles.living(conn, settings.currency)
+        return retire.overview(conn) | retire.choices(conn) | {"living": cost, "ahead": piles.ahead(conn, cost), "spare": {"cushion": piles.number(conn, "spare.cushion", "10"), "over": int(piles.number(conn, "spare.over", "12")), "room": bool(piles.number(conn, "spare.room", "1"))}}
+
+    @app.post("/api/retirement/spare")
+    def spare(body: Spare, conn=Db):
+        with decide(conn, "edit", "Changed how spare money is worked out") as d:
+            for key, value in body.model_dump(exclude_none=True).items():
+                keep(conn, d, f"spare.{key}", f"{float(value):g}")
+        return {"ok": True}
+
+    def keep(conn, d, key, value):
+        old = one(conn, "SELECT id FROM preference WHERE key=?", key)
+        d.update("preference", old["id"], value=value) if old else d.insert("preference", key=key, value=value)
 
     @app.put("/api/retirement")
     def plan(body: Retirement, conn=Db):
@@ -378,6 +422,75 @@ def add(app, Db, settings, real_day):
                 else:
                     d.insert("earning", year=y, amount=v, created_at=now())
         return {"ok": True, "count": len(years), "left": left[:20]}
+
+    # Ideas that might earn money
+    @app.get("/api/ventures")
+    def ventures(conn=Db):
+        return piles.ventures(conn, settings.currency)
+
+    # What the money is for, and what may cost money one day
+    @app.get("/api/piles")
+    def look_at_piles(conn=Db):
+        return piles.overview(conn, settings.currency)
+
+    @app.post("/api/piles/account")
+    def choose_pile(body: PileChoice, conn=Db):
+        known(conn, "account", body.account_id)
+        a = one(conn, "SELECT name, type FROM account WHERE id=?", body.account_id)
+        if a["type"] in ("credit", "loan"):
+            raise Conflict("What is owed belongs to no pile.")
+        with decide(conn, "edit", f"{a['name']}: {piles.PILES[body.pile] if body.pile else 'the usual pile'}") as d:
+            d.update("account", body.account_id, pile=body.pile)
+        return {"ok": True}
+
+    @app.post("/api/piles/everyday")
+    def everyday(body: Everyday, conn=Db):
+        with decide(conn, "edit", "Changed how much everyday money to keep") as d:
+            keep(conn, d, "everyday_months", f"{body.months:g}")
+        return {"ok": True}
+
+    def written(body):
+        if body.until and (not body.by or body.until < body.by):
+            raise HTTPException(422, "The last month has to come after the first.")
+        return body.model_dump(exclude={"data"}) | {"name": " ".join(body.name.split()), "data": json.dumps(body.data)}
+
+    @app.post("/api/future")
+    def add_future(body: Future, conn=Db):
+        with decide(conn, "plan", f"{body.name}: {'not planned' if body.likely == 'no' else 'added to what may come'}") as d:
+            return {"id": d.insert("future", **written(body), created_at=now())}
+
+    @app.put("/api/future/{future_id}")
+    def edit_future(future_id: int, body: Future, conn=Db):
+        known(conn, "future", future_id)
+        old = one(conn, "SELECT goal_id FROM future WHERE id=?", future_id)
+        with decide(conn, "plan", f"Changed {body.name}") as d:
+            d.update("future", future_id, **written(body))
+            if old["goal_id"] and body.amount:             # what is saved for goes along
+                d.update("goal", old["goal_id"], name=body.name, target=body.amount, by=body.by and body.by + "-01")
+        return {"ok": True}
+
+    @app.delete("/api/future/{future_id}")
+    def drop_future(future_id: int, conn=Db):
+        known(conn, "future", future_id)
+        with decide(conn, "remove", f"Took away {one(conn, 'SELECT name FROM future WHERE id=?', future_id)['name']}") as d:
+            d.touch("future", future_id)
+            conn.execute("DELETE FROM future WHERE id=?", (future_id,))
+        return {"ok": True}
+
+    @app.post("/api/future/{future_id}/aside")
+    def set_aside(future_id: int, body: SetAside, conn=Db):
+        known(conn, "future", future_id)
+        known(conn, "account", body.account_id)
+        f = one(conn, "SELECT * FROM future WHERE id=?", future_id)
+        if not f["amount"]:
+            raise Conflict("Write what it costs first.")
+        with decide(conn, "plan", f"Set aside for {f['name']}") as d:
+            values = {"account_id": body.account_id, "set_aside": body.set_aside, "done": 0}
+            if f["goal_id"]:
+                d.update("goal", f["goal_id"], **values)
+            else:
+                d.update("future", future_id, goal_id=d.insert("goal", name=f["name"], target=f["amount"], by=f["by"] and f["by"] + "-01", created_at=now(), **values))
+        return {"ok": True}
 
     # Receipts and everything bought
     @app.get("/api/receipts")

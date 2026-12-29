@@ -1754,6 +1754,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def drop_goal(goal_id: int, conn=Db):
         known(conn, "goal", goal_id)
         with decide(conn, "plan", f"Removed goal {one(conn, 'SELECT name FROM goal WHERE id=?', goal_id)['name']}") as d:
+            for f in rows(conn, "SELECT id FROM future WHERE goal_id=?", goal_id):
+                d.update("future", f["id"], goal_id=None)
             d.touch("goal", goal_id)
             conn.execute("DELETE FROM goal WHERE id=?", (goal_id,))
         return {"ok": True}

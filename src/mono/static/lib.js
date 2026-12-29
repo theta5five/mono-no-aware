@@ -63,6 +63,31 @@ export function toast(text, action) {
 export const field = (label, id, control) => { control.id = id; return [h('label', { for: id }, label), h('div', {}, control)] }
 export const pick = (options, value, blank) => h('select', { value: value ?? '' }, blank != null && h('option', { value: '' }, blank),
   options.map(o => h('option', { value: o.id ?? o }, o.name ?? o)))
+/**
+ * A slider with a box beside it to type the number in, as a thumb is hard to place on a small screen.
+ * o: {id, label, min, max, step, value, set(v), words(v): what it means, money: cents, typed as dollars, most: the largest that may be typed, late: only when let go, whole: no fractions}
+ * Gives {el, show(v, {max, off})}, to write another value into both without calling set.
+ */
+export function slider(o) {
+  const range = h('input', { type: 'range', id: o.id, min: o.min, max: o.max, step: o.step }), says = h('output', { for: o.id, class: 'sub small' }), unit = o.money ? 100 : 1, most = o.most ?? o.max
+  const text = v => String(Math.round(v / unit * 100) / 100), size = v => o.money ? `$${(v / 100).toLocaleString()}` : v
+  const commit = () => {
+    const n = Math.round(Number(typed.value.replace(/[$€£%,\s]/g, '')) * unit * (o.whole ? 1 : 1000)) / (o.whole ? 1 : 1000)
+    if (!typed.value.trim() || !Number.isFinite(n) || n < o.min || n > most) { typed.setCustomValidity(`Write a number from ${size(o.min)} to ${size(most)}.`); typed.reportValidity(); return }
+    show(n); o.set(n)
+  }
+  const typed = h('input', { class: 'typed', inputmode: o.min < 0 ? 'text' : 'decimal', autocomplete: 'off', 'aria-label': `${o.label}, typed`, onfocus: () => typed.select(), oninput: () => typed.setCustomValidity(''), onchange: commit, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); typed.blur() } } })
+  function show(v, { max, off } = {}) {
+    if (max != null) range.max = max
+    if (v > Number(range.max)) range.max = v
+    range.value = v; typed.value = text(v); typed.setCustomValidity('')
+    says.textContent = o.words ? o.words(v) : ''; range.disabled = typed.disabled = !!off
+  }
+  range.oninput = () => { const v = Number(range.value); typed.value = text(v); typed.setCustomValidity(''); says.textContent = o.words ? o.words(v) : ''; if (!o.late) o.set(v) }
+  if (o.late) range.onchange = () => o.set(Number(range.value))
+  show(o.value ?? o.min)
+  return { el: h('div', { class: 'slide' }, h('label', { for: o.id }, o.label), typed, range, says), show }
+}
 export function ask(title, body, action, run) {
   const d = $('#dialog'), error = h('p', { class: 'warn', role: 'alert' })
   const form = h('form', { onsubmit: async e => {

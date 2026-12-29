@@ -10,7 +10,7 @@ MIGRATIONS = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
 TABLES = {"item", "link", "line", "question", "balance", "trip", "reading", "observation", "account", "asset", "source",
           "record", "analysis", "ignored", "preference", "dismissal", "folder", "category", "section", "institution", "rule", "rule_member", "reading_rule", "coin", "coin_type", "coin_move", "coin_price", "coin_count",
           "expectation", "prediction", "budget", "goal", "asset_value", "detail", "shop_choice", "region", "holding", "trade", "tracker_name", "coin_choice", "transfer_rule", "employer", "regular", "regular_answer",
-          "activity", "spot", "usual", "day_off", "stretch", "pay_plan", "item_activity", "past_name", "fill", "project", "project_item", "batch", "batch_use", "tax_rate", "price_index", "retirement", "receipt_choice", "step_answer", "earning"}
+          "activity", "spot", "usual", "day_off", "stretch", "pay_plan", "item_activity", "past_name", "fill", "project", "project_item", "batch", "batch_use", "tax_rate", "price_index", "retirement", "receipt_choice", "step_answer", "earning", "future"}
 
 
 def now() -> str:

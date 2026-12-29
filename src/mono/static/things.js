@@ -1,5 +1,6 @@
 // Cars: loan, fuel, upkeep and cost per mile, with photos to read from. Projects: brewing and the like, with batches.
 import { lines } from './chart.js'
+import { ideaPart } from './idea.js'
 import { amt, api, ask, field, fromCents, groupsOf, h, pick, plain, post, toCents, today } from './lib.js'
 
 const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { class: x.startsWith('>') && 'r' }, x.replace('>', ''))))), h('tbody', {}, rows)))
@@ -94,12 +95,12 @@ function fillForm(app, c, s) {
 
 // Projects
 
-export async function projectsView(app) {
+export async function projectsView(app, arg) {
   const list = await api('/projects')
   const edit = p => { const f = { n: input(p?.name, { required: true, maxlength: 60, placeholder: 'Brewing' }), w: input(p?.words, { maxlength: 300, placeholder: 'brew, homebrew, malt, hops' }), u: input(p?.unit || 'bottle', { required: true, maxlength: 20 }) }
     ask(p ? `Change ${p.name}` : 'New project', [h('p', {}, 'Brings payments from any category together for one purpose. Their categories stay as they are.'), h('div', { class: 'fields' }, field('Name', 'p-n', f.n), field('Shops or words', 'p-w', f.w), field('A batch makes', 'p-u', f.u)), h('p', { class: 'sub' }, 'Payments with one of these words are proposed. Nothing joins until you say so.')], 'Save', async () => { const body = { name: f.n.value, words: f.w.value, unit: f.u.value }; await (p ? api(`/projects/${p.id}`, { method: 'PUT', body }) : post('/projects', body)); await app.refresh() }) }
   return [h('div', { class: 'head' }, h('h1', {}, 'Projects'), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => edit() }, 'New project')),
-    list.length ? list.map(p => projectPart(app, p, edit)) : h('div', { class: 'empty' }, h('h1', {}, 'No projects yet'), h('p', {}, 'A project shows what something you do costs, such as brewing: equipment apart from ingredients, and what one bottle of a batch came to.'))]
+    ideaPart(app, arg), list.length ? list.map(p => projectPart(app, p, edit)) : h('section', {}, h('h2', {}, 'No projects yet'), h('p', {}, 'A project shows what something you do costs, such as brewing: equipment apart from ingredients, and what one bottle of a batch came to.'))]
 }
 
 function projectPart(app, p, edit) {
