@@ -1,5 +1,9 @@
 """Expecting, planning and looking back. The foundation's rule for all of it: nothing here may change what is known."""
+import json
+import shutil
+import subprocess
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -396,3 +400,46 @@ def test_longer_and_shorter_schedules(app, checking):
     for every, months in (("2months", 2), ("2years", 24), ("3years", 36)):
         expecting(app, every, -36000, every=every, first=month(-1, 5))
     assert {(b["name"], b["months"], b["next"]) for b in rare(app)["bills"]} == {("2months", 2, month(1, 5)), ("2years", 24, month(23, 5)), ("3years", 36, month(35, 5))}
+
+
+def test_what_the_accounts_held_before_today(app, conn):
+    from mono import prices, retire
+    a, b, old, new = (app.ok("/api/accounts", {"name": n, "type": "investment"})["id"] for n in ("Roth", "Work plan", "Work plan before", "Opened at nothing"))
+    for acc, day_, amount in ((a, "2024-01-31", 100_000), (a, "2024-03-31", 160_000), (a, "2024-06-30", 200_000), (b, "2024-05-31", 500_000), (new, "2024-04-30", 0), (new, "2024-06-30", 10_000)):
+        app.ok(f"/api/accounts/{acc}/estimate", {"amount": amount, "as_of": day_})
+    conn.execute("UPDATE account SET closed_on='2024-03-15' WHERE id=?", (old,))
+    conn.commit()
+    look = lambda: retire.so_far(conn, [{"id": i, "name": n, "closed_on": c} for i, n, c in ((a, "Roth", None), (b, "Work plan", None), (old, "Work plan before", "2024-03-15"), (new, "Opened at nothing", None))], "2024-07-10")
+    d = look()
+    got = {p["day"]: (p["amount"], p["held"], p["missing"]) for p in d["points"]}
+    assert got["2024-01-31"] == (100_000, ["Roth"], ["Work plan", "Work plan before"])
+    assert got["2024-02-29"][0] == round(100_000 + 60_000 * 29 / 60)                    # a straight line between two known balances
+    assert got["2024-03-31"] == (160_000, ["Roth"], ["Work plan"])                      # closed by then, so nothing is missing from it
+    assert got["2024-05-31"][0] == round(160_000 + 40_000 * 61 / 91) + 500_000 + round(10_000 * 31 / 61) and got["2024-05-31"][2] == []
+    assert got["2024-06-30"][0] == 710_000 and list(got)[-1] == "2024-06-30"            # after its last balance an account stays as it is
+    assert [(s["name"], s["from"]) for s in d["since"]] == [("Work plan", "2024-05-31"), ("Work plan before", None)]
+    # An old amount typed in later fills the gap
+    app.ok(f"/api/accounts/{b}/estimate", {"amount": 400_000, "as_of": "2024-01-31"})
+    assert {p["day"]: p["missing"] for p in look()["points"]}["2024-03-31"] == []
+    assert retire.so_far(conn, [], "2024-07-10") == {"points": [], "since": []}
+    # Past amounts in today's money, by the prices known
+    conn.execute("DELETE FROM price_index")
+    conn.executemany("INSERT INTO price_index (period, value) VALUES (?,?)", [("2020", 100), ("2021-01", 110), ("2021-03", 120), ("2022-01", 150)])
+    times = prices.dearer(conn)
+    assert [round(times(x + "-15"), 4) for x in ("2015-01", "2021-01", "2021-02", "2021-03", "2022-01", "2024-05")] == [1.5, round(150 / 110, 4), round(150 / 115, 4), 1.25, 1, 1]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_chart_draws_with_and_without_a_past(app):
+    """The page's elements are stood in for by plain objects that, like the browser, refuse what isn't one."""
+    static = Path(__file__).parents[1] / "src/mono/static"
+    code = """globalThis.innerWidth = 1000
+      class Node { constructor(tag) { this.tag = tag; this.kids = []; this.attrs = {}; this.style = {} } setAttribute(k, v) { this.attrs[k] = v } addEventListener() {} append(...x) { for (const k of x.flat(9)) { if (k === false || k == null) throw new Error('not a node'); this.kids.push(k) } } replaceChildren(...x) { this.kids = []; this.append(...x) } get classList() { return { add() {} } } }
+      globalThis.Node = Node; globalThis.document = { createElement: t => new Node(t), createElementNS: (_, t) => new Node(t), createTextNode: t => t, querySelector: () => null }
+      const { lines } = await import(%s), ticks = n => n.tag === 'text' ? [n.textContent] : (n.kids || []).flatMap(ticks)
+      const flat = [1, 2, 3].map(v => ({ label: 'p' + v, v })), aged = [-20, -10, 0, 12, 60].map(at => ({ at, label: 'm' + at, tick: at ? 't' + at : 'today', mark: at === 0, v: at + 100 }))
+      console.log(JSON.stringify([flat, aged, aged.map(p => ({ ...p, mark: false })), aged.slice(0, 3), aged.slice(2, 3)].map(p => ticks(lines(p, [['v', 'V', 'red']], 'USD', 'about')).slice(2))))""" % json.dumps((static / "chart.js").as_uri())
+    done = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    flat, aged, unmarked, past, single = json.loads(done.stdout)
+    assert flat == ["p1", "p2", "p3"] and set(aged) >= {"today", "t-20", "t60"} and set(unmarked) >= {"t-20", "t60"} and set(past) >= {"today", "t-20"} and single == ["today"]

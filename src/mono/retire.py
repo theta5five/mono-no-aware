@@ -11,9 +11,9 @@ Models fill in the assumptions, and each can be changed:
 """
 import re
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 
-from . import contributions, investments, limits
+from . import contributions, investments, limits, prices
 from .categories import kinds
 from .db import one, rows
 from .ledger import _items
@@ -104,6 +104,46 @@ def _worth(conn, chosen):
     return [{"day": d, "amount": sum([s for s in v if s["as_of"] <= d][-1]["amount"] for v in stops.values())} for d in months.values()]
 
 
+def so_far(conn, chosen, today):
+    """What the chosen accounts held at each month's end: {points: [{day, amount, real, held, missing}], since: [{id, name, from}]}.
+
+    Only what statements and typed balances say. Between two of them a straight line is taken, after the last one it stays as it is, and
+    before the first one the account is missing: its worth then isn't known, and what was bought back then doesn't say it. An account
+    that began at nothing had nothing before. real: in today's money, by consumer prices."""
+    known, dearer, since = [], prices.dearer(conn), []
+    for a in chosen:
+        stops = [(date.fromisoformat(s["as_of"]), s["amount"]) for s in investments.anchors(conn, a["id"], today)]
+        if a["closed_on"]:
+            stops = [s for s in stops if s[0] < date.fromisoformat(a["closed_on"])]
+        known.append((a, stops))
+    days = [d for _, stops in known for d, _ in stops]
+    if not days:
+        return {"points": [], "since": []}
+
+    def held(a, stops, day):
+        if a["closed_on"] and day >= date.fromisoformat(a["closed_on"]):
+            return 0
+        before, after = [s for s in stops if s[0] <= day], [s for s in stops if s[0] > day]
+        if not before:
+            return 0 if stops and stops[0][1] == 0 else None
+        (d1, v1), (d2, v2) = before[-1], after[0] if after else before[-1]
+        return v1 if d1 == d2 else round(v1 + (v2 - v1) * (day - d1).days / (d2 - d1).days)
+
+    ends, first, last = [], min(days), max(days)
+    y, m = first.year, first.month
+    while (end := date(y + m // 12, m % 12 + 1, 1) - timedelta(days=1)) < last:
+        ends.append(end)
+        y, m = y + m // 12, m % 12 + 1
+    points = []
+    for day in ends + [last]:
+        worth = [held(a, stops, day) for a, stops in known]
+        total = sum(w for w in worth if w is not None)
+        points.append({"day": day.isoformat(), "amount": total, "real": round(total * dearer(day.isoformat())), "held": [a["name"] for (a, _), w in zip(known, worth) if w], "missing": [a["name"] for (a, _), w in zip(known, worth) if w is None]})
+    gone = {n for p in points for n in p["missing"]}
+    since = [{"id": a["id"], "name": a["name"], "from": stops[0][0].isoformat() if stops else None, "closed": a["closed_on"]} for a, stops in known if a["name"] in gone]
+    return {"points": points, "since": since}
+
+
 def _back(day, months):
     """The same day so many months earlier, or the last one that month has."""
     y, m = divmod(int(day[:4]) * 12 + int(day[5:7]) - 1 - months, 12)
@@ -184,7 +224,8 @@ def overview(conn, today=None):
     out = {"unseen": unseen, "unseen_by": "you" if typed else "statements" if recent else None, "workplace": work, "recent": recent, "span": span, "odd": {"typed": typed, "yearly": abs(typed / 12 - work["monthly"]) <= work["monthly"] * .25} if odd else None,
            "seen_parts": [{"category": k, "monthly": round(v / span), "counts": k not in skip} for k, v in sorted(parts.items(), key=lambda x: -x[1])], "accounts": accounts, "plan": plan, "models": MODELS, "seen": seen, "came": came, "value": None, "as_of": None}
     ids = {int(x) for x in plan["accounts"].split("|") if x} if plan else set()
-    worth = _worth(conn, [a for a in accounts if not ids or a["id"] in ids])
+    chosen = [a for a in accounts if not ids or a["id"] in ids]
+    worth, out["past"] = _worth(conn, chosen), so_far(conn, chosen, today)
     # What other investment accounts hold: not counted, but there to compare with what is missing
     apart = [w[-1]["amount"] for a in accounts if ids and a["id"] not in ids and not a["closed_on"] and (w := _worth(conn, [a]))]
     out["outside"] = sum(apart)

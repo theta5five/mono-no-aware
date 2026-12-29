@@ -37,14 +37,14 @@ const PARTS = { ira: ['IRA, Roth or traditional, filled up', 'One limit for both
 export async function retireView(app) {
   const d = await api('/retirement'), cur = app.status.currency, p = d.plan, money = v => plain(Math.round(v), cur), round = v => money(Math.round(v / 100) * 100).replace(/[.,]00$/, ''), each = n => n?.rising == null ? 'not possible any more' : n.rising <= 0 ? 'nothing more' : plain(n.rising, cur)
   // A page can be newer than the server it talks to, until the app is started again
-  d.living ??= {}; d.ahead ??= { things: [], now: {} }; d.spare ??= { cushion: 10, over: 12, room: true }
+  d.living ??= {}; d.ahead ??= { things: [], now: {} }; d.spare ??= { cushion: 10, over: 12, room: true }; d.past ??= { points: [], since: [] }
   const head = h('div', { class: 'head' }, h('h1', {}, 'Retirement'), h('span', { class: 'grow' }), h('button', { onclick: () => app.go('steps') }, 'Saving steps'), h('button', { onclick: () => app.go('social') }, 'Social Security'), h('button', { onclick: () => app.go('piles') }, 'Piles'), h('button', { class: p ? '' : 'primary', onclick: () => planForm(app, d) }, p ? 'Change the plan' : 'Start'))
   const accounts = !d.accounts.length ? h('div', { class: 'needs' }, h('p', {}, 'No investment account is here yet, so nothing counts as already saved. Add one with its balance, or its statements under Add files. Each new balance works out the monthly amount again.'), h('button', { onclick: () => app.go('accounts') }, 'Add an account')) : d.value == null ? h('p', { class: 'warn' }, 'The accounts chosen have no balance yet, so nothing counts as already saved.') : null
   if (!p) return [head, h('p', {}, 'How much to save follows from your income, your age and what your accounts are worth. It changes when one of them does. Start from the assumptions of The Money Guy Show or Fidelity, and change any of them.'), accounts, d.seen > 0 && h('p', {}, `About ${money(d.seen)} a month went from your accounts into retirement and investments over the last 12 months.`)]
   if (!d.need) return [head, accounts, h('p', {}, 'No income is known yet. Write what you earn a year under Change the plan.')]
   const m = d.models[p.model], born = d.months_old, begun = Math.round(p.age * 12) - born - d.months, caps = d.limits
   const kept = { age: p.age, saving: d.saving, replace_pct: p.replace_pct, takeout: p.takeout, other: p.other, growth: p.growth, inflation: p.inflation, raises: p.raises, goal: p.goal, rate: p.rate, ease_age: p.ease_age, least: p.least, extra: p.extra, match_pct: d.match_pct, work_plan: d.work_plan, span: p.span }
-  const id = p.created_at + d.saving + d.value, now = tried && tried.id === id ? tried : { id, ...kept, tilt: 0, after: false, on: { goal: true, plan: true, now: true, least: true }, unit: 'today', way: 'plan', at: 'stop', cut: null }
+  const id = p.created_at + d.saving + d.value, now = tried && tried.id === id ? tried : { id, ...kept, tilt: 0, after: false, past: true, ahead: 'all', on: { goal: true, plan: true, now: true, least: true }, unit: 'today', way: 'plan', at: 'stop', cut: null }
   tried = now
   const months = age => Math.round(age * 12) - born - begun, ageAt = n => (born + begun + n) / 12, says = age => { const a = Math.round(age * 12); return a % 12 ? `${Math.floor(a / 12)} and ${a % 12} month${a % 12 === 1 ? '' : 's'}` : `${a / 12}` }
   const brief = age => { const a = Math.round(age * 12); return `${Math.floor(a / 12)}${a % 12 ? ` y ${a % 12} m` : ''}` }
@@ -126,6 +126,18 @@ export async function retireView(app) {
 
   const swatch = ([, , colour, dash]) => svg('svg', { width: 22, height: 8, 'aria-hidden': 'true' }, svg('line', { x1: 0, x2: 22, y1: 4, y2: 4, stroke: colour, 'stroke-width': 2, ...(dash ? { 'stroke-dasharray': dash } : {}) }))
   const toggles = h('div', { class: 'legend' }, LINES.map(l => h('label', {}, h('input', { type: 'checkbox', checked: !!now.on[l[0]], onchange: e => { now.on[l[0]] = e.target.checked; draw() } }), ' ', swatch(l), ' ', l[1])), h('label', {}, h('input', { type: 'checkbox', checked: now.after, onchange: e => { now.after = e.target.checked; draw() } }), ' The years after work, too'))
+  const past = d.past.points, hasPast = past.length > 1, PAST = ['past', 'What you had, all accounts', 'var(--ink)'], SOME = ['some', 'What you had, only the accounts known then', 'var(--pencil)', '1 3']
+  if (hasPast) toggles.append(h('label', {}, h('input', { type: 'checkbox', checked: now.past, onchange: e => { now.past = e.target.checked; draw() } }), ' ', swatch(PAST), ' What you had, up to today'))
+  const range = pick([{ id: 'all', name: 'until work ends' }, { id: '10', name: 'the next 10 years' }, { id: '5', name: 'the next 5 years' }, ...(hasPast ? [{ id: '0', name: 'only up to today' }] : [])], now.ahead); range.id = 'r-ahead'; range.onchange = () => { now.ahead = range.value; draw() }
+  /** The months behind today: one line while every account is known, and one for each stretch in which the same ones are. */
+  const soFar = () => {
+    const from = Date.parse(past.at(-1).day), kinds = [], points = past.map((x, i) => {
+      let key = 'past'
+      if (x.missing.length) { const who = x.held.join(', '); let n = kinds.findIndex(k => k.who === who); if (n < 0) n = kinds.push({ who }) - 1; key = `some${n}` }
+      return { at: (Date.parse(x.day) - from) / 864e5 / 30.4375, day: x.day, key, real: x.real }
+    })
+    return { points, series: [...kinds.map((k, n) => [`some${n}`, k.who, ...SOME.slice(2)]), ...(points.some(x => x.key === 'past') ? [['past', ...PAST.slice(1)]] : [])], partly: kinds.length > 0 }
+  }
   const tile = (label, value, note, tone) => h('div', { class: 'end' }, h('h2', {}, label), h('span', { class: `sum ${tone || ''}` }, value), h('p', { class: 'sub small' }, note))
   const guide = pick(Object.entries(d.models).map(([id, x]) => ({ id, name: x.name })), now.guide || (d.models[p.model] ? p.model : 'moneyguy')); guide.setAttribute('aria-label', 'Compare with'); guide.onchange = () => { now.guide = guide.value; draw() }
   const between = (marks, age) => { if (age <= marks[0][0]) return marks[0][1] * age / marks[0][0]; for (let i = 1; i < marks.length; i++) if (age <= marks[i][0]) { const [a, x] = marks[i - 1], [b, y] = marks[i]; return x + (y - x) * (age - a) / (b - a) } return marks.at(-1)[1] }
@@ -201,6 +213,15 @@ export async function retireView(app) {
   }
   let waiting
 
+  /** What the line behind today rests on, and its figures. */
+  let pastOpen = false
+  function pastPart() {
+    const lack = d.past.since, whole = past.find(x => !x.missing.length), ends = past.filter((x, i) => i === 0 || i === past.length - 1 || x.day.slice(5, 7) === '12' || x === whole), all = ends.reduce((o, x) => { const b = o.at(-1); o.push({ ...x, more: b && b.x.held.join() === x.held.join() ? x.amount - b.x.amount : null, x }); return o }, [])
+    return h('div', {}, lack.length > 0 && h('div', { class: 'needs' }, h('p', {}, h('b', { class: 'ink' }, whole ? `All accounts together are known only from ${whole.day}. ` : 'Not every account is known on any day yet. '), `Before that the dotted line leaves out ${lack.map(x => x.from ? `${x.name}, whose first balance is of ${x.from}` : `${x.name}, which has no balance at all`).join('; ')}.`),
+      h('p', { class: 'sub' }, 'A statement fills it in, or an old amount with its date under Accounts, “Type current amount”. One a year is enough: a straight line is drawn between two.'), h('button', { onclick: () => app.go('accounts') }, 'Accounts')),
+      h('details', { open: pastOpen, ontoggle: e => { pastOpen = e.target.open } }, h('summary', {}, 'What you had, year by year'), table(['On', '>Worth then', '>In today’s money', '>More than the row above', 'Left out'], all.map(x => h('tr', {}, h('td', { class: 'nowrap' }, x.day), r(round(x.amount)), r(round(x.real)), r(x.more == null ? '–' : round(x.more)), h('td', { class: 'sub small' }, x.missing.join(', '))))),
+        h('p', { class: 'sub' }, 'From balances only, turned into today’s money with consumer prices. The difference holds both what you put in and what the market did.')))
+  }
   function draw() {
     // A number typed in that year's money, or as a month's spending, follows the assumptions it was turned into today's money with
     if (now.typed && now.typed.unit !== 'today') now.goal = Math.round(now.typed.amount / UNITS[now.typed.unit]())
@@ -217,7 +238,14 @@ export async function retireView(app) {
     if (now.on.low) paths.low = market(-2)
     const shown = LINES.filter(([k]) => now.on[k])
     const spots = [...new Set(shown.flatMap(([k]) => paths[k].map(x => x.months)))].filter(k => k % 12 === 0 && k <= g.left || (k - g.left) % 12 === 0 && k >= g.left).sort((x, y) => x - y)
-    const points = spots.map(k => ({ label: `Age ${Math.floor(ageAt(k))}, ${year(k)}`, tick: `age ${Math.floor(ageAt(k))}`, ...Object.fromEntries(shown.map(([n]) => [n, near(paths[n], k)])) }))
+    const reach = now.ahead === 'all' ? Infinity : now.ahead * 12, history = now.past && hasPast ? soFar() : null, age = k => `age ${Math.floor(ageAt(k) + 1e-9)}`
+    const points = spots.filter(k => k <= reach).map(k => ({ at: k, label: `Age ${Math.floor(ageAt(k))}, ${year(k)}`, tick: history && k === 0 ? 'today' : age(k), mark: !!history && k === 0, ...Object.fromEntries(shown.map(([n]) => [n, near(paths[n], k)])) }))
+    if (history) {
+      const back = history.points.slice(0, -1).map(x => ({ at: x.at, label: x.day, tick: age(x.at), [x.key]: x.real })), end = history.points.at(-1)
+      if (!points.length) points.push({ at: 0, label: 'Today', tick: 'today', mark: true })
+      points[0][end.key] = end.real; points[0].label = `Today. The last balance is of ${end.day}`; points.unshift(...back)
+    }
+    const drawn = [...(history ? history.series : []), ...(points.some(x => x.at > 0) || !history ? shown.map(([k, name, colour, dash]) => [k, name, colour, dash]) : [])]
     const short = a.pay == null ? null : a.pay - now.saving, bare = !q.parts.length
     // The age is only fixed when there is one: not while the minimum is enough already, nor when the rate never gets there
     settle = a.done || (now.ease_age == null && a.byRate == null) ? now.ease_age : Math.round(led * 1000) / 1000
@@ -229,16 +257,16 @@ export async function retireView(app) {
       : a.byRate == null && now.ease_age == null ? `Saving ${now.rate}% doesn’t make the minimum enough before work ends. ${g.rising == null ? '' : `Reaching the goal takes ${g.needShare.toFixed(1)}% all the way.`}`
       : now.ease_age == null && !now.tilt ? `Saving ${now.rate}% makes your minimum enough at age ${says(ageAt(a.ease))}. Keep the plan to hold on to that age. From then on a fall raises what to put in each month, and a gain lowers it.`
       : `To ease off at age ${says(ageAt(a.ease))}, put in ${round(a.pay)} a month: ${Math.abs(a.pay - a.usual) < 500 ? `your usual ${now.rate}%` : a.pay > a.usual ? `${round(a.pay - a.usual)} more than your usual ${now.rate}%` : `${round(a.usual - a.pay)} less than your usual ${now.rate}%`}.${a.byRate === a.ease ? '' : a.byRate == null ? ` With ${now.rate}% the minimum isn’t enough before work ends.` : ` With ${now.rate}% you would ease off at age ${says(ageAt(a.byRate))} instead.`}`
-    live.replaceChildren(
+    live.replaceChildren(...[
       h('div', { class: 'ends' },
         tile('Put in each month now', a.pay == null ? 'too late' : round(a.pay), a.pay == null ? 'Work ends this month' : until),
         tile('You put in now', round(now.saving), `${now.saving === d.averages[now.span] ? `a month in all, average of ${now.span} months. ` : 'a month, tried out. '}${short == null ? '' : Math.abs(short) < 100 ? 'Just right' : short > 0 ? `${round(short)} less than the plan` : `${round(-short)} more than the plan`}`, short > 100 ? 'warn' : 'goodtext'),
         tile('Your minimum', round(a.least), a.done ? 'a month. It is enough already' : `a month. Enough once the accounts hold ${round(a.enough)}; they hold ${round(q.value)}`),
         tile('Enough to stop altogether', round(a.stopAt(0)), `in the accounts today; they hold ${round(q.value)}, ${Math.floor(q.value * 100 / a.stopAt(0))}% of it. At your rate that comes at ${soon(paces[0].stop)}`),
         tile('Retirement number', round(g.goal), `in today’s money, at age ${now.age}. ${round(g.spend)} a month to spend${now.other && !now.goal ? `, beside ${round(now.other)} from elsewhere` : ''}`)),
-      h('p', {}, rule), toggles,
-      shown.length ? lines(points, shown.map(([k, name, colour, dash]) => [k, name, colour, dash]), cur, 'Worth of the accounts at each age, in today’s money', false) : h('p', { class: 'sub' }, 'Tick a line to draw it.'),
-      h('p', { class: 'sub' }, `In today’s money. At ${now.age}: your plan ${round(a.plan.reaches)}, as you save now ${round(g.reaches)}, only the minimum ${round(a.only.reaches)}. As you save now, the minimum would be enough ${a.byNow == null ? 'at no age before work ends' : `from age ${says(ageAt(a.byNow))}`}. Real years go up and down; the lines are only the average that is assumed.`))
+      h('p', {}, rule), toggles, h('p', {}, h('label', { for: 'r-ahead' }, 'Look ahead '), range), history?.partly && h('div', { class: 'legend' }, h('span', {}, swatch(SOME), ' ', SOME[1])),
+      drawn.length ? lines(points, drawn, cur, 'Worth of the accounts at each age, in today’s money', false) : h('p', { class: 'sub' }, 'Tick a line to draw it.'),
+      h('p', { class: 'sub' }, `In today’s money. At ${now.age}: your plan ${round(a.plan.reaches)}, as you save now ${round(g.reaches)}, only the minimum ${round(a.only.reaches)}. As you save now, the minimum would be enough ${a.byNow == null ? 'at no age before work ends' : `from age ${says(ageAt(a.byNow))}`}. Real years go up and down; the lines are only the average that is assumed.`), history && pastPart()].filter(Boolean))
     stops.replaceChildren(stopPart(paces, a, g)); change.replaceChildren(answers(q, a)); drawSpare(all, paces); drawGoal(g)
     const marks = d.models[guide.value].marks, ages = [...new Set([30, 35, 40, 45, 50, 55, 60, 65, 70, now.age])].filter(x => x * 12 > born && x <= now.age).sort((x, y) => x - y)
     const put = d.history.map(x => ({ label: x.month, avg: x[now.span], pay: a.pay, least: a.least }))

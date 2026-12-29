@@ -28,6 +28,26 @@ def _index(conn):
     return {r["period"]: r["value"] for r in rows(conn, "SELECT period, value FROM price_index")}
 
 
+def dearer(conn):
+    """A function: how many times what something cost on a day it costs now, by consumer prices. 1 after the last month known.
+
+    A year's average stands for its middle where months are missing, and between two known levels a straight line does.
+    Before the first level nothing is known, so the oldest one is used."""
+    seen = _index(conn)
+    have = {p[:4] for p in seen if len(p) == 7}
+    known = sorted([(int(p[:4]) * 12 + int(p[5:]) - 1, v) for p, v in seen.items() if len(p) == 7] + [(int(p) * 12 + 5.5, v) for p, v in seen.items() if len(p) == 4 and p not in have])
+
+    def times(day):
+        at = int(day[:4]) * 12 + int(day[5:7]) - 1
+        if not known or at >= known[-1][0]:
+            return 1.0
+        after = next(n for n, (m, _) in enumerate(known) if m >= at)
+        (m1, v1), (m2, v2) = known[max(after - 1, 0)], known[after]
+        here = v2 if m2 == m1 or after == 0 else v1 + (v2 - v1) * (at - m1) / (m2 - m1)
+        return known[-1][1] / here
+    return times
+
+
 def inflation(conn):
     """The rate for the next twelve months, in percent, and where it comes from.
 
