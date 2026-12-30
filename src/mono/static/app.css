@@ -246,7 +246,7 @@ button.right { width: 2.1rem; height: 2.1rem; padding: 0; margin-left: .5rem; bo
 @media (max-width: 900px) { .daygrid { grid-template-columns: minmax(0, 1fr); } .ring { max-width: 17rem; } .calday { padding: .2rem; min-height: 3.6rem; font-size: var(--small); } }
 @media (max-width: 800px) { .seg { max-width: 100%; overflow-x: auto; } .seg button { flex: none; } .looks thead { display: none; } .looks tr { display: flex; flex-wrap: wrap; gap: 0 .8rem; border-bottom: 1px solid var(--rule); padding: .4rem 0; } .looks td { border: 0; padding: .1rem 0; } .looks td:last-child { flex-basis: 100%; } }
 tr.under td { border-top: 0; color: var(--pencil); } tr.under td:first-child { padding-left: 1.4rem; }
-.pair.where { flex-wrap: wrap; } .pair.where input { max-width: 100%; min-width: 0; }
+td.spot { min-width: 16rem; } .pair.where { flex-wrap: wrap; } .pair.where input { max-width: 100%; min-width: 0; }
 
 .payday { width: auto; max-width: min(13em, 32vw); font-size: var(--small) }
 .paydays { margin: .4em 0 1em }

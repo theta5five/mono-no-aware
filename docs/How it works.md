@@ -116,6 +116,17 @@ Pay that comes twice a month is proposed by itself after about eight months of i
 - Names such as Work can each stand for an activity, and for different ones by place, so two jobs both called Work can be told apart. Arc and Moves also know positions, so places you name here name their visits too.
 - Arc saves a day many times and no copy holds everything, so every point of every copy counts once. More than 12 hours without a point stays unknown.
 
+**Places.** Time > Places > "Purchases, photos and tracks" puts the sources side by side. Nothing is looked up online.
+
+- **Purchases** says how each payment was made: in person, online or by itself. It goes by your receipt, your regular payments, the bank's words (a website, a phone number, a city, a till) and the category, in that order. The reason is always shown.
+- **The place of a shop** is learned: the one stop that keeps turning up on the days you paid there, more often than chance allows, or a stop your tracker calls by the same name or address. One place belongs to one shop. A bank account may book up to four days late, so those days are looked at too.
+- How sure a place is: *you were seen there* (a source had you there that day), *where you always pay them* (nothing knew that day), *only stop that fits*, or just the *city from the bank*. *You were elsewhere* means your sources had you far away on every day it could have been. That can be a card used by someone else, an order by phone, or a wrong tracker.
+- "Change" corrects one payment or every payment to that shop. It can be undone. The item's own page has the same under "Where", and a day under Time lists what was paid that day.
+- **Photos** looks through a folder without importing anything. It reads the time, position and camera at the start of each file and keeps only those. Copies count once. A second look reads only folders that changed.
+- **Which photos count.** A position in a photo is a claim. It is held against your phone, Arc, Moves and Life Cycle at that moment, against how far anyone can travel in the time between, and against the photo's own clocks and accuracy. A camera whose photos keep matching is taken as yours, one that keeps contradicting as someone else's. One answer from you settles a camera. Pictures without a camera or a time, such as those saved from the internet, never count unless something else agrees.
+- **Sources** shows what each source covers and how often two of them agree. Life Cycle has names but no positions. A name borrows one when others nearly always had you at one place under it. Such a position can support a photo, but never speaks against one.
+- A shop's city also finds its sales tax rate when the payment itself doesn't name the city.
+
 **Hours.** For each day and activity, the first of these that is known counts:
 
 1. What you said or confirmed. It stays, whatever changes later.
@@ -223,7 +234,7 @@ When a reader improves, Documents offers to read those files again. Unchanged en
 
 ## Folders left in place
 
-Files you add by hand are copied. Folders added in Settings are not: files are noted, read and left where they are. Photos get a quick look at time and place, and text is read only if you ask. If a file later changes, it isn't passed off as the original.
+Files you add by hand are copied. Folders added in Settings are not: files are noted, read and left where they are. Photos get a quick look at time and place, and text is read only if you ask. To use photos only as a source of places, without listing them as documents, look through their folder under Places instead. If a file later changes, it isn't passed off as the original.
 
 ## Typed balances
 

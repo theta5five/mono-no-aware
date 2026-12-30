@@ -108,6 +108,8 @@ Testing finance features against the principles showed gaps. These are **proposa
 
 **R7. Detail may come from you.** F14 assumed detail comes from a receipt. You can also say what an amount was made of. Yours goes before the receipt's, and the purchase stays one item.
 
+**R8. A witness is checked before it is believed.** A location in a file says where the file claims to be from, not where you were. Each source is held against the others first, and one that can't be checked says so and isn't used. Checked by `test_which_photos_count_and_why` and `test_only_photos_that_hold_up_say_where_you_paid`.
+
 ## Kinds of statement
 
 Everything the app holds is one of these. Mixing two of them is the most common way a finance tool goes wrong.

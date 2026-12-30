@@ -5,6 +5,7 @@ import { projectPick } from './things.js'
 import { regularPart } from './regular.js'
 import { activityPick } from './time.js'
 import { amt, api, ask, categorySelect, distance, field, fromCents, h, kindTag, pick, plain, post, toast, toCents, trustOf, when, whyLine } from './lib.js'
+import { wherePart } from './place.js'
 import { selectionBar } from './select.js'
 import { movedButtons } from './accounts.js'
 import { closingButtons } from './views.js'
@@ -186,6 +187,7 @@ async function itemDesk(app, q, _, id) {
   out.push(h('section', {}, h('h2', {}, docs.length ? `Documents for this (${docs.length})` : 'No documents yet'),
     !docs.length && h('p', {}, 'When a bank export or receipt with the same amount and name arrives, it will be attached here.'),
     h('div', { class: 'docs' }, held.map(e => docCard(e, [h('div', {}, e.reason), held.length > 1 && !ro && h('button', { class: 'link', onclick: () => app.act(() => post(`/links/${e.link_id}/split`), 'Separated into its own item', null, { kind: 'item', id }) }, "This isn't about this purchase")])))))
+  if (!ro && i.amount < 0) out.push(wherePart(app, id))
   if (!ro && !b.lines.length) out.push(h('p', {}, h('button', { class: 'link', onclick: () => divideForm(app, i, []) }, 'Divide it over several categories')))
   if (b.lines.length) {
     const read = b.lines.reduce((s, n) => s + n.amount, 0)

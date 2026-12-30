@@ -16,6 +16,7 @@ import { move, nextUp, openItem } from './review.js'
 import { pricesView } from './outlook.js'
 import { purchasesView } from './receipts.js'
 import { socialView } from './social.js'
+import { placesView } from './place.js'
 import { stepsView } from './steps.js'
 import { retireView } from './retire.js'
 import { pilesView } from './piles.js'
@@ -23,7 +24,7 @@ import { projectsView } from './things.js'
 import { accountsView } from './accounts.js'
 import { loanView } from './loan.js'
 import { taxesView } from './taxes.js'
-import { accountForm, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, placesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
+import { accountForm, assetForm, assetsView, categoriesView, documentsView, documentView, forecastView, historyView, ledgerView, notesView, searchView, settingsView, stepLevel, typeItem } from './views.js'
 
 const VIEWS = { review: ['Review', checkView], standing: ['Where it stands', standingView], piles: ['Piles', pilesView], ledger: ['Ledger', ledgerView], accounts: ['Accounts', accountsView], plan: ['Plan', planView], ahead: ['Coming up', aheadView],
   forecast: ['Forecast', forecastView], investments: ['Investments', investmentsView], steps: ['Saving steps', stepsView], retire: ['Retirement', retireView], social: ['Social Security', socialView], purchases: ['Purchases', purchasesView], prices: ['Prices and tax', pricesView], crypto: ['Crypto', cryptoView], things: ['Car and house', assetsView], projects: ['Projects', projectsView], time: ['Time', timeView], places: [null, placesView],

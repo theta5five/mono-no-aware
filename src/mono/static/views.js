@@ -138,19 +138,6 @@ export async function assetsView(app) {
       : empty('Nothing tracked yet', 'Add your car or house, then point purchases, OBD2 logs and odometer readings at it to see what it really costs.')]
 }
 
-export async function placesView() {
-  const d = await api('/places'), times = [...d.trips.map(t => ({ ...t, at: t.started_at, trip: true })), ...d.photos.map(p => ({ ...p, at: p.occurred_at }))].sort((a, b) => (b.at || '').localeCompare(a.at || ''))
-  return [h('div', { class: 'head' }, h('h1', {}, 'Places')), h('p', { class: 'sub' }, 'Tracks, car logs and photos that carry a location. No map service is contacted, so your locations stay on this machine.'),
-    times.length ? table(['When', 'What', '>Distance', 'Where'], times.map(t => h('tr', {}, h('td', {}, when(t.at)), h('td', {}, t.trip ? (t.asset || t.source_name) : h('a', { href: `/api/sources/${t.id}/file`, target: '_blank' }, t.name)), h('td', { class: 'r' }, t.trip ? h('span', { class: trustOf(t) }, distance(t.distance_m)) : ''), h('td', {}, t.trip ? path(t.path) : `${t.lat.toFixed(4)}, ${t.lon.toFixed(4)}`))))
-      : empty('No places yet', 'Add a GPX track, an OBD2 log with GPS, or photos taken with location turned on.')]
-}
-function path(points) {
-  if (points.length < 2) return ''
-  const la = points.map(p => p[0]), lo = points.map(p => p[1]), k = Math.cos(la[0] * Math.PI / 180), x0 = Math.min(...lo), y1 = Math.max(...la)
-  const w = Math.max((Math.max(...lo) - x0) * k, 1e-6), t = Math.max(y1 - Math.min(...la), 1e-6), s = 100 / Math.max(w, t)
-  return svg('svg', { class: 'path', viewBox: `-8 -8 ${w * s + 16} ${t * s + 16}`, role: 'img', 'aria-label': 'Shape of the route' }, svg('path', { d: 'M' + points.map(p => `${((p[1] - x0) * k * s).toFixed(1)} ${((y1 - p[0]) * s).toFixed(1)}`).join('L') }))
-}
-
 let fTrust = 'all'
 let fEven = false
 export async function forecastView(app) {

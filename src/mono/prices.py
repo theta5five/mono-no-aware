@@ -102,7 +102,7 @@ def taxes(conn):
         if TAX.search(r["description"]):
             read[r["item_id"]] += r["amount"]
     no = {r["key"] for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'notax:%'")}
-    found, unknown = [], {"count": 0, "amount": 0}
+    found, unknown, cities = [], {"count": 0, "amount": 0}, None
     for i in _items(conn, "0000", "9999"):
         if i["id"] in read or lined.get(i["id"]):
             if read.get(i["id"]):
@@ -113,6 +113,12 @@ def taxes(conn):
             continue
         place, steps = next(((p, s) for p, pat, s in rates if pat.search(i["merchant"])), (None, None))
         by = "name"
+        if not place and named:                         # the shop's city, even where this payment doesn't write it
+            if cities is None:
+                from . import bought
+                cities = {x["id"]: x["city"].split(",")[0].lower() for x in bought.everything(conn)[0] if x["city"] and x["how"] == "there"}
+            if cities.get(i["id"]) in named:
+                (place, steps), by = named[cities[i["id"]]], "shop"
         if not place and usual and usual["value"].lower() in named:
             (place, steps), by = named[usual["value"].lower()], "usual"
         rate = _rate_on(steps, i["date"]) if place else None

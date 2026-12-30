@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
+from . import backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, place_api, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -1860,6 +1860,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     time_api.add(app, Db, settings)
     things_api.add(app, Db, settings, real_day)
     upkeep_api.add(app, Db, settings)
+    place_api.add(app, Db, settings)
 
     @app.get("/static/{stamp}/{name}")
     def screen(stamp: str, name: str):

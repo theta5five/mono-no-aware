@@ -11,7 +11,7 @@ from fastapi import File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import hours, past, phone, regular, timeline
+from . import bought, hours, past, phone, regular, timeline
 from .continuity import LIVE
 from .db import Conflict, decide, insert, now, one, rows, transaction
 from .prefs import prefs
@@ -256,7 +256,7 @@ def add(app, Db, settings):
                 if d["how"] != "none" or d["usual"]:
                     found.append(d | {"activity_id": a["id"], "activity": a["name"]})
         return {"day": day, "segments": segs, "hours": found, "from": timeline.stamp(day), "to": timeline.stamp(next_day(day)), "now": int(datetime.now().timestamp()),
-                "said": rows(conn, "SELECT s.*, a.name activity FROM stretch s JOIN activity a ON a.id=s.activity_id WHERE s.day=? ORDER BY s.start", day), "sums": hours.totals(conn, day, day)["sums"]}
+                "said": rows(conn, "SELECT s.*, a.name activity FROM stretch s JOIN activity a ON a.id=s.activity_id WHERE s.day=? ORDER BY s.start", day), "sums": hours.totals(conn, day, day)["sums"], "paid": bought.on_day(conn, day)}
 
     @app.get("/api/time/totals")
     def sums(span: Literal["week", "month", "year"] = "week", at: str | None = None, conn=Db):

@@ -20,6 +20,22 @@ Found by going through the whole app. The first ones matter most.
 - [x] **Yearly figures that age:** IRS limits (known to 2027), typical prices, sales tax rates and consumer prices are typed in. Nothing says when one is due. *Done 29 December, among the reminders*
 - [x] **On the phone's home screen** as an app of its own *Done 29 December*
 
+## Connections between kinds of data
+
+What becomes possible because several kinds are here at once. None needs a new outside service.
+
+- [x] **Where purchases were made**, from bank, receipts, trackers and photos. *Done 29 December*
+- [x] **Photos checked against trackers**, read where they are. *Done 29 December*
+- [ ] **Visits without a bill, and bills without a visit.** Appointments are in both the trackers and the payments, so a missed charge or one for a day you weren't there can be shown.
+- [ ] **A journey as one thing.** Days away from home, with their purchases, photos and distance: what it cost in all, and per day.
+- [ ] **What a pastime costs per hour.** Hours come from Time, money from its purchases and projects.
+- [ ] **Miles between fill-ups**, from trips by car when no odometer was noted, and what the way to work costs.
+- [ ] **Drives for a business**, as a dated list for taxes.
+- [ ] **Photos of receipts already in the library.** A photo taken minutes after a purchase, at that shop, is worth offering to read. Everything else stays unread.
+- [ ] **A better first guess at a category** from what a tracker called the stop.
+- [ ] **Photos beside what they belong to:** a car repair, work on the house, a batch being brewed.
+- [ ] **Home on a map without a map service.** Places are shown by name and position only.
+
 ## Smaller
 
 - [x] Read real CSV and PDF files and fix what they miss. *Done along the way since 21 December*
