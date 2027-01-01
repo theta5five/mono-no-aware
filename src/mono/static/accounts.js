@@ -42,7 +42,7 @@ function life(a, from, to) {
   return h('div', { class: 'life', title: said }, h('div', { class: 'track', 'aria-hidden': 'true' }, bar), h('div', { class: 'sub' }, said))
 }
 
-export async function accountsView(app) {
+export async function accountsView(app, arg) {
   const [every, cover, moves] = await Promise.all([api('/accounts'), api('/coverage'), api('/accounts/moves')])
   const head = h('div', { class: 'head' }, h('h1', {}, 'Accounts'), h('span', { class: 'grow' }), h('button', { onclick: () => accountForm(app) }, 'Add an account'))
   if (!every.length) return [head, empty('No accounts yet', 'OFX and QFX files create their account for you. For other files, add the account here, then choose it on the document’s page.')]
@@ -95,6 +95,13 @@ export async function accountsView(app) {
   const kind = s => KINDS.findIndex(([, types]) => types.includes(s.lead.type)), chooser = pick(ORDERS, order)
   chooser.addEventListener('change', () => { order = chooser.value; app.redraw() })
   const place = sets.toSorted((x, y) => (order === 'kind' ? kind(x) - kind(y) : 0) || !x.open.length - !y.open.length || sorts[order](x, y)).flatMap(s => s.rows.map(r => r.a.id))
+  const wanted = arg?.papers
+  if (wanted) delete arg.papers                       // once, not at every redraw
+  if (wanted) setTimeout(() => {                      // from a statement that is missing: to this account's boxes
+    const el = document.getElementById(`papers-${wanted}`), folded = el?.closest('details')
+    if (folded) folded.open = true
+    el?.scrollIntoView({ block: 'start' })
+  }, 50)
   return [head,
     h('div', { class: 'sum' }, Object.entries(sums).map(([c, l]) => h('span', {}, 'All together ', amt(l.reduce((s, a) => s + a.estimate, 0), c, l.some(a => a.trust === 'estimate') ? 'guess' : l.some(a => a.trust !== 'confirmed') ? 'pencil' : 'ink'))), h('span', { class: 'grow' }), h('label', {}, 'Arrange by ', chooser)),
     order === 'kind' ? KINDS.map(([title], n) => part(title, sets.filter(s => kind(s) === n))) : part(null, sets),

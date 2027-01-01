@@ -1,5 +1,5 @@
 // Review: is the category right? New ones in a list, older ones in groups that share an answer, and whatever really needs a look.
-import { reminderPart } from './upkeep.js'
+import { papersPart, reminderPart } from './upkeep.js'
 import { amt, api, categoryBox, h, kindTag, pick, plain, post, table, trustOf, whyLine } from './lib.js'
 import { receiptTab } from './receipts.js'
 import { photosTab } from './albums.js'
@@ -61,7 +61,7 @@ function newTab(app, d) {
   const limit = state.shown.new || 200
   marks = []
   const rows = d.new.slice(0, limit).map(i => { const r = rowOf(app, i); marks.push(r); return r })
-  return [h('div', { class: 'head' }, state.source_id ? h('span', {}, `From ${state.source}. `, h('button', { class: 'link', onclick: () => { state.source_id = null; app.redraw() } }, 'Show all')) : h('span', { class: 'sub' }, `Since ${d.since}, newest first.`),
+  return [!state.source_id && app.status.sources > 0 && papersPart(app), h('div', { class: 'head' }, state.source_id ? h('span', {}, `From ${state.source}. `, h('button', { class: 'link', onclick: () => { state.source_id = null; app.redraw() } }, 'Show all')) : h('span', { class: 'sub' }, `Since ${d.since}, newest first.`),
       h('label', {}, h('input', { type: 'checkbox', checked: state.checked, onchange: e => { state.checked = e.target.checked; app.redraw() } }), ' Also show checked ones'), h('span', { class: 'grow' }),
       n > 1 && h('button', { title: 'Those without a category stay', onclick: () => app.act(all, `${n} checked`) }, bare.length ? `The ${n} with a category are right` : `All ${n} are right`)),
     d.new.length ? [checklist(['', 'Date', 'Who', 'Category', '>Amount'], rows), d.new.length > limit && h('button', { onclick: () => { state.shown.new = limit + 300; app.redraw() } }, `Show more (${d.new.length - limit} left)`),

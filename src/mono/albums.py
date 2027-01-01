@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import car, display, immich, text
+from . import car, display, immich, text, turned
 from .continuity import LIVE
 from .correlate import days_apart, similar
 from .db import Conflict, connect, insert, now, one, rows, transaction, update
@@ -23,6 +23,7 @@ from .prefs import prefs
 from .timeline import metres
 
 TOGETHER = 45 * 60                              # seconds between photos of one stop
+PAUSED = 10 * 60                                # seconds between two photos of one pump, the first taken when one tank was full
 BESIDE = 1000                                   # metres, when both say where they were taken
 SETTLING = 3600                                 # seconds Immich gets to read a new photo before the app tries by itself
 SLACK = 800                                     # kilometres a car may have gone beyond what is usual for it
@@ -157,6 +158,20 @@ def look(conn, settings, seconds=8, fresh=True):
                 found = ""
             read += 1
             conn.execute("UPDATE snap SET digits=? WHERE id=? AND digits IS NULL", (found, s["id"]))
+        for s in rows(conn, "SELECT * FROM snap WHERE text IS NOT NULL AND turned IS NULL AND said='' AND source_id IS NULL ORDER BY ts DESC"):
+            seen = shows(s, settings.date_order)
+            if not (seen["kind"] == "unclear" or (seen["kind"] == "receipt" and not seen["amount"] and not seen["comes_to"])):
+                continue
+            if time.monotonic() > until:
+                waits += 1
+                continue
+            good = lambda words: (x := shows(s | {"text": words, "digits": ""}, settings.date_order))["kind"] == "receipt" and x["amount"] and len(words.split()) >= 15
+            try:
+                words, degrees = turned.read(server.original(s["ref"], settings.max_upload_mb * 2**20), good)
+            except (immich.Refused, OSError, ValueError):
+                words, degrees = None, 0
+            read += 1
+            conn.execute("UPDATE snap SET turned=?, text=COALESCE(?, text), reader=CASE WHEN ? IS NULL THEN reader ELSE 'own' END WHERE id=? AND turned IS NULL", (degrees, words, words, s["id"]))
         note(conn, "looked", now()), note(conn, "problem", "")
         return {"read": read, "remaining": len(todo) - tried + waits}
     except (KeyError, TypeError, AttributeError) as e:
@@ -224,7 +239,7 @@ def shows(snap, order="MDY"):
     elif digits and not words.strip("\n .,£€$") or (digits and len(words.split()) < 5 and not labelled and any(len(n) in (4, 5) for n in digits)):
         out |= {"kind": "pump", "fuel": True}       # hardly any words, but a display with numbers. Which of them are the gallons is for the user to say
     elif (labelled or numbers) and (DASH.search(words) or len(words.split()) < 25):
-        out["kind"] = "dash"
+        out["kind"] = "dash" if labelled or any(n >= 1000 for n in numbers) else "unclear"
     return out
 
 
@@ -284,28 +299,58 @@ def fleet(conn):
 
 def _apart(a, b):
     """Seconds between two photos of one stop, or None when they can't be that."""
-    if a["ts"] is None or b["ts"] is None or abs(a["ts"] - b["ts"]) > TOGETHER:
+    if a["ts"] is None or b["ts"] is None:
         return None
-    if None not in (a["lat"], b["lat"]) and metres((a["lat"], a["lon"]), (b["lat"], b["lon"])) > BESIDE:
+    gap, placed = abs(a["ts"] - b["ts"]), None not in (a["lat"], b["lat"])
+    if not placed and a["taken"] and b["taken"]:       # without a place a photo doesn't know its time zone either, so go by the clock it shows
+        gap = abs((datetime.fromisoformat(a["taken"]) - datetime.fromisoformat(b["taken"])).total_seconds())
+    if gap > TOGETHER or (placed and metres((a["lat"], a["lon"]), (b["lat"], b["lon"])) > BESIDE):
         return None
-    return abs(a["ts"] - b["ts"])
+    return int(gap)
+
+
+def _same_sale(a, b):
+    """Two photos that show the same fill-up, however far apart they were taken: nobody pumps the same thousandth of a gallon twice in a day."""
+    x, y = a["shows"], b["shows"]
+    return bool(x["fuel"] and y["fuel"] and x["gallons"] and x["gallons"] == y["gallons"] and x["day"] == y["day"] and (not x["amount"] or not y["amount"] or x["amount"] == y["amount"]))
+
+
+def _miles(photo):
+    return next((n for n in photo["shows"]["odometer"] or photo["shows"]["numbers"] if n >= 1000), None)
+
+
+def _is(photo, kind):
+    photo["shows"] = photo["shows"] | {"kind": kind}
 
 
 def stops(photos):
     """Photos of one fill-up side by side: its receipt, the pump and the dash. Everything else stands alone."""
     groups = [[p] for p in photos if p["shows"]["kind"] == "receipt" or p["shows"]["kind"] == "pump"]
     heads = [g for g in groups if g[0]["shows"]["kind"] == "receipt" and g[0]["shows"]["fuel"]]
+    for g in heads[:]:
+        if first := next((h for h in heads if h is not g and h[0]["shows"]["kind"] == "receipt" and h[0]["id"] < g[0]["id"] and _same_sale(h[0], g[0])), None):
+            _is(g[0], "again")
+            first.append(g[0])
+            heads.remove(g), groups.remove(g)
+    for g in sorted((g for g in groups if g[0]["shows"]["kind"] == "pump"), key=lambda g: -g[0]["shows"]["gallons"] if g[0]["shows"]["gallons"] else 0):      # the most gallons first: that is where the pump ended
+        mine = g[0]["shows"]["gallons"]
+        end = mine and next((h for h in groups if h is not g and h[0]["shows"]["kind"] == "pump" and (h[0]["shows"]["gallons"] or 0) >= mine and (h[0]["shows"]["gallons"] > mine or h[0]["id"] < g[0]["id"])
+                             and (n := _apart(h[0], g[0])) is not None and n <= PAUSED and (h[0]["shows"]["gallons"] == mine or h[0]["taken"] > g[0]["taken"])), None)
+        if end:
+            _is(g[0], "again" if end[0]["shows"]["gallons"] == mine else "before")
+            end.append(g[0])
+            groups.remove(g)
     for g in [g for g in groups if g[0]["shows"]["kind"] == "pump"]:
         amount = g[0]["shows"]["amount"]
-        near = [(n, h) for h in heads if len(h) == 1 and (n := _apart(h[0], g[0])) is not None and (amount is None or amount in (h[0]["shows"]["amount"], h[0]["shows"]["for_fuel"]))]       # another amount is another fill-up
+        near = [(0 if _same_sale(h[0], g[0]) else n, h) for h in heads if not any(x["shows"]["kind"] == "pump" for x in h) and ((n := _apart(h[0], g[0])) is not None or _same_sale(h[0], g[0])) and (amount is None or amount in (h[0]["shows"]["amount"], h[0]["shows"]["for_fuel"]))]       # another amount is another fill-up
         if near:
-            min(near, key=lambda x: x[0])[1].append(g[0])
+            min(near, key=lambda x: x[0])[1].extend(g)
             groups.remove(g)
     fills = [g for g in groups if g[0]["shows"]["kind"] == "pump" or g[0]["shows"]["fuel"]]
     for kind in ("dash", "unclear"):
-        for p in [p for p in photos if p["shows"]["kind"] == kind]:
+        for p in sorted((p for p in photos if p["shows"]["kind"] == kind), key=lambda p: not p["shows"]["odometer"]):      # one that says it is the odometer goes first
             near = [(n, g) for g in fills if not any(x["shows"]["kind"] in ("dash", "unclear") for x in g) and (n := min((d for x in g if (d := _apart(x, p)) is not None), default=None)) is not None]
-            twin = next((g for g in groups if kind == "dash" and any(x["shows"]["kind"] == "dash" and x["shows"]["odometer"] and x["shows"]["odometer"][:1] == p["shows"]["odometer"][:1] and _apart(x, p) is not None for x in g)), None)
+            twin = next((g for g in groups if kind == "dash" and any(x["shows"]["kind"] == "dash" and _miles(x) == _miles(p) and _apart(x, p) is not None for x in g)), None)
             if twin:
                 p["shows"] = p["shows"] | {"kind": "again"}
                 twin.append(p)
@@ -339,7 +384,7 @@ def filled_for(conn, day, gallons, digits):
 
 def weigh(conn, group, cars, albums, currency):
     """One stop, what it says in all, which car, and every reason for and against."""
-    by = {k: next((p["shows"] for p in group if p["shows"]["kind"] == k), None) for k in ("receipt", "pump", "dash")}
+    by = {k: next((p["shows"] for p in group if p["shows"]["kind"] == k), None) for k in ("receipt", "pump", "before", "dash")}
     money = lambda cents: text.money(cents, currency)
     receipt, pump, dash = by["receipt"], by["pump"], by["dash"]
     matched, checks, say = False, [], lambda ok, text: checks.append({"ok": ok, "says": text})
@@ -363,6 +408,10 @@ def weigh(conn, group, cars, albums, currency):
     guessed = bool(pump and amount and not by_bank and not for_fuel and not receipt)
 
     # The money
+    rest = None
+    if by["before"] and gallons and (more := round(gallons - by["before"]["gallons"], 3)) > 0:
+        rest = {"gallons": more, "amount": round((for_fuel or amount) * more / gallons) if amount else None}
+        say(None, f"The pump showed {by['before']['gallons']:.3f} gallons first and {gallons:.3f} in the end. If the last {more:.3f} gallons" + (f", {money(rest['amount'])}," if rest["amount"] else "") + " went into a can, say what they count as.")
     solid = bool(for_fuel or (receipt and receipt["adds_up"]))          # the amount is backed by something other than itself
     if for_fuel:
         say(True, f"Gallons times the price per gallon is {money(for_fuel)}" + ("." if for_fuel == amount else f", part of the {money(amount)} paid."))
@@ -404,6 +453,8 @@ def weigh(conn, group, cars, albums, currency):
         alike = bool(receipt) and similar(best["merchant"], receipt["merchant"]) >= .6
         matched = alike or (fuel and best["category"] == "Fuel")
         say(True if matched else None, f"{money(amount)} was paid to {best['merchant'][:40]} on {best['date']}." + ("" if matched or not receipt else f" The receipt says {receipt['merchant'][:40]}."))
+        if matched and not alike and receipt:
+            receipt["merchant"] = best["merchant"][:80]         # what stands first on the paper isn't always the shop, and the bank knows its name
         if best["has_receipt"]:
             say(None, "That payment has a receipt already. This may be the same one.")
     elif amount:
@@ -451,14 +502,16 @@ def weigh(conn, group, cars, albums, currency):
     if unclear and len(group) > 1:
         say(None, "A photo taken with it couldn’t be read. If it is the dash, type in the miles.")
     if fuel and len(group) > 1:
-        minutes = (max(p["ts"] for p in group) - min(p["ts"] for p in group)) // 60
+        minutes = max((_apart(a, b) or 0 for a in group for b in group)) // 60
+        if any(_apart(group[0], p) is None for p in group):
+            say(True, "The receipt was photographed apart from the pump, but shows the same gallons on the same day.")
         say(None if unclear or not dash else True, f"{len(group)} photos taken " + (f"within {minutes} minutes of each other." if minutes > 1 else "right after each other."))
 
     car_sure = bool(dash) and len(fit) == 1 and bool(backed)
-    good = (solid and not guessed and bool(gallons) and (not pump or pump["pointed"] or bool(receipt)) and car_sure) if main and fuel else (matched and not hints) if main else car_sure
+    good = (solid and not guessed and not rest and bool(gallons) and (not pump or pump["pointed"] or bool(receipt)) and car_sure) if main and fuel else (matched and not hints) if main else car_sure
     categories = {albums[i]["category"] for i in mine if albums[i]["category"]}
     return {"key": "-".join(str(p["id"]) for p in group), "what": "fuel" if main and fuel else "receipt" if main else "dash" if dash else "unclear", "state": "against" if any(c["ok"] is False for c in checks) else "good" if good else "look", "checks": checks,
-            "day": day, "amount": amount, "for_fuel": for_fuel, "back": bool(receipt and receipt.get("back")), "merchant": receipt and receipt["merchant"], "gallons": gallons, "odometer": odometer, "asset_id": chosen, "category": categories.pop() if receipt and len(categories) == 1 else None, "payment": paid[0] if paid else None,
+            "day": day, "amount": amount, "for_fuel": for_fuel, "back": bool(receipt and receipt.get("back")), "merchant": receipt and receipt["merchant"], "gallons": gallons, "rest": rest, "odometer": odometer, "asset_id": chosen, "category": categories.pop() if receipt and len(categories) == 1 else None, "payment": paid[0] if paid else None,
             "albums": sorted({albums[i]["name"] for i in mine}), "photos": [{"id": p["id"], "name": p["name"], "taken": p["taken"], "kind": p["shows"]["kind"]} for p in group]}
 
 
@@ -470,5 +523,12 @@ def overview(conn, settings):
     photos = [s | {"shows": shows(s, settings.date_order), "albums": inside.get(s["id"], [])} for s in rows(conn, "SELECT * FROM snap WHERE source_id IS NULL AND said='' AND text IS NOT NULL ORDER BY ts, id")]
     cars = fleet(conn)
     found = [weigh(conn, g, cars, albums, settings.currency) for g in stops(photos)]
+    by_payment = {}
+    for s in found:
+        if s["payment"]:
+            by_payment.setdefault(s["payment"]["id"], []).append(s)
+    for s in (s for same in by_payment.values() if len(same) > 1 for s in same):
+        s["checks"].append({"ok": None, "says": "Another stop here goes by the same payment. Only one of them can be right."})
+        s["state"] = "look" if s["state"] == "good" else s["state"]
     return {"stops": sorted(found, key=lambda g: (g["day"], g["key"]), reverse=True), "cars": [{k: c[k] for k in ("id", "name", "distance_unit")} for c in cars], "connected": bool(immich.saved(settings)),
             "unread": one(conn, "SELECT COUNT(*) n FROM snap WHERE text IS NULL AND said=''")["n"], "problem": connected(conn, settings)["problem"], "albums": len(albums)}

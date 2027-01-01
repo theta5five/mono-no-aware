@@ -1,7 +1,7 @@
 // Photos from Immich albums: what each stop shows, the reasons for and against, and taking it in. And the connection, in Settings.
 import { api, ask, categorySelect, field, fromCents, h, pick, plain, post, sub, table, toast, toCents, today } from './lib.js'
 
-const SHOWS = { receipt: 'Receipt', pump: 'Gas pump', dash: 'Odometer', again: 'The same again', unclear: 'Not clear' }
+const SHOWS = { receipt: 'Receipt', pump: 'Gas pump', before: 'Pump, earlier', dash: 'Odometer', again: 'The same again', unclear: 'Not clear' }
 const STATE = { good: ['goodtext', 'Everything agrees'], look: ['sub', 'Look it over'], against: ['warn', 'Something doesn’t fit'] }
 const WHAT = { fuel: 'Fill-up', receipt: 'Receipt', dash: 'Odometer', unclear: 'A photo nothing was read from' }
 const picture = (id, big) => `/api/albums/photos/${id}/picture${big ? '?big=true' : ''}`
@@ -46,14 +46,14 @@ function takeForm(app, d, s) {
   const cur = app.status.currency, kinds = Object.entries({ ...SHOWS, again: 'The same again, drop it', unclear: 'Leave this one out' }).map(([id, name]) => ({ id, name }))
   const says = s.photos.map(p => [p, pick(kinds, p.kind)]), unit = () => d.cars.find(c => c.id === +f.car.value)?.distance_unit || 'mi'
   const f = { day: input(s.day, { type: 'date', required: true, max: today() }), shop: input(s.merchant, { maxlength: 80 }), amount: input(s.amount ? fromCents(s.amount) : '', { inputmode: 'decimal', placeholder: '0.00' }), gallons: input(s.gallons, { inputmode: 'decimal' }), miles: input(s.odometer, { inputmode: 'numeric' }),
-    car: pick(d.cars, s.asset_id, 'No car'), full: h('input', { type: 'checkbox', checked: true }), cat: categorySelect(app, s.category, 'As it is') }
-  const row = (...x) => h('div', { class: 'fields' }, field(...x)), parts = { shop: row('Shop', 'k-s', f.shop), amount: row('Paid', 'k-p', f.amount), cat: row('Category', 'k-c', f.cat), car: row('Car', 'k-a', f.car), gallons: row('Gallons', 'k-g', f.gallons), full: h('p', {}, h('label', {}, f.full, ' Filled to the top')), miles: row('Odometer', 'k-o', f.miles) }
+    car: pick(d.cars, s.asset_id, 'No car'), full: h('input', { type: 'checkbox', checked: true }), other: input(s.rest?.gallons, { inputmode: 'decimal', placeholder: 'none' }), otherCat: categorySelect(app, null, 'Choose what it counts as'), cat: categorySelect(app, s.category, 'As it is') }
+  const row = (...x) => h('div', { class: 'fields' }, field(...x)), parts = { shop: row('Shop', 'k-s', f.shop), amount: row('Paid', 'k-p', f.amount), cat: row('Category', 'k-c', f.cat), car: row('Car', 'k-a', f.car), gallons: row('Gallons', 'k-g', f.gallons), other: row('Gallons of these not for the car', 'k-og', f.other), otherCat: row('They count as', 'k-oc', f.otherCat), full: h('p', {}, h('label', {}, f.full, ' Filled to the top')), miles: row('Odometer', 'k-o', f.miles) }
   const show = () => {
     const has = new Set(says.map(([, x]) => x.value)), car = !!f.car.value
     parts.shop.hidden = parts.cat.hidden = !has.has('receipt'); parts.amount.hidden = !has.has('receipt') && !has.has('pump')
-    parts.gallons.hidden = parts.full.hidden = !car || !(has.has('receipt') || has.has('pump')); parts.miles.hidden = !car
+    parts.gallons.hidden = parts.full.hidden = parts.other.hidden = !car || !(has.has('receipt') || has.has('pump')); parts.otherCat.hidden = parts.other.hidden || !f.other.value.trim(); parts.miles.hidden = !car
   }
-  says.forEach(([p, x]) => { x.setAttribute('aria-label', `What ${p.name} shows`); x.onchange = show }); f.car.onchange = show
+  says.forEach(([p, x]) => { x.setAttribute('aria-label', `What ${p.name} shows`); x.onchange = show }); f.car.onchange = f.other.oninput = show
   show()
   ask(`${WHAT[s.what]}, ${s.day}`, [h('div', { class: 'stoppics large' }, says.map(([p, x]) => h('div', {}, h('a', { href: picture(p.id, true), target: '_blank', title: 'Open it beside this' }, h('img', { src: picture(p.id, true), alt: SHOWS[p.kind] })), x))),
     s.checks.filter(c => c.ok === false).map(c => h('p', { class: 'warn' }, c.says)), row('Date', 'k-d', f.day), Object.values(parts), h('p', { class: 'sub' }, 'Check each number against the picture. The photos are copied into the app; Immich keeps its own.')], 'Take it in', async () => {
@@ -61,7 +61,9 @@ function takeForm(app, d, s) {
     for (const [p, x] of says) { if (['unclear', 'again'].includes(x.value)) continue; if (got[x.value]) throw new Error(`Two photos are marked as ${SHOWS[x.value].toLowerCase()}. Leave one out.`); got[x.value] = p.id }
     const amount = shown('amount') && f.amount.value.trim() ? toCents(f.amount.value) : null
     if (shown('amount') && f.amount.value.trim() && !(amount > 0)) throw new Error('Write the amount like 20.00.')
-    await post('/albums/take', { ...got, again, day: f.day.value, asset_id: +f.car.value || null, amount, for_fuel: amount === s.amount ? s.for_fuel : null, back: s.back, merchant: shown('shop') ? f.shop.value.trim() : '', gallons: shown('gallons') && f.gallons.value.trim() ? number(f.gallons.value, 'the gallons') : null,
+    const other = shown('other') && f.other.value.trim() ? number(f.other.value, 'the gallons not for the car') : null
+    if (other && !f.otherCat.value) throw new Error('Choose what the gas not for the car counts as, or leave its gallons empty.')
+    await post('/albums/take', { ...got, again, other_gallons: other, other_category: other ? f.otherCat.value : null, payment: s.payment?.id ?? null, day: f.day.value, asset_id: +f.car.value || null, amount, for_fuel: amount === s.amount ? s.for_fuel : null, back: s.back, merchant: shown('shop') ? f.shop.value.trim() : '', gallons: shown('gallons') && f.gallons.value.trim() ? number(f.gallons.value, 'the gallons') : null,
       whole: f.full.checked, odometer: shown('miles') && f.miles.value.trim() ? number(f.miles.value, 'the odometer') : null, category: shown('cat') && f.cat.value ? f.cat.value : null })
     await app.refresh(); toast('Taken in')
   })

@@ -5,8 +5,10 @@ from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 
 from . import albums, immich, ledger
+from .continuity import LIVE
 from .db import Conflict, decide, insert, now, one, rows
 from .ingest import ingest, reread
+from .review import divide_in, hand_split
 
 DAY = r"^\d{4}-\d{2}-\d{2}$"
 
@@ -29,6 +31,7 @@ class Taken(BaseModel):
     """What the user says a stop's photos show. Every figure was in front of them, with the pictures."""
     receipt: int | None = None                  # which photo is what
     pump: int | None = None
+    before: int | None = None                   # the same pump a moment earlier, when the car was full
     dash: int | None = None
     again: list[int] = Field([], max_length=20)      # the same picture once more, which needn't come along
     day: str = Field(pattern=DAY)
@@ -38,6 +41,9 @@ class Taken(BaseModel):
     back: bool = False
     merchant: str = Field("", max_length=80)
     gallons: float | None = Field(None, gt=0, lt=500)
+    other_gallons: float | None = Field(None, gt=0, lt=500)      # of the gallons, what went into something other than the car
+    other_category: str | None = Field(None, max_length=60)
+    payment: int | None = None                  # which payment the stop goes by
     whole: bool = True
     odometer: float | None = Field(None, gt=0, lt=10_000_000)
     category: str | None = Field(None, max_length=60)
@@ -131,7 +137,7 @@ def add(app, Db, settings, real_day):
     # What becomes of a photo
     @app.post("/api/albums/take")
     def take(body: Taken, conn=Db):
-        parts = {k: getattr(body, k) for k in ("receipt", "pump", "dash") if getattr(body, k)}
+        parts = {k: getattr(body, k) for k in ("receipt", "pump", "before", "dash") if getattr(body, k)}
         if not parts or len(set(parts.values())) < len(parts):
             raise Conflict("Say what each photo shows first.")
         snaps, day = {k: known(conn, "snap", i) for k, i in parts.items()}, real_day(body.day)
@@ -152,6 +158,22 @@ def add(app, Db, settings, real_day):
             raise Conflict("Write the miles on the dash.")
         if car and "dash" in parts and not body.odometer:
             raise Conflict("Write the miles on the dash, or say that photo is something else.")
+        split = None
+        if body.other_gallons:
+            if not (car and body.gallons and body.amount) or body.back:
+                raise Conflict("Write the car, the amount and all the gallons, to take a part of them out.")
+            if body.other_gallons >= body.gallons:
+                raise Conflict("That is as much as all the gallons. Write only what didn't go into the car.")
+            if not body.other_category or not one(conn, "SELECT id FROM category WHERE name=?", body.other_category):
+                raise Conflict("Say what the rest counts as.")
+            split = round((body.for_fuel or body.amount) * body.other_gallons / body.gallons)
+            if not split:
+                raise Conflict("That part is too small to cost anything.")
+            paid = one(conn, f"SELECT i.* FROM item i WHERE i.id=? AND i.amount=? AND {LIVE}", body.payment, -body.amount)
+            if not paid and "receipt" not in parts:
+                raise Conflict("A part can only be taken out once the payment is here. Add its statement first, or take it in as it is.")
+            if paid and hand_split(conn, paid["id"]):
+                raise Conflict("You divided that payment already. Take that away first.")
         server, ids = immich.connect(settings), {}
         files = {k: server.original(s["ref"], settings.max_upload_mb * 2**20) for k, s in snaps.items()}      # all of them first, so nothing is left half done when one can't be had
         for k, s in snaps.items():
@@ -165,11 +187,15 @@ def add(app, Db, settings, real_day):
                 insert(conn, "correction", source_id=ids[k], data=json.dumps({"receipt": True, **said}), at=now())
                 reread(conn, settings, ids[k])
         item = one(conn, "SELECT i.* FROM record r JOIN link l ON l.record_id=r.id JOIN item i ON i.id=l.item_id WHERE r.source_id=? AND l.status!='rejected' AND i.status IN ('confirmed','unconfirmed') ORDER BY r.id LIMIT 1", ids["receipt"]) if "receipt" in ids else None
+        if split:
+            item = item or paid
+            if not item or item["amount"] != -body.amount or hand_split(conn, item["id"]):
+                raise Conflict("The payment couldn't be divided. Its amount is another, or you divided it already.")
         unit = ledger.KM[car["distance_unit"]] if car else 1
         with decide(conn, "add", f"Took in {len(ids)} photo{'s' if len(ids) > 1 else ''} from Immich: {body.merchant.strip() or (car and car['name'])}") as d:
             main = ids.get("receipt") or ids.get("pump")
             if car and body.gallons:
-                d.insert("fill", asset_id=car["id"], at=day, gallons=body.gallons, amount=body.for_fuel or body.amount, whole=int(body.whole), odometer_km=body.odometer and body.odometer * unit,
+                d.insert("fill", asset_id=car["id"], at=day, gallons=round(body.gallons - (body.other_gallons or 0), 3), amount=(body.for_fuel or body.amount) - split if split else body.for_fuel or body.amount, whole=int(body.whole), odometer_km=body.odometer and body.odometer * unit,
                          item_id=item and item["id"], source_id=main or ids.get("dash"), dash_id=ids.get("dash"), created_at=now())
             elif car and body.odometer:
                 d.insert("reading", asset_id=car["id"], source_id=ids.get("dash") or main, at=day, metric="odometer_km", value=body.odometer * unit, status="confirmed")
@@ -186,6 +212,9 @@ def add(app, Db, settings, real_day):
                     changes |= {"category": body.category, "basis": _by_user(item["basis"])}
                 if changes:
                     d.update("item", item["id"], **changes)
+            if split:
+                divide_in(conn, d, item, [{"description": f"Gas for {car['name']}, {body.gallons - body.other_gallons:.3f} gallons", "amount": split - (body.for_fuel or body.amount), "category": "Fuel"},
+                                          {"description": f"Gas, {body.other_gallons:.3f} gallons not for {car['name']}", "amount": -split, "category": body.other_category}])
         return {"decision_id": d.id, "item_id": item and item["id"], "sources": ids}
 
     @app.post("/api/albums/leave")

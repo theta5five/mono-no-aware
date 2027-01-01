@@ -32,25 +32,31 @@ def hand_split(conn, item_id):
 def divide(conn, item_id, parts):
     """The user says what one amount was made up of. An empty list takes the division away again."""
     item = get_item(conn, item_id)
+    said = f"You divided {item['merchant']} into {len(parts)} parts"
+    with decide(conn, "edit", said if parts else f"Took the division of {item['merchant']} away") as d:
+        divide_in(conn, d, item, parts)
+
+
+def divide_in(conn, d, item, parts):
+    """The same as part of a larger decision."""
+    item_id, said = item["id"], f"You divided {item['merchant']} into {len(parts)} parts"
     if item["status"] in ("merged", "rejected"):
         raise Conflict("This item is no longer in use.")
     if any(p["amount"] * item["amount"] <= 0 for p in parts) or abs(sum(p["amount"] for p in parts)) > abs(item["amount"]):
         raise Conflict("The parts have to go the same way as the whole, and can't add up to more.")
-    said = f"You divided {item['merchant']} into {len(parts)} parts"
-    with decide(conn, "edit", said if parts else f"Took the division of {item['merchant']} away") as d:
-        if old := hand_split(conn, item_id):
-            d.update("link", old["link_id"], status="rejected", reason="You divided it again")
-        if not parts:
-            return
-        stamp = now()
-        source_id = d.insert("source", sha256=hashlib.sha256(f"{said}|{stamp}|{secrets.token_hex(8)}".encode()).hexdigest(), name="Typed by you", mime="text/plain", kind="typed", path="", kept=0,
-                             size=len(said), added_at=stamp, occurred_at=item["date"], text=said)
-        run = d.insert("analysis", source_id=source_id, reader="you", version=1, ran_at=stamp, status="read")
-        data = {k: item[k] for k in ("date", "amount", "merchant", "currency", "account_id", "asset_id")}
-        record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1, "split": 1}), data=json.dumps(data))
-        d.insert("link", item_id=item_id, record_id=record_id, status="confirmed", reason="You divided it")
-        for n, p in enumerate(parts, start=1):
-            d.insert("line", record_id=record_id, ordinal=n, description=p["description"] or p["category"], amount=p["amount"], category=p["category"], status="confirmed")
+    if old := hand_split(conn, item_id):
+        d.update("link", old["link_id"], status="rejected", reason="You divided it again")
+    if not parts:
+        return
+    stamp = now()
+    source_id = d.insert("source", sha256=hashlib.sha256(f"{said}|{stamp}|{secrets.token_hex(8)}".encode()).hexdigest(), name="Typed by you", mime="text/plain", kind="typed", path="", kept=0,
+                         size=len(said), added_at=stamp, occurred_at=item["date"], text=said)
+    run = d.insert("analysis", source_id=source_id, reader="you", version=1, ran_at=stamp, status="read")
+    data = {k: item[k] for k in ("date", "amount", "merchant", "currency", "account_id", "asset_id")}
+    record_id = d.insert("record", source_id=source_id, analysis_id=run, role="typed", locator=json.dumps({"line": 1, "split": 1}), data=json.dumps(data))
+    d.insert("link", item_id=item_id, record_id=record_id, status="confirmed", reason="You divided it")
+    for n, p in enumerate(parts, start=1):
+        d.insert("line", record_id=record_id, ordinal=n, description=p["description"] or p["category"], amount=p["amount"], category=p["category"], status="confirmed")
 
 
 def lines_for(conn, item_id):

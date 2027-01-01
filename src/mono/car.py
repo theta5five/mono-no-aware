@@ -28,6 +28,15 @@ def mine(conn, asset):
             (i["asset_id"] == asset["id"] or (i["asset_id"] is None and i["category"] in takes and i["date"] >= (asset["since"] or "")))]
 
 
+def _own_part(conn, asset, items):
+    """Where the user divided a payment, only the parts that are the car's: gas for the mower isn't."""
+    hand = {r["item_id"] for r in rows(conn, "SELECT l.item_id FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' AND json_extract(r.locator,'$.split')=1")}
+    from .review import lines_for
+    takes = {c for c in asset["takes"].split("|") if c}
+    others = lambda i: sum(n["amount"] for n in lines_for(conn, i["id"]) if n["category"] and n["category"] != i["category"] and n["category"] not in takes)
+    return [i | {"amount": i["amount"] - others(i)} if i["id"] in hand else i for i in items]
+
+
 def loan(conn, account_id):
     """Every payment split into principal, interest and other charges, and whether it all adds up to the statements.
 
@@ -196,7 +205,7 @@ def _at(seen, day):
 
 def overview(conn, asset, today=None):
     today = today or date.today().isoformat()
-    items = [i for i in mine(conn, asset) if i["amount"] and i["kind"] != "income"]
+    items = [i for i in _own_part(conn, asset, mine(conn, asset)) if i["amount"] and i["kind"] != "income"]
     loans = [loan(conn, a["id"]) for a in rows(conn, "SELECT id FROM account WHERE asset_id=? ORDER BY id", asset["id"])]
     every = lambda l: l["payments"] + (l["before"] or {"payments": []})["payments"]
     known, costs = {p["id"] for l in loans for p in every(l)} - {None}, []

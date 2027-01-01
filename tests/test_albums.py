@@ -363,3 +363,112 @@ def test_a_receipt_without_a_total_does_not_take_the_savings_for_it(linked, fake
     bank(linked, checking, ("03/06/2025", "PLUM STRINGS MILLTOWN", "-66.65"))
     (stop,) = look(linked)
     assert stop["amount"] == 6665 and stop["payment"]
+
+
+CAN = [("This Sale\n8.000\nGallons", "15:00"), ("This Sale\n10.000\nGallons", "15:01")]
+
+
+def fill_with_can(app, fake, cars, checking, paid=True):
+    if paid:
+        bank(app, checking, ("03/05/2025", "HILLTOP FUEL", "-34.59"))
+        app.ok("/api/check", {"ids": [i["id"] for i in app.items()], "category": "Fuel"})
+    album = fake.album("Civic")
+    use(app, album, asset_id=cars["Civic"])
+    fake.photo(album, "ODO\n45,120mi", "2025-03-05T14:58:00")
+    for text, at in CAN:
+        fake.photo(album, text, f"2025-03-05T{at}:00")
+    (stop,) = look(app)
+    return stop
+
+
+def taken(stop, **more):
+    return {p["kind"]: p["id"] for p in stop["photos"]} | {"day": stop["day"], "asset_id": stop["asset_id"], "gallons": stop["gallons"], "amount": stop["amount"], "odometer": stop["odometer"], "payment": stop["payment"] and stop["payment"]["id"]} | more
+
+
+def test_gas_for_a_can_is_taken_out_of_the_cars(linked, fake, cars, checking):
+    stop = fill_with_can(linked, fake, cars, checking)
+    assert sorted(p["kind"] for p in stop["photos"]) == ["before", "dash", "pump"] and stop["rest"] == {"gallons": 2.0, "amount": 692} and stop["state"] == "look" and "went into a can" in says(stop, None)
+    assert linked.post("/api/albums/take", json=taken(stop, other_gallons=2.0)).status_code == 409                                     # what is it then?
+    assert linked.post("/api/albums/take", json=taken(stop, other_gallons=10.0, other_category="Garden and yard")).status_code == 409
+    done = linked.ok("/api/albums/take", taken(stop, other_gallons=2.0, other_category="Garden and yard"))
+    by = {r["category"]: r["total"] for r in linked.get("/api/ledger?level=category&start=2025-03-01&end=2025-03-31").json()["rows"]}
+    assert by == {"Fuel": -2767, "Garden and yard": -692}
+    assert linked.get("/api/reminders").status_code == 200                                     # what the user typed is no statement to look for
+    civic = next(c for c in linked.get("/api/cars").json()["cars"] if c["name"] == "Civic")
+    assert [(f["gallons"], f["amount"], bool(f["item"])) for f in civic["fills"]] == [(8.0, 2767, True)] and civic["sums"] == {"Fuel": 2767} and not civic["alone"]["count"]
+    linked.ok(f"/api/decisions/{done['decision_id']}/undo")
+    by = {r["category"]: r["total"] for r in linked.get("/api/ledger?level=category&start=2025-03-01&end=2025-03-31").json()["rows"]}
+    assert by == {"Fuel": -3459} and len(look(linked)) == 1
+
+
+def test_a_can_waits_for_the_payment_but_the_fill_up_need_not(linked, fake, cars, checking):
+    stop = fill_with_can(linked, fake, cars, checking, paid=False)
+    refused = linked.post("/api/albums/take", json=taken(stop, amount=3459, other_gallons=2.0, other_category="Garden and yard"))
+    assert refused.status_code == 409 and "payment is here" in refused.json()["detail"]
+    linked.ok("/api/albums/take", taken(stop, amount=3459))
+
+
+def test_the_same_pump_twice_is_no_can(linked, fake, cars):
+    album = fake.album("Civic")
+    use(linked, album)
+    for minute in ("00", "01"):
+        fake.photo(album, "This Sale\n10.000\nGallons", f"2025-03-05T15:{minute}:00")
+    fake.photo(album, "This Sale\n12.000\nGallons", "2025-03-05T15:30:00")                       # too late to be the same sale
+    later, one = look(linked)
+    assert {len(later["photos"]), len(one["photos"])} == {1, 2} and not later["rest"] and not one["rest"]
+    assert "again" in [p["kind"] for s in (later, one) for p in s["photos"]]
+
+
+def test_a_receipt_photographed_later_joins_its_fill_up(linked, fake, cars, checking):
+    bank(linked, checking, ("03/05/2025", "HILLTOP FUEL", "-34.59"))
+    album = fake.album("Civic")
+    use(linked, album, asset_id=cars["Civic"])
+    fake.photo(album, "ODO\n45,120mi", "2025-03-05T14:58:00")
+    fake.photo(album, "This Sale\n10.000\nGallons", "2025-03-05T15:00:00")
+    fake.photo(album, RECEIPT, "2025-03-05T17:30:00", place=(40.3, -75.0))
+    fake.photo(album, RECEIPT, "2025-03-05T17:31:00", place=(40.3, -75.0))
+    (stop,) = look(linked)
+    assert sorted(p["kind"] for p in stop["photos"]) == ["again", "dash", "pump", "receipt"] and stop["state"] == "good" and "photographed apart" in says(stop, True)
+
+
+def test_one_payment_for_two_stops_is_said(linked, fake, cars, checking):
+    bank(linked, checking, ("03/05/2025", "HILLTOP FUEL", "-34.59"))
+    linked.ok("/api/check", {"ids": [i["id"] for i in linked.items()], "category": "Fuel"})
+    album = fake.album("Civic")
+    use(linked, album, asset_id=cars["Civic"])
+    for hour, gallons in (("09", "10.000"), ("15", "9.000")):
+        fake.photo(album, f"This Sale\n{gallons}\nGallons", f"2025-03-05T{hour}:00:00")
+        fake.photo(album, "ODO\n45,120mi", f"2025-03-05T{hour}:01:00")
+    both = look(linked)
+    assert [s["state"] for s in both] == ["look", "look"] and all("same payment" in says(s, None) for s in both)
+
+
+def test_a_receipt_on_its_side_is_turned(linked, fake, checking):
+    import shutil
+    from PIL import ImageDraw, ImageFont
+    if not shutil.which("tesseract"):
+        pytest.skip("Tesseract isn't here")
+    page = Image.new("RGB", (900, 1300), "#f4f2ec")
+    ImageDraw.Draw(page).multiline_text((60, 60), RECEIPT, fill="#222222", font=ImageFont.load_default(60), spacing=40)
+    dark = Image.new("RGB", (2400, 1800), "#0c0c0c")
+    dark.paste(page.rotate(90, expand=True), (500, 400))
+    out = io.BytesIO()
+    dark.save(out, "JPEG", quality=92)
+    album = fake.album("Receipts")
+    use(linked, album)
+    for file in (out.getvalue(), None):
+        ref = fake.photo(album, "62:60\n#\ndund  1", "2025-03-05T15:00:00" if file else "2025-03-09T15:00:00")
+        if file:
+            fake.photos[ref]["file"] = file
+    other, receipt = look(linked)
+    assert (receipt["what"], receipt["amount"], receipt["day"]) == ("fuel", 3459, "2025-03-05") and other["what"] == "unclear"
+
+
+def test_a_photo_without_a_place_goes_by_its_clock(linked, fake, cars):
+    album = fake.album("Civic")
+    use(linked, album)
+    fake.photo(album, "ODO\n45,120mi", "2025-03-05T15:00:00")
+    alone = fake.photo(album, "ODO\n45,120mi", "2025-03-05T15:00:06", place=None)
+    fake.photos[alone]["about"]["fileCreatedAt"] = "2025-03-05T15:00:06Z"                           # five hours off
+    (stop,) = look(linked)
+    assert len(stop["photos"]) == 2

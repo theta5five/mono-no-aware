@@ -189,3 +189,34 @@ def test_an_upgrade_adds_only_the_new_reading_rule_and_keeps_renamed_ones(tmp_pa
     names = [r[0] for r in conn.execute("SELECT name FROM reading_rule ORDER BY position")]
     assert names[:2] == ["Rows in summaries, fee lists and year-to-date tables", "My opening lines"] and len(names) == before + 1
     assert list((tmp_path / "b").iterdir())
+
+
+def test_statements_that_should_be_out_by_now_wait_in_review(app, pdf, checking):
+    for month in (1, 2, 4):
+        app.send_file(f"s{month}.pdf", pdf(statement(month, "0.10", 90)), account_id=checking)
+    papers = app.get("/api/reminders").json()["papers"]["now"]
+    due, gap = next(x for x in papers if x["kind"] == "due"), next(x for x in papers if x["kind"] == "gaps")
+    assert due["account_ids"] == [checking] and due["count"] >= 1 and (gap["count"], "Mar 2026" in gap["says"]) == (1, True)
+    app.ok("/api/reminders/later", {"key": due["key"], "days": None})
+    d = app.get("/api/reminders").json()
+    assert [x["kind"] for x in d["papers"]["now"]] == ["gaps"] and [x["key"] for x in d["papers"]["quiet"]] == [due["key"]]
+    assert not [x for x in d["now"] if x["kind"] == "papers"], "one list, not two"
+    app.put(f"/api/accounts/{checking}/closed", json={"on": "2026-04-28"}).raise_for_status()
+    d = app.get("/api/reminders").json()["papers"]
+    assert not [x for x in d["now"] + d["quiet"] if x["kind"] == "due"], "a closed account sends no more"
+
+
+@pytest.mark.parametrize("closings, today, expected", [
+    (["2026-10-31", "2026-11-30"], "2026-12-30", []),
+    (["2026-10-31", "2026-11-30"], "2026-12-31", ["2026-12-31"]),
+    (["2026-09-30", "2026-10-30", "2026-11-30"], "2027-01-31", ["2026-12-31", "2027-01-31"]),      # the last working day is the end of the month too
+    (["2026-09-07", "2026-10-05", "2026-11-05", "2026-12-06"], "2027-01-06", []),                 # it was the 7th once, so not late yet
+    (["2026-09-07", "2026-10-05", "2026-11-05", "2026-12-06"], "2027-01-07", ["2027-01-06"]),
+    (["2026-12-31"], "2027-02-28", ["2027-01-31", "2027-02-28"]),
+    (["2026-11-02", "2026-12-01"], "2027-01-02", ["2027-01-01"])])
+def test_when_the_next_statement_should_be_out(closings, today, expected):
+    from datetime import date
+
+    from mono.coverage import _next
+    assert [d.isoformat() for d in _next([date.fromisoformat(c) for c in closings], "month", date.fromisoformat(today))] == expected
+    assert _next([date(2026, 9, 30)], "quarter", date(2026, 12, 31)) == [date(2026, 12, 31)] and _next([date(2025, 12, 31)], "year", date(2026, 12, 30)) == []

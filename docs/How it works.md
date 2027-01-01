@@ -69,7 +69,7 @@ Its other totals, the statements before and after, and other documents may be un
 
 ## Review
 
-- **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides.
+- **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides. Above them are the statements to add: those that should be out by now and aren't here, going by the days each account's statements closed on before. One is expected once the latest of its usual days has passed, and the line goes away when its statement is added. Gaps between older statements are folded below. Each can be put off; "Not this one" hides it until the next statement is due. An account marked closed expects none after that day.
 - **Older**: everything before that, in groups with the same name, direction and category. One answer settles a group; "Show each" lets you treat some differently.
 - **Transfers**: older pairs, grouped by the accounts they went between.
 - **Receipts**: which purchases have one and which should, see Receipts and purchases below.
@@ -244,6 +244,9 @@ Immich keeps the phone's photos. The app can look through albums you choose ther
 - **A pump's amount** is often missed, because its digits are made of separate bars. The app then tries to make them out itself, and looks for the one gas payment from that day that comes to a sensible price per gallon. It says which of the two it went by. When neither settles it, the amount stays empty for you to type in.
 - **The dash** also shows a speed scale, a range and a trip. The number with "mi" or "km" behind it is the odometer. The same picture taken twice counts once.
 - **A receipt without a total** says what its lines come to. The amount is filled in only when a payment to that shop fits.
+- **A receipt photographed sideways** is turned and read again. It joins its fill-up even when photographed hours later, if it shows the same gallons on the same day.
+- **Gas for a can**: when one pump was photographed twice, the first time with fewer gallons, the app offers the difference as gas that didn't go into the car. You say what it counts as, such as Garden and yard. The payment is then divided, and only the car's part counts for its costs and miles per gallon. You can also write such a part yourself. The payment has to be here first.
+- **Two stops with one payment** are both marked, as only one of them can be right.
 - **Nothing is recorded until you take it in**, under Review > Photos. Then the photos are copied into the app as documents, and the fill-up, reading or receipt is added. This can be undone, except that the copied documents stay. "Not for this app" leaves a photo in Immich.
 - New photos are looked for every half hour while the app runs, or with "Look now". The text comes from Immich's own reading. If that finds none, the app tries once itself. If Immich is off, everything else goes on working.
 
@@ -439,7 +442,7 @@ Prices and tax leads to one page per year: pay and what was taken off it, intere
 
 ## Reminders
 
-"Worth knowing" at the top of Review names a bill or pay that didn't come, statements that are missing, backups that failed or stopped, and yearly figures in the app that have grown old: IRS limits, Social Security, typical prices, sales tax rates and consumer prices. Put one off for two weeks or for good; it returns only when something new happened. A payment counts as not come only when your bank's file reaches past its day, and for 60 days.
+"Worth knowing" at the top of Review names a bill or pay that didn't come, backups that failed or stopped, and yearly figures in the app that have grown old: IRS limits, Social Security, typical prices, sales tax rates and consumer prices. Statements that are missing have their own list in Review, New. Put one off for two weeks or for good; it returns only when something new happened. A payment counts as not come only when your bank's file reaches past its day, and for 60 days.
 
 ## Copies and going back
 

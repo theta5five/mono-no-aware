@@ -2,7 +2,8 @@
 
 Printed statements are counted by the period they close in: a month, a quarter or a year, whichever
 fits how often they come. Exports cover the days between their first and last row. A statement is
-missing when the ones before and after it, or the usual rhythm up to today, say there should be one.
+missing when the ones before and after it, or the usual rhythm up to today, say there should be one. Those after
+the last one that is here are `due`, each with the day it should have closed; the others are `gaps`.
 """
 import calendar
 from datetime import date, timedelta
@@ -34,6 +35,23 @@ def _cells(kind, year):
         out.append((start, end, label))
         d = end + timedelta(days=1)
     return out
+
+
+def _next(closings, kind, today):
+    """The days statements should have closed on since the last one, up to today. Banks move a day or so around weekends, so each
+    counts only once the latest day of the month they closed on lately is past."""
+    last, recent = closings[-1], closings[-12:]
+    end = lambda d: calendar.monthrange(d.year, d.month)[1]
+    monthly = all(end(d) - d.day <= 3 for d in recent)
+    slack = 0 if monthly else min(5, max(0, *((d.day - last.day + 15) % 30 - 15 for d in recent)))
+    step, n, out = {"month": 1, "quarter": 3, "year": 12}[kind], 0, []
+    while True:
+        n += step
+        first = date(last.year + (last.month - 1 + n) // 12, (last.month - 1 + n) % 12 + 1, 1)
+        day = first.replace(day=end(first) if monthly else min(last.day, end(first)))
+        if day + timedelta(days=slack) > today:
+            return out
+        out.append(day)
 
 
 def _days(ranges, start, end):
@@ -76,7 +94,7 @@ def coverage(conn, badges, today=None):
     sources = {s["id"]: s for s in rows(conn, "SELECT id, name, kind, account_id, occurred_at FROM source WHERE kind!='typed'")}
     balances = rows(conn, "SELECT source_id, section, account_id, as_of FROM balance WHERE source_id IS NOT NULL AND status!='rejected'")
     dated = rows(conn, "SELECT r.source_id, json_extract(r.locator,'$.section') section, i.account_id, MIN(i.date) first, MAX(i.date) last FROM record r "
-                 "JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id WHERE i.status IN ('confirmed','unconfirmed') AND i.account_id IS NOT NULL "
+                 "JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id JOIN source s ON s.id=r.source_id WHERE s.kind!='typed' AND i.status IN ('confirmed','unconfirmed') AND i.account_id IS NOT NULL "
                  "GROUP BY r.source_id, section, i.account_id")
     traded = rows(conn, "SELECT t.source_id, COALESCE(n.account_id, CASE WHEN t.section IS NULL THEN s.account_id END) account_id, MIN(t.day) first, MAX(t.day) last FROM trade t JOIN source s ON s.id=t.source_id "
                   "LEFT JOIN section n ON n.source_id=t.source_id AND n.key=t.section GROUP BY t.source_id, 2")
@@ -111,26 +129,23 @@ def coverage(conn, badges, today=None):
                 printed.append({"source_id": s["id"], "name": s["name"], "from": (ends[0] + timedelta(days=1) if len(ends) > 1 else ends[0]).isoformat(), "to": ends[-1].isoformat(),
                                 "closing": ends[-1], "badge": badges.get(s["id"], ("none", ""))[0], "says": badges.get(s["id"], ("none", ""))[1]})
         if not printed and not exports:
-            out.append({**a, "kind": None, "years": [], "exports": [], "statements": 0, "missing": []})
+            out.append({**a, "kind": None, "years": [], "exports": [], "statements": 0, "missing": [], "due": [], "gaps": []})
             continue
         lengths = [(date.fromisoformat(p["to"]) - date.fromisoformat(p["from"])).days for p in printed if p["from"] != p["to"]]
         cycle = median(lengths) if lengths else 30
         kind = "month" if cycle <= 45 else "quarter" if cycle <= 120 else "year"
-        step = {"month": 30.4, "quarter": 91.3, "year": 365.25}[kind]
         closings = sorted(p["closing"] for p in printed)
-        expected = set()
+        expected, after = set(), []
         if closings:                                           # from the first statement to the last one the rhythm says is out by now
-            last = closings[-1]
-            while last + timedelta(days=step + 3) <= today:
-                last += timedelta(days=step)
-            d = closings[0]
+            after = [x for x in _next(closings, kind, today) if not a["closed_on"] or x.isoformat() <= a["closed_on"]]
+            last, d = (after or closings)[-1], closings[0]
             while d <= last and not (a["closed_on"] and _span(kind, d)[0].isoformat() > a["closed_on"]):
                 expected.add(_span(kind, d)[0])
                 d = _span(kind, d)[1] + timedelta(days=1)
         ranges = [(date.fromisoformat(e["from"]), date.fromisoformat(e["to"])) for e in exports]
         shut = a["closed_on"] and date.fromisoformat(a["closed_on"])
         years = range(min([c.year for c in closings] + [r[0].year for r in ranges]), max([shut.year if shut else today.year] + [c.year for c in closings] + [r[1].year for r in ranges]) + 1)
-        grid, missing = [], []
+        grid, missing, due, gaps = [], [], [], []
         for y in years:
             cells = []
             for start, end, label in _cells(kind, y):
@@ -140,8 +155,11 @@ def coverage(conn, badges, today=None):
                 state = "statement" if here else "missing" if start in expected else "export" if share >= .999 else "partial" if share else "closed" if shut and start > shut else "future" if start > today else "none"
                 if state == "missing":
                     missing.append(f"{label} {y}" if kind != "year" else label)
+                    day = next((x for x in after if start <= x <= end), None)
+                    due.append({"label": missing[-1], "day": day.isoformat()}) if day else gaps.append(missing[-1])
                 cells.append({"label": label, "from": start.isoformat(), "to": end.isoformat(), "state": state, "statements": here, "share": round(share, 3), "ends": bool(shut and start <= shut <= end),
                               "badge": "fail" if any(p["badge"] == "fail" for p in here) else "review" if any(p["badge"] == "review" for p in here) else "pass" if here else None})
             grid.append({"year": y, "cells": cells})
-        out.append({**a, "kind": kind, "years": grid[::-1], "exports": sorted(exports, key=lambda e: e["from"]), "statements": len(printed), "missing": missing})
+        out.append({**a, "kind": kind, "years": grid[::-1], "exports": sorted(exports, key=lambda e: e["from"]), "statements": len(printed), "missing": missing, "due": due, "gaps": gaps,
+                    "latest": max(printed, key=lambda p: p["closing"])["source_id"] if printed else None})
     return {"accounts": out, "unplaced": unplaced, "together": [t for s in families.sets(conn) if (t := _merge(s, out))]}

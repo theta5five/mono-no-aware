@@ -1,5 +1,5 @@
-"""What is worth knowing without asking: a bill or pay that didn't come, statements that are missing, backups that stopped,
-and figures that ship with the app and have grown old. Nothing is stored but what the user put off.
+"""What is worth knowing without asking: a bill or pay that didn't come, statements that should be out by now, backups that
+stopped, and figures that ship with the app and have grown old. Nothing is stored but what the user put off.
 
 Each reminder has a key made from what it is about, so one that was put off comes back only when something new happened.
 """
@@ -25,10 +25,22 @@ def _late(conn, today):
 
 
 def _papers(conn, today):
+    """Statements that should be out by now and aren't here, for Review, New. Accounts that share a statement share a line."""
+    due, gaps = {}, []
     for a in coverage.coverage(conn, {}, date.fromisoformat(today))["accounts"]:
-        if a["missing"]:
-            n, named = len(a["missing"]), ", ".join(a["missing"][-3:])
-            yield {"key": f"papers:{a['id']}:{n}:{a['missing'][-1]}", "kind": "papers", "text": f"{a['name']}: {n} statement{'s' if n > 1 else ''} missing", "says": (f"The latest: {named}" if n > 3 else named), "go": ["accounts", None]}
+        if a["due"]:
+            due.setdefault((a["latest"], a["due"][-1]["label"]), []).append(a)
+        if a["gaps"]:
+            g = a["gaps"]
+            gaps.append({"key": f"gaps:{a['id']}:{g[-1]}", "kind": "gaps", "account_ids": [a["id"]], "name": a["name"], "count": len(g),
+                         "says": "Older ones, between others that are here: " + ", ".join(g[-6:]) + (f" and {len(g) - 6} before" if len(g) > 6 else "")})
+    for (_, label), mine in due.items():
+        days, n = mine[0]["due"], len(mine[0]["due"])
+        fresh = (date.fromisoformat(today) - date.fromisoformat(days[-1]["day"])).days < 7
+        yield {"key": f"due:{'-'.join(str(a['id']) for a in mine)}:{label}", "kind": "due", "account_ids": [a["id"] for a in mine], "name": " and ".join(a["name"] for a in mine), "count": n, "day": days[-1]["day"],
+               "says": (f"Should have closed around {days[-1]['day']}" if n == 1 else "Should be out by now: " + ", ".join(x["label"] for x in days[-6:]) + (f" and {n - 6} before" if n > 6 else ""))
+               + (". A new one can take a few days to appear at the bank" if fresh else "")}
+    yield from gaps
 
 
 def aged(conn, today):
@@ -53,10 +65,12 @@ def overview(conn, settings, today=None):
     found = [*_late(conn, today)]
     if problem := backups.stale(settings, conn):
         found.append({"key": f"backup:{today[:7]}", "kind": "backup", "text": problem, "says": "Copies are how you get back from a mistake or a broken disk", "go": ["settings", None]})
-    found += [*_papers(conn, today), *({"kind": "old", **a} for a in aged(conn, today))]
+    found += [{"kind": "old", **a} for a in aged(conn, today)]
+    papers = [*_papers(conn, today)]
     off = {r["key"]: r["until"] for r in rows(conn, "SELECT key, until FROM snooze")}
     quiet = lambda x: x["key"] in off and (off[x["key"]] is None or off[x["key"]] > today)
-    return {"now": [x for x in found if not quiet(x)], "quiet": [x | {"until": off[x["key"]]} for x in found if quiet(x)]}
+    split = lambda found: {"now": [x for x in found if not quiet(x)], "quiet": [x | {"until": off[x["key"]]} for x in found if quiet(x)]}
+    return split(found) | {"papers": split(papers)}
 
 
 def put_off(conn, d, key, days):
