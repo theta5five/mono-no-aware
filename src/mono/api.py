@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, place_api, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
+from . import album_api, albums, backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, place_api, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -439,6 +439,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.sleep(60)                     # opening the app comes first
         while True:
             await run_in_threadpool(backups.tend, settings)
+            await run_in_threadpool(albums.tend, settings)
             await asyncio.sleep(1800)
 
     @asynccontextmanager
@@ -473,7 +474,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method not in ("GET", "HEAD") and not phone and request.headers.get("x-mono") != "1":
             return JSONResponse({"detail": "Missing X-Mono header."}, 403)
         path = request.url.path
-        if request.method == "GET" and path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/sources/"):
+        if request.method == "GET" and path.startswith("/api/") and path != "/api/health" and not path.startswith(("/api/sources/", "/api/albums/photos/")):
             async with turn:            # figures one after another: side by side they hold each other up and all take longer. Files and pictures of pages needn't wait
                 response = await call_next(request)
         else:
@@ -521,7 +522,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def status(conn=Db):
         q = review.queue(conn)
         return {"owner": settings.owner, "currency": settings.currency,
-                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "receipts": receipts.recent(conn), "proposed": [{k: x[k] for k in ("key", "says", "name")} for x in regular.propose(conn)], "access": standing.ACCESS,
+                "waiting": sum(len(q[k]) for k in ("findings", "items", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "look": sum(len(q[k]) for k in ("findings", "new_evidence", "trips", "readings")) + sum(x["kind"] == "duplicate" for x in q["questions"]), "new": check.counts(conn), "receipts": receipts.recent(conn), "album_photos": albums.waiting(conn), "albums": one(conn, "SELECT COUNT(*) n FROM album")["n"], "proposed": [{k: x[k] for k in ("key", "says", "name")} for x in regular.propose(conn)], "access": standing.ACCESS,
                 "sources": one(conn, "SELECT COUNT(*) n FROM source")["n"], "prefs": prefs(conn),
                 "accounts": rows(conn, "SELECT a.id,a.name,a.type,a.currency,a.closed_on,n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE archived=0 ORDER BY a.name"),
                 "institutions": rows(conn, "SELECT n.id, n.name, (SELECT COUNT(*) FROM account a WHERE a.institution_id=n.id AND archived=0) + (SELECT COUNT(*) FROM source s WHERE s.institution_id=n.id) used "
@@ -1861,6 +1862,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     things_api.add(app, Db, settings, real_day)
     upkeep_api.add(app, Db, settings)
     place_api.add(app, Db, settings)
+    album_api.add(app, Db, settings, real_day)
 
     @app.get("/static/{stamp}/{name}")
     def screen(stamp: str, name: str):

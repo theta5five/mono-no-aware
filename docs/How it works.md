@@ -232,6 +232,18 @@ Each field has three separate answers: how sure, how exact, and whether it is kn
 
 When a reader improves, Documents offers to read those files again. Unchanged entries are left alone, changed ones are replaced, and nothing you confirmed is altered. Old readings are kept only where a decision rested on them.
 
+## Photos from Immich
+
+Immich keeps the phone's photos. The app can look through albums you choose there, for receipts, gas pumps and odometers. Set it up in Settings, under "Photos from Immich".
+
+- **The key** is made in Immich with four permissions: `album.read`, `asset.read`, `asset.view` and `asset.download`. They only allow looking and copying. The key is kept in `immich.json` beside the database, readable only by you, and is in no backup the app makes. The address has to be on this computer or your own network.
+- **Albums** are added one by one, whenever you like. Each can have two hints: the car it is meant for, and a category to propose, such as for business expenses. Both can stay empty.
+- **An album proves nothing.** What a photo shows is read from the photo, in any album. The car comes from the miles: the odometer has to lie between that car's readings before and after, or within what it usually drives. When the miles are another car's, it says so. Without any reading of a car there is nothing to check against, so add one first.
+- **Photos of one stop** are judged together: receipt, pump and dash within 45 minutes and a kilometre of each other. A pump with another amount than the receipt is another fill-up.
+- **Everything agrees** means, for a fill-up: gallons and price give the amount, or a payment has it, and the miles fit one car. For a receipt: the payment is there, under a similar name. Each reason is listed, for and against.
+- **Nothing is recorded until you take it in**, under Review > Photos. Then the photos are copied into the app as documents, and the fill-up, reading or receipt is added. This can be undone, except that the copied documents stay. "Not for this app" leaves a photo in Immich.
+- New photos are looked for every half hour while the app runs, or with "Look now". The text comes from Immich's own reading. If that finds none, the app tries once itself. If Immich is off, everything else goes on working.
+
 ## Folders left in place
 
 Files you add by hand are copied. Folders added in Settings are not: files are noted, read and left where they are. Photos get a quick look at time and place, and text is read only if you ask. To use photos only as a source of places, without listing them as documents, look through their folder under Places instead. If a file later changes, it isn't passed off as the original.

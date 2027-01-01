@@ -277,6 +277,8 @@ def remove_source(conn, settings, source_id, never_again=False):
     src = one(conn, "SELECT * FROM source WHERE id=?", source_id)
     if not src:
         raise Conflict("That document doesn't exist.")
+    if one(conn, "SELECT 1 x FROM fill WHERE source_id=? OR dash_id=?", source_id, source_id):
+        raise Conflict("A fill-up was read from this document, so it stays. Take the fill-up away first.")
     with transaction(conn):
         items = rows(conn, "SELECT DISTINCT i.id,i.status,(SELECT COUNT(*) FROM link x JOIN record y ON y.id=x.record_id WHERE "
                      "x.item_id=i.id AND y.source_id!=?) others FROM item i JOIN link l ON l.item_id=i.id JOIN record r ON "

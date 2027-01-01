@@ -150,7 +150,7 @@ def before(conn, account, known, early=()):
 
 def fills(conn, asset, items):
     """Every fill-up with its payment, and the use since the last full one."""
-    out, near = rows(conn, "SELECT f.*, s.name source FROM fill f LEFT JOIN source s ON s.id=f.source_id WHERE f.asset_id=? ORDER BY f.at, f.id", asset["id"]), []
+    out, near = rows(conn, "SELECT f.*, s.name source, s.kind source_kind FROM fill f LEFT JOIN source s ON s.id=f.source_id WHERE f.asset_id=? ORDER BY f.at, f.id", asset["id"]), []
     by_source = {}
     for r in rows(conn, f"SELECT r.source_id, i.id, i.date, i.amount, i.merchant FROM record r JOIN link l ON l.record_id=r.id JOIN item i ON i.id=l.item_id WHERE l.status!='rejected' AND {LIVE}"):
         by_source.setdefault(r["source_id"], r)
@@ -180,7 +180,7 @@ def fills(conn, asset, items):
 def readings(conn, asset):
     """Odometer readings, those from fill-ups included, oldest first."""
     own = [{"id": r["id"], "at": r["at"][:10], "km": r["value"], "source_id": r["source_id"], "by": "reading"} for r in odometer(conn, asset["id"])]
-    own += [{"id": f["id"], "at": f["at"][:10], "km": f["odometer_km"], "source_id": f["source_id"], "by": "fill"} for f in rows(conn, "SELECT * FROM fill WHERE asset_id=? AND odometer_km IS NOT NULL", asset["id"])]
+    own += [{"id": f["id"], "at": f["at"][:10], "km": f["odometer_km"], "source_id": f["dash_id"] or f["source_id"], "by": "fill"} for f in rows(conn, "SELECT * FROM fill WHERE asset_id=? AND odometer_km IS NOT NULL", asset["id"])]
     return sorted(own, key=lambda r: (r["at"], r["km"]))
 
 
@@ -258,7 +258,7 @@ def overview(conn, asset, today=None):
 def photos(conn):
     """Photos and receipts that could be a gas receipt or an odometer and that nothing was read from yet, newest first."""
     import json
-    done = {r["source_id"] for t in ("fill", "reading") for r in rows(conn, f"SELECT source_id FROM {t} WHERE source_id IS NOT NULL AND asset_id IS NOT NULL")} | {int(r["key"].split(":")[1]) for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'carphoto:%'")}
+    done = {r["source_id"] for t in ("fill", "reading") for r in rows(conn, f"SELECT source_id FROM {t} WHERE source_id IS NOT NULL AND asset_id IS NOT NULL")} | {r["dash_id"] for r in rows(conn, "SELECT dash_id FROM fill WHERE dash_id IS NOT NULL")} | {int(r["key"].split(":")[1]) for r in rows(conn, "SELECT key FROM dismissal WHERE key LIKE 'carphoto:%'")}
     out = []
     for s in rows(conn, "SELECT id, name, kind, occurred_at, added_at, text, lat FROM source WHERE kind IN ('photo','receipt') ORDER BY COALESCE(occurred_at, added_at) DESC"):
         if s["id"] in done:

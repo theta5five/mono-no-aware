@@ -31,6 +31,7 @@ What becomes possible because several kinds are here at once. None needs a new o
 - [ ] **What a pastime costs per hour.** Hours come from Time, money from its purchases and projects.
 - [ ] **Miles between fill-ups**, from trips by car when no odometer was noted, and what the way to work costs.
 - [ ] **Drives for a business**, as a dated list for taxes.
+- [x] **Receipts, gas pumps and odometers from Immich albums**, checked against payments and each car's miles. *Built 1 January*
 - [ ] **Photos of receipts already in the library.** A photo taken minutes after a purchase, at that shop, is worth offering to read. Everything else stays unread.
 - [ ] **A better first guess at a category** from what a tracker called the stop.
 - [ ] **Photos beside what they belong to:** a car repair, work on the house, a batch being brewed.

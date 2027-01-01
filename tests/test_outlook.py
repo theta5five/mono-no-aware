@@ -80,7 +80,7 @@ def test_the_forecast_moves_everyday_spending_for_one_year_only(app, conn, check
     app.ok("/api/prices/choice", {"inflation": "off"})
     assert app.get("/api/forecast").json()["prices"]["rate"] == 0
     app.ok("/api/prices/choice", {"inflation": "2.5"})
-    assert app.get("/api/forecast").json()["inflation"] == 2.5
+    assert app.get("/api/forecast").json()["prices"]["rate"] == 2.5
     assert app.post("/api/prices/choice", json={"inflation": "lots"}).status_code == 422
 
 

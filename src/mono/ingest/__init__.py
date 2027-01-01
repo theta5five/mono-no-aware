@@ -14,7 +14,7 @@ from ..db import Conflict, insert, now, one, rows, transaction, update
 from ..prefs import prefs
 from .base import Claim, Parsed
 from .ofx import read_ofx
-from .paper import _describe, fit_opening, page_starts, pdf_text, prove, read_document
+from .paper import _describe, fit_opening, page_starts, pdf_text, prove, read_document, read_receipt
 from .what import KINDS
 from .photo import read_photo
 from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, shops, student
@@ -140,8 +140,11 @@ def original(conn, settings, source):
     return None
 
 
-def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=None, photo_text=True, institution=None) -> dict:
-    """at_path: the file stays where it is and only its details are recorded."""
+def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=None, photo_text=True, institution=None, said=None, other_text=None) -> dict:
+    """at_path: the file stays where it is and only its details are recorded.
+
+    said: {date, amount, merchant} of a receipt, as the user checked them against the picture. other_text: what another program read in it.
+    """
     name = full_name(Path(name.replace("\\", "/")).name[:200] or "file", data)
     digest = hashlib.sha256(data).hexdigest()
     if one(conn, "SELECT id FROM ignored WHERE sha256=?", digest):
@@ -152,6 +155,10 @@ def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=N
     account = one(conn, "SELECT * FROM account WHERE id=?", account_id) if account_id else None
     book = reading.book(conn, (one(conn, "SELECT id FROM institution WHERE name=?", institution.strip()) or {}).get("id") if institution else None)
     parsed = read(name, data, settings, account and account["type"], photo_text, rules=book)
+    if said and other_text and not (parsed.claims and parsed.claims[0].extra.get("adds_up")):
+        other = read_receipt(other_text, settings.date_order, said["date"])
+        if other and other.claims[0].extra.get("adds_up") and other.claims[0].amount == said["amount"]:
+            parsed = other                          # its lines explain the whole amount, ours don't
     relative, path = "", at_path
     if at_path is None:
         path = settings.files_dir / digest[:2] / digest
@@ -169,6 +176,8 @@ def ingest(conn, settings, name, data, account_id=None, asset_id=None, at_path=N
         source_id = insert(conn, "source", sha256=digest, name=name, kind=parsed.kind, size=len(data), added_at=now(),
                            mime=mimetypes.guess_type(name)[0] or "application/octet-stream", path=relative,
                            kept=int(at_path is None), account_id=account_id, asset_id=asset_id)
+        if said:
+            insert(conn, "correction", source_id=source_id, data=json.dumps({"receipt": True, **said}), at=now())
         if parsed.kind == "statement":
             ruled = book.owner(parsed.text, None, name)[0] if not (institution or "").strip() else None
             update(conn, "source", source_id, institution_id=ruled or institutions.recognise(conn, _heading(name, parsed), institution or parsed.institution),
@@ -441,6 +450,17 @@ def _apply_corrections(conn, source_id, parsed):
     keys = [s["key"] for s in parsed.sections]
     for fix in rows(conn, "SELECT * FROM correction WHERE source_id=? ORDER BY id", source_id):
         data = json.loads(fix["data"])
+        if data.get("receipt"):                     # a photo of a receipt, checked by the user when it was taken in
+            claim = next((c for c in parsed.claims if c.role == "receipt"), None)
+            if not claim:
+                parsed.claims = [claim := Claim("receipt", data["date"], data["amount"], data["merchant"], line_no=0, extra={"adds_up": False})]
+            elif claim.amount != data["amount"]:
+                claim.extra["adds_up"] = bool(claim.lines) and sum(l["amount"] for l in claim.lines) == data["amount"]
+            claim.date, claim.amount, claim.merchant, claim.confidence = data["date"], data["amount"], data["merchant"], 1.0
+            claim.line_no = 0                       # always the same spot, so reading it again finds the payment it belongs to
+            parsed.kind, parsed.note = "receipt", None if claim.extra["adds_up"] else "Its shop, date and total were checked by you. The lines weren’t read well enough to add up."
+            update(conn, "source", source_id, kind="receipt", note=parsed.note)
+            continue
         if fix["line"] is None or data.get("from_line"):
             if keys and data.get("section") not in keys:         # added before the document was split: go by where it stands
                 data["section"] = next((s["key"] for s in parsed.sections if s.get("lines") and s["lines"][0] <= (data.get("from_line") or 0) <= s["lines"][1]), keys[0])

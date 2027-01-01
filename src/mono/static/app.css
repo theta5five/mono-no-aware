@@ -278,3 +278,6 @@ tr.joined td { border-bottom: 0; }
 .reminders .tag { color: var(--pencil); font-size: var(--small); } .reminders .link { text-align: left; } @media (max-width: 700px) { .reminders li { grid-template-columns: minmax(0, 1fr); } }
 code { font-family: var(--mono); font-size: var(--small); background: var(--raise); padding: .1rem .35rem; border-radius: var(--corner); overflow-wrap: anywhere; }
 @media print { body { display: block; height: auto; background: none; } #side, #prompt, #toast, button:not(.link), select { display: none !important; } #main { overflow: visible; height: auto; } }
+.stop { display: flex; gap: 1rem; align-items: flex-start; } .stop > :last-child { flex: 1; min-width: 0; } .stop p { margin: .2rem 0; }
+.stoppics { display: flex; gap: .5rem; flex: none; } .stoppics img { width: 7rem; height: 8rem; object-fit: cover; display: block; border: 1px solid var(--rule); border-radius: var(--corner-box); } .stoppics.large { flex-wrap: wrap; } .stoppics.large img { width: 12rem; height: 15rem; object-fit: contain; margin-bottom: .3rem; }
+.why-list { list-style: none; padding: 0; margin: .4rem 0; } @media (max-width: 700px) { .stop { flex-direction: column; } .stoppics { max-width: 100%; overflow-x: auto; } }

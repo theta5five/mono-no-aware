@@ -67,6 +67,8 @@ Python files are in `src/mono/`, readers in `src/mono/ingest/`, screens in `src/
 | `shots.py` | photos as witnesses: reads time, position and camera in place, and judges whether you were there |
 | `bought.py` | where each purchase was made: in person, online or by itself, and the place learned for each shop |
 | `place_api.py` | routes for purchases by place, photos and comparing sources |
+| `immich.py` | asks Immich for albums, photos, their text and pictures. Only ever reads; holds the address and the key |
+| `albums.py`, `album_api.py` | photos of chosen albums: what each shows, which belong to one stop, which car, and the reasons for and against; routes, and taking them in |
 | `hours.py` | usual hours, holidays, hours that count, pay periods, what they should bring |
 
 ### Readers
@@ -101,6 +103,7 @@ Plain JavaScript with no build step.
 | `investments.js`, `crypto.js`, `receipts.js`, `things.js` | Investments; Crypto; receipts and Purchases; cars and Projects |
 | `retire.js`, `nest.js`, `social.js`, `steps.js` | Retirement, and its arithmetic, which must match `retire.py`; Social Security; Saving steps |
 | `piles.js`, `future.js`, `idea.js`, `venture.js` | Piles, and the arithmetic of what's ahead; "Would it pay?" and its arithmetic |
+| `albums.js` | photos waiting from Immich, in Review; the connection and the albums, in Settings |
 | `time.js`, `place.js` | Time; Places, and the part of an item that says where it was paid |
 | `upkeep.js`, `taxes.js`, `loan.js` | copies, starting, colours, reminders and changing notes; a tax year; paying one loan off sooner |
 

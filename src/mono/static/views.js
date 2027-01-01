@@ -6,6 +6,7 @@ import { badge } from './rules.js'
 import { again } from './reading.js'
 import { selectionBar } from './select.js'
 import { partOf, readingPart, readingVerdict, verdictPart } from './pageview.js'
+import { albumsPart } from './albums.js'
 import { backupPart, noteLine, startPart, themePart } from './upkeep.js'
 import { $, KINDS, NEEDS, amt, api, ask, categoryBox, categorySelect, distance, empty, field, fromCents, groupsOf, h, institutionInput, kindTag, pick, plain, post, seg, svg, table, toCents, toast, today, trustOf, when, whyLine } from './lib.js'
 
@@ -230,7 +231,7 @@ const CARE = [['location', 'Where things happened', 'Off: places in photos, trac
   ['account', 'Accounts', 'Off: items without an account are not pointed out.'], ['asset', 'What each purchase was for', 'On: items not tied to your car, house or other thing are pointed out.'],
   ['prices', 'Crypto prices', 'On: about once a day, when you open the app, it gets Coinbase’s public list of prices for all coins. Nothing about you or your coins is sent.']]
 export async function settingsView(app) {
-  const [folders, ignored, copies, start] = await Promise.all([api('/folders'), api('/ignored'), api('/backups'), api('/start')])
+  const [folders, ignored, copies, start, photos] = await Promise.all([api('/folders'), api('/ignored'), api('/backups'), api('/start'), api('/immich')])
   const set = async (key, on) => { try { await post('/prefs', { [key]: on }); await app.refresh() } catch (e) { app.fail(e) } }
   const look = async f => {
     const sum = { added: 0, matched: 0 }
@@ -249,6 +250,7 @@ export async function settingsView(app) {
     h('section', {}, h('h2', {}, 'What to keep track of'), table(['', 'What', ''], CARE.map(([k, name, text]) => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', id: `care-${k}`, checked: app.status.prefs[k], onchange: e => set(k, e.target.checked) })), h('td', {}, h('label', { for: `care-${k}` }, name)), h('td', { class: 'sub' }, text))))),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Folders looked at in place'), h('span', { class: 'grow' }), h('button', { onclick: add }, 'Add a folder')),
       folders.length ? table(['Folder', 'Read text in photos', 'Last looked', ''], folders.map(f => h('tr', {}, h('td', {}, f.path), h('td', {}, h('input', { type: 'checkbox', 'aria-label': `Read text in photos in ${f.path}`, checked: !!f.read_photos, onchange: e => change(f, e.target.checked) })), h('td', {}, f.last_look ? new Date(f.last_look).toLocaleString() : 'Not yet'), h('td', {}, h('div', { class: 'pair' }, h('button', { onclick: () => look(f) }, 'Look now'), h('button', { onclick: () => drop(`/folders/${f.id}`, 'Taken off the list. What was read stays.') }, 'Take off the list')))))) : h('p', {}, 'None yet. The app only looks when you press the button.')),
+    albumsPart(app, photos),
     h('section', {}, h('h2', {}, 'Don’t add again'), ignored.length ? table(['File', 'Since', ''], ignored.map(i => h('tr', {}, h('td', {}, i.name), h('td', {}, i.at.slice(0, 10)), h('td', {}, h('button', { onclick: () => drop(`/ignored/${i.id}`, 'It can be added again') }, 'Allow again'))))) : h('p', {}, 'Nothing here. Tick “Don’t add this file again” when you remove a document. Only its fingerprint is kept, not the file.'))]
 }
 

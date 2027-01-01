@@ -21,7 +21,7 @@
 | Paycheck stub: PDF, photo or text | gross, net, earnings, what was taken off, totals for the year, pay date | Adds no transaction. It says whether gross minus deductions is the net, and whether the deposit is among your items |
 | Bill or invoice | amount due and due date | Adds no transaction. Its payment is on your statement or receipt |
 | Tax form | which form and year | Its boxes aren't read, only kept and searchable |
-| Photo | time and place from the camera, then text | HEIC works |
+| Photo | time and place from the camera, then text | HEIC works. Photos of receipts, gas pumps and odometers can also come from albums in Immich |
 | GPX | trips and points | |
 | Life Cycle (CSV), Moves (export zip), Arc (daily GPX) | visits and activities of past years | Added under Time > Past, not with Add files. Read where they are, never changed |
 | OwnTracks on a phone | positions, sent as they happen | Set up under Time > Phone. A Recorder file can be added there too |
