@@ -68,6 +68,7 @@ Python files are in `src/mono/`, readers in `src/mono/ingest/`, screens in `src/
 | `bought.py` | where each purchase was made: in person, online or by itself, and the place learned for each shop |
 | `place_api.py` | routes for purchases by place, photos and comparing sources |
 | `immich.py` | asks Immich for albums, photos, their text and pictures. Only ever reads; holds the address and the key |
+| `display.py` | makes out the bar digits of a gas pump's display, as a second witness |
 | `albums.py`, `album_api.py` | photos of chosen albums: what each shows, which belong to one stop, which car, and the reasons for and against; routes, and taking them in |
 | `hours.py` | usual hours, holidays, hours that count, pay periods, what they should bring |
 

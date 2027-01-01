@@ -98,7 +98,7 @@ def read_receipt(text, order="MDY", fallback_date=None) -> Parsed | None:
     lines = [re.sub(r"\s+", " ", l).strip() for l in text.splitlines()]
     total, total_at = None, None
     for i, l in enumerate(lines):
-        if TOTAL.search(l) and not re.search(r"sub\s*-?total|total (items|savings|tax|saved)", l, re.I):
+        if TOTAL.search(l) and not re.search(r"sub\s*-?total|total (items|savings|tax|saved|discount)|\btotal\b.*\bsavings\b", l, re.I):
             found = MONEY.findall(l) or (MONEY.findall(lines[i + 1]) if i + 1 < len(lines) else [])
             if found:
                 total, total_at = cents(found[-1]), i

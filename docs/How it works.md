@@ -241,6 +241,9 @@ Immich keeps the phone's photos. The app can look through albums you choose ther
 - **An album proves nothing.** What a photo shows is read from the photo, in any album. The car comes from the miles: the odometer has to lie between that car's readings before and after, or within what it usually drives. When the miles are another car's, it says so. Without any reading of a car there is nothing to check against, so add one first.
 - **Photos of one stop** are judged together: receipt, pump and dash within 45 minutes and a kilometre of each other. A pump with another amount than the receipt is another fill-up.
 - **Everything agrees** means, for a fill-up: gallons and price give the amount, or a payment has it, and the miles fit one car. For a receipt: the payment is there, under a similar name. Each reason is listed, for and against.
+- **A pump's amount** is often missed, because its digits are made of separate bars. The app then tries to make them out itself, and looks for the one gas payment from that day that comes to a sensible price per gallon. It says which of the two it went by. When neither settles it, the amount stays empty for you to type in.
+- **The dash** also shows a speed scale, a range and a trip. The number with "mi" or "km" behind it is the odometer. The same picture taken twice counts once.
+- **A receipt without a total** says what its lines come to. The amount is filled in only when a payment to that shop fits.
 - **Nothing is recorded until you take it in**, under Review > Photos. Then the photos are copied into the app as documents, and the fill-up, reading or receipt is added. This can be undone, except that the copied documents stay. "Not for this app" leaves a photo in Immich.
 - New photos are looked for every half hour while the app runs, or with "Look now". The text comes from Immich's own reading. If that finds none, the app tries once itself. If Immich is off, everything else goes on working.
 

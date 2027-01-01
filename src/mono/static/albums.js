@@ -1,7 +1,7 @@
 // Photos from Immich albums: what each stop shows, the reasons for and against, and taking it in. And the connection, in Settings.
 import { api, ask, categorySelect, field, fromCents, h, pick, plain, post, sub, table, toast, toCents, today } from './lib.js'
 
-const SHOWS = { receipt: 'Receipt', pump: 'Gas pump', dash: 'Odometer', unclear: 'Not clear' }
+const SHOWS = { receipt: 'Receipt', pump: 'Gas pump', dash: 'Odometer', again: 'The same again', unclear: 'Not clear' }
 const STATE = { good: ['goodtext', 'Everything agrees'], look: ['sub', 'Look it over'], against: ['warn', 'Something doesn’t fit'] }
 const WHAT = { fuel: 'Fill-up', receipt: 'Receipt', dash: 'Odometer', unclear: 'A photo nothing was read from' }
 const picture = (id, big) => `/api/albums/photos/${id}/picture${big ? '?big=true' : ''}`
@@ -38,12 +38,12 @@ function stop(app, d, s) {
 }
 
 /** What was read, as it goes in when nothing is changed. */
-const asRead = s => ({ ...Object.fromEntries(s.photos.filter(p => p.kind !== 'unclear').map(p => [p.kind, p.id])), day: s.day, asset_id: s.what === 'receipt' ? null : s.asset_id, amount: s.amount, for_fuel: s.for_fuel, back: s.back, merchant: s.merchant || '', gallons: s.gallons, odometer: s.odometer, category: s.category })
+const asRead = s => ({ ...Object.fromEntries(s.photos.filter(p => !['unclear', 'again'].includes(p.kind)).map(p => [p.kind, p.id])), again: s.photos.filter(p => p.kind === 'again').map(p => p.id), day: s.day, asset_id: s.what === 'receipt' ? null : s.asset_id, amount: s.amount, for_fuel: s.for_fuel, back: s.back, merchant: s.merchant || '', gallons: s.gallons, odometer: s.odometer, category: s.category })
 
 const large = p => { ask(p.name, h('img', { class: 'look', src: picture(p.id, true), alt: SHOWS[p.kind] }), 'Close', async () => {}) }
 
 function takeForm(app, d, s) {
-  const cur = app.status.currency, kinds = Object.entries({ ...SHOWS, unclear: 'Leave this one out' }).map(([id, name]) => ({ id, name }))
+  const cur = app.status.currency, kinds = Object.entries({ ...SHOWS, again: 'The same again, drop it', unclear: 'Leave this one out' }).map(([id, name]) => ({ id, name }))
   const says = s.photos.map(p => [p, pick(kinds, p.kind)]), unit = () => d.cars.find(c => c.id === +f.car.value)?.distance_unit || 'mi'
   const f = { day: input(s.day, { type: 'date', required: true, max: today() }), shop: input(s.merchant, { maxlength: 80 }), amount: input(s.amount ? fromCents(s.amount) : '', { inputmode: 'decimal', placeholder: '0.00' }), gallons: input(s.gallons, { inputmode: 'decimal' }), miles: input(s.odometer, { inputmode: 'numeric' }),
     car: pick(d.cars, s.asset_id, 'No car'), full: h('input', { type: 'checkbox', checked: true }), cat: categorySelect(app, s.category, 'As it is') }
@@ -57,11 +57,11 @@ function takeForm(app, d, s) {
   show()
   ask(`${WHAT[s.what]}, ${s.day}`, [h('div', { class: 'stoppics large' }, says.map(([p, x]) => h('div', {}, h('a', { href: picture(p.id, true), target: '_blank', title: 'Open it beside this' }, h('img', { src: picture(p.id, true), alt: SHOWS[p.kind] })), x))),
     s.checks.filter(c => c.ok === false).map(c => h('p', { class: 'warn' }, c.says)), row('Date', 'k-d', f.day), Object.values(parts), h('p', { class: 'sub' }, 'Check each number against the picture. The photos are copied into the app; Immich keeps its own.')], 'Take it in', async () => {
-    const shown = k => !parts[k].hidden, got = {}
-    for (const [p, x] of says) { if (x.value === 'unclear') continue; if (got[x.value]) throw new Error(`Two photos are marked as ${SHOWS[x.value].toLowerCase()}. Leave one out.`); got[x.value] = p.id }
+    const shown = k => !parts[k].hidden, got = {}, again = says.filter(([, x]) => x.value === 'again').map(([p]) => p.id)
+    for (const [p, x] of says) { if (['unclear', 'again'].includes(x.value)) continue; if (got[x.value]) throw new Error(`Two photos are marked as ${SHOWS[x.value].toLowerCase()}. Leave one out.`); got[x.value] = p.id }
     const amount = shown('amount') && f.amount.value.trim() ? toCents(f.amount.value) : null
     if (shown('amount') && f.amount.value.trim() && !(amount > 0)) throw new Error('Write the amount like 20.00.')
-    await post('/albums/take', { ...got, day: f.day.value, asset_id: +f.car.value || null, amount, for_fuel: amount === s.amount ? s.for_fuel : null, back: s.back, merchant: shown('shop') ? f.shop.value.trim() : '', gallons: shown('gallons') && f.gallons.value.trim() ? number(f.gallons.value, 'the gallons') : null,
+    await post('/albums/take', { ...got, again, day: f.day.value, asset_id: +f.car.value || null, amount, for_fuel: amount === s.amount ? s.for_fuel : null, back: s.back, merchant: shown('shop') ? f.shop.value.trim() : '', gallons: shown('gallons') && f.gallons.value.trim() ? number(f.gallons.value, 'the gallons') : null,
       whole: f.full.checked, odometer: shown('miles') && f.miles.value.trim() ? number(f.miles.value, 'the odometer') : null, category: shown('cat') && f.cat.value ? f.cat.value : null })
     await app.refresh(); toast('Taken in')
   })

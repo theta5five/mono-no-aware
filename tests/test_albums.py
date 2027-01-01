@@ -278,3 +278,88 @@ def test_what_an_odometer_can_be():
     between, later, earlier = (albums.expected(seen, d) for d in ("2025-02-01", "2025-03-12", "2024-12-22"))
     assert (between["low"], between["high"]) == (1000, 4000) and later["low"] == 4000 and 4500 <= later["likely"] < later["high"] and earlier["high"] == 1000 and earlier["low"] == 0
     assert albums.expected([], "2025-01-01") is None
+
+
+DIAL = "60  80  9:53\nMPH\n40  100\n40  Distance to Empty\n65mi\n20  Trip Average\n25.3MPG  120\n0km/h  0\nODO  140\nP  Outside  67  45,120mi\nPARK\nx1000\nRPM"
+
+
+def segments(amount, gallons):
+    """A display with digits of separate bars, as on a pump."""
+    from PIL import ImageDraw
+    bars = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
+    image = Image.new("RGB", (1000, 620), "#d8d4e0")
+    draw = ImageDraw.Draw(image)
+    for text, x, y, w, h in ((amount, 330, 60, 110, 220), (gallons, 370, 350, 75, 150)):
+        for ch in text:
+            t, g = w // 6, 5
+            if ch == ".":
+                draw.rectangle((x - w * .28, y + h - t, x - w * .28 + t, y + h), fill="#15151c")
+                continue
+            m = y + h // 2
+            at = {"a": (x + g, y, x + w - g, y + t), "g": (x + g, m - t // 2, x + w - g, m + t // 2), "d": (x + g, y + h - t, x + w - g, y + h), "f": (x, y + g, x + t, m - g), "b": (x + w - t, y + g, x + w, m - g), "e": (x, m + g, x + t, y + h - g), "c": (x + w - t, m + g, x + w, y + h - g)}
+            for bar in bars[ch]:
+                draw.rectangle(at[bar], fill="#15151c")
+            x += int(w * 1.45)
+    out = io.BytesIO()
+    image.save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_the_odometer_is_told_from_the_speed_scale():
+    assert albums.far(DIAL)[0] == [45120]
+    assert albums.far("ODO 140\nRPM")[0] == [] and albums.shows({"text": DIAL, "taken": "2025-03-05T21:00:00"})["kind"] == "dash"
+
+
+def test_a_pump_whose_amount_was_missed_goes_by_the_payment(linked, fake, cars, checking):
+    bank(linked, checking, ("03/05/2025", "HILLTOP FUEL", "-34.59"), ("03/12/2025", "HILLTOP FUEL", "-40.00"), ("03/12/2025", "ROADSIDE FUEL", "-41.00"), ("03/20/2025", "HILLTOP FUEL", "-38.00"))
+    linked.ok("/api/check", {"ids": [i["id"] for i in linked.items()], "category": "Fuel"})
+    album = fake.album("Civic")
+    use(linked, album, asset_id=cars["Civic"])
+    for day, text in (("05", "This Sale\n10.000\nGallons"), ("12", "This Sale\n10.100\nGallons"), ("20", "Gallons"), ("28", "This Sale\n9500\nGallons")):
+        fake.photo(album, text, f"2025-03-{day}T15:00:00")
+        fake.photo(album, DIAL.replace("45,120", f"45,{day}0"), f"2025-03-{day}T14:58:00")
+    alone, unread, two, one = look(linked)
+    assert (one["state"], one["amount"], one["gallons"], one["odometer"]) == ("good", 3459, 10.0, 45050) and "only gas payment that fits" in says(one, True)
+    assert two["state"] == "look" and two["amount"] is None                                                    # either of two payments
+    assert unread["state"] == "look" and (unread["amount"], unread["gallons"]) == (3800, None) and "gallons couldn’t be read" in says(unread, None)
+    assert (alone["state"], alone["amount"], alone["gallons"]) == ("look", None, 9.5) and "without their point" in says(alone, None)
+
+
+def test_bar_digits_are_made_out_and_held_against_payments(linked, settings, fake, cars, checking):
+    from mono import display
+    picture = segments("48.45", "9.392")
+    made_out = display.numbers(picture)
+    if not made_out:
+        pytest.skip("Tesseract isn't here")
+    assert "4845" in made_out
+    bank(linked, checking, ("03/05/2025", "HILLTOP FUEL", "-48.45"), ("03/05/2025", "ROADSIDE FUEL", "-50.00"))
+    linked.ok("/api/check", {"ids": [i["id"] for i in linked.items()], "category": "Fuel"})
+    album = fake.album("Civic")
+    use(linked, album)
+    fake.photos[fake.photo(album, "This Sale\n9.392\nGallons", "2025-03-05T15:00:00")]["file"] = picture
+    (stop,) = look(linked)
+    assert stop["amount"] == 4845 and "was made out on the pump, and paid to HILLTOP" in says(stop, True)
+
+
+def test_the_same_dash_twice_counts_once(linked, fake, cars):
+    album = fake.album("Civic")
+    use(linked, album)
+    for _ in range(2):
+        fake.photo(album, "ODO\n45,120mi", "2025-03-05T15:00:00")
+    (stop,) = look(linked)
+    assert [p["kind"] for p in stop["photos"]] == ["dash", "again"] and stop["state"] == "good"
+    first, twin = (p["id"] for p in stop["photos"])
+    linked.ok("/api/albums/take", {"dash": first, "again": [twin], "day": stop["day"], "asset_id": stop["asset_id"], "odometer": 45120})
+    assert look(linked) == []
+
+
+def test_a_receipt_without_a_total_does_not_take_the_savings_for_it(linked, fake, checking):
+    text = "Plum Strings\n12 Orchard Way\nMilltown PA\nINVOICE 1234\n03/05/20251:26p\nViolin rosin\nR1  20.00  12.00\nDisc 8.00\nBow\nB7  90.00  50.00\nDisc 40.00\n* Total Discount Savings Of 48.00"
+    album = fake.album("Receipts")
+    use(linked, album)
+    fake.photo(album, text, "2025-03-05T14:00:00")
+    (stop,) = look(linked)
+    assert (stop["what"], stop["day"], stop["merchant"], stop["amount"]) == ("receipt", "2025-03-05", "Plum Strings", None) and "62.00" in says(stop, None)
+    bank(linked, checking, ("03/06/2025", "PLUM STRINGS MILLTOWN", "-66.65"))
+    (stop,) = look(linked)
+    assert stop["amount"] == 6665 and stop["payment"]

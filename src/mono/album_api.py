@@ -30,6 +30,7 @@ class Taken(BaseModel):
     receipt: int | None = None                  # which photo is what
     pump: int | None = None
     dash: int | None = None
+    again: list[int] = Field([], max_length=20)      # the same picture once more, which needn't come along
     day: str = Field(pattern=DAY)
     asset_id: int | None = None
     amount: int | None = Field(None, gt=0, lt=10**9)
@@ -176,6 +177,9 @@ def add(app, Db, settings, real_day):
                 if not one(conn, "SELECT id FROM dismissal WHERE key=?", f"carphoto:{i}"):
                     d.insert("dismissal", key=f"carphoto:{i}", at=now())
                 d.update("snap", snaps[k]["id"], source_id=i)
+            for i in {i for i in body.again if i not in parts.values()}:
+                if not known(conn, "snap", i)["source_id"]:
+                    d.update("snap", i, said="no")
             if item:
                 changes = {"asset_id": car["id"]} if car and item["asset_id"] is None else {}
                 if body.category and body.category != item["category"]:

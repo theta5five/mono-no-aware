@@ -12,12 +12,12 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import car, immich, text
+from . import car, display, immich, text
 from .continuity import LIVE
 from .correlate import days_apart, similar
 from .db import Conflict, connect, insert, now, one, rows, transaction, update
 from .ingest.base import parse_date
-from .ingest.paper import DATE, ocr, read_receipt
+from .ingest.paper import AT_END, DATE, NOT_ITEM, cents, ocr, read_receipt
 from .ledger import KM
 from .prefs import prefs
 from .timeline import metres
@@ -30,6 +30,8 @@ WIDE = 30000                                    # kilometres: a range this wide 
 REF = re.compile(r"[0-9a-fA-F-]{36}")
 PUMP = re.compile(r"this sale|total sale|sale \$|price per gal|price/gal|\$/gal|\bgallons?\b|\bgals?\b|unleaded|octane|\bpump\b", re.I)
 DASH = re.compile(r"\bodo(?:meter)?\b|\btrip\b|\bmph\b|km/h|\brpm\b|\bmpg\b|\bmiles?\b|\bmi\b|\brange\b|\bcruise\b|\bprnd", re.I)
+PER_GALLON = (200, 900)                         # cents a gallon can cost, for telling which payment was for how many gallons
+WITH_UNIT = re.compile(r"(?<![\d.$:/,-])(\d{1,3},\d{3}|\d{4,7})\s*(?:mi|miles|km)\b", re.I)
 LABELLED = re.compile(r"\b(?:odo(?:meter)?|mileage)\b[^\d\n]{0,12}(\d{1,3}[, ]?\d{3}|\d{3,7})(?![\d.])", re.I)
 BUSY = threading.Lock()
 
@@ -125,6 +127,7 @@ def look(conn, settings, seconds=8, fresh=True):
         raise Conflict("It is looking already. Try again in a moment.")
     try:
         until, server, read, tried = time.monotonic() + seconds, immich.connect(settings), 0, 0
+        waits = 0
         if fresh:
             names = {a["ref"]: a["name"] for a in server.albums()}
             for album in rows(conn, "SELECT * FROM album ORDER BY id"):
@@ -142,8 +145,20 @@ def look(conn, settings, seconds=8, fresh=True):
             if got:
                 read += 1
                 conn.execute("UPDATE snap SET text=?, reader=? WHERE id=? AND text IS NULL", (*got, s["id"]))
+        for s in rows(conn, "SELECT * FROM snap WHERE text IS NOT NULL AND digits IS NULL AND said='' AND source_id IS NULL ORDER BY ts DESC"):
+            if (seen := shows(s, settings.date_order))["kind"] not in ("pump", "unclear") or seen["amount"] or len(s["text"].split()) > 25:
+                continue                            # nothing missing that a display would tell
+            if time.monotonic() > until:
+                waits += 1
+                continue
+            try:
+                found = " ".join(display.numbers(server.picture(s["ref"], big=True)[0]))
+            except (immich.Refused, OSError, ValueError):
+                found = ""
+            read += 1
+            conn.execute("UPDATE snap SET digits=? WHERE id=? AND digits IS NULL", (found, s["id"]))
         note(conn, "looked", now()), note(conn, "problem", "")
-        return {"read": read, "remaining": len(todo) - tried}
+        return {"read": read, "remaining": len(todo) - tried + waits}
     except (KeyError, TypeError, AttributeError) as e:
         raise Conflict("Immich answers in a way this app doesn't know. A new version may have changed something.") from e
     finally:
@@ -180,30 +195,50 @@ def sale(text):
 
 
 def far(text):
-    """Numbers that could be an odometer, the one that says so first."""
-    first = [int(re.sub(r"[, ]", "", m[1])) for m in LABELLED.finditer(text)]
+    """Numbers that could be an odometer: those that say so, and the rest. A dash also has a speed scale, a range and a trip."""
+    first = sorted((int(m[1].replace(",", "")) for m in WITH_UNIT.finditer(text)), reverse=True) or [n for m in LABELLED.finditer(text) if (n := int(re.sub(r"[, ]", "", m[1]))) >= 1000]
     rest = [int(n.replace(",", "")) for n in re.findall(r"(?<![\d.$:/,-])(\d{1,3},\d{3}|\d{3,7})(?![\d:/]|[.,-]\d)", text)]
     return list(dict.fromkeys(first)), list(dict.fromkeys(n for n in rest if n >= 100))
 
 
 def shows(snap, order="MDY"):
     """{kind: receipt, pump, dash or unclear, and what was read}. Goes by the photo alone, never by its album."""
-    words, day = snap["text"] or "", snap["taken"][:10] or None
+    words, day = re.sub(r"(\d{1,2}/\d{1,2}/20\d\d)(?=\d{1,2}:\d\d)", r"\1 ", snap["text"] or ""), snap["taken"][:10] or None      # a day and a time read as one
+    digits = (snap.get("digits") or "").split()
     lines, fuel, paper = [l for l in words.splitlines() if l.strip()], sale(words), read_receipt(words, order, day)
     printed = next((d for m in DATE.finditer(words) if (d := parse_date(m[0], order)) and "2000" < d <= f"{date.today().year + 1}"), None)
     labelled, numbers = far(words)
-    out = {"kind": "unclear", "amount": None, "merchant": None, "day": printed or day, "printed": printed, "gallons": fuel and fuel[0], "price": fuel and fuel[1], "for_fuel": fuel and fuel[2], "adds_up": False, "fuel": bool(fuel or PUMP.search(words)), "odometer": labelled, "numbers": numbers}
+    out = {"kind": "unclear", "amount": None, "merchant": None, "day": printed or day, "printed": printed, "gallons": fuel and fuel[0], "price": fuel and fuel[1], "for_fuel": fuel and fuel[2], "adds_up": False, "fuel": bool(fuel or PUMP.search(words)), "odometer": labelled, "numbers": numbers, "digits": digits, "pointed": True, "comes_to": None}
     if paper and (printed or len(lines) >= 8) or (fuel and printed):
         claim = paper.claims[0] if paper else None
         out |= {"kind": "receipt", "amount": abs(claim.amount) if claim else fuel[2], "merchant": claim.merchant if claim else next((l for l in lines if len(re.findall(r"[A-Za-z]", l)) >= 3), "Unknown").strip()[:80],
                 "back": bool(claim and claim.amount > 0), "adds_up": bool(claim and claim.extra.get("adds_up")), "gallons": fuel[0] if fuel else claim.extra.get("gallons")}
     elif fuel or (PUMP.search(words) and not DASH.search(words)):
         out |= {"kind": "pump", "amount": fuel[2] if fuel else None}
+        if not fuel:
+            out["gallons"], out["pointed"] = gallons_of(words)
     elif paper:
         out |= {"kind": "receipt", "amount": abs(paper.claims[0].amount), "merchant": paper.claims[0].merchant, "back": paper.claims[0].amount > 0, "adds_up": paper.claims[0].extra.get("adds_up")}
+    elif printed and len(lines) >= 8 and (sums := things(words)):
+        out |= {"kind": "receipt", "comes_to": sums, "merchant": next((l.strip() for l in lines if len(re.findall(r"[A-Za-z]", l)) >= 3), "Unknown")[:80]}
+    elif digits and not words.strip("\n .,£€$") or (digits and len(words.split()) < 5 and not labelled and any(len(n) in (4, 5) for n in digits)):
+        out |= {"kind": "pump", "fuel": True}       # hardly any words, but a display with numbers. Which of them are the gallons is for the user to say
     elif (labelled or numbers) and (DASH.search(words) or len(words.split()) < 25):
         out["kind"] = "dash"
     return out
+
+
+def gallons_of(words):
+    """(gallons, whether the point was seen). A pump shows three decimals, so four or five digits without a point still tell."""
+    if found := next((float(n) for n in re.findall(r"(?<![\d.,])\d{1,2}\.\d{3}(?![\d.])", words) if .3 <= float(n) <= 60), None):
+        return found, True
+    bare = re.findall(r"(?<![\d.,$])\d{4,5}(?![\d.,])", words)
+    return next((int(n) / 1000 for n in bare if 300 <= int(n) <= 60000), None), False
+
+
+def things(words):
+    """What the lines of a receipt come to, for one that prints no total."""
+    return sum(cents(m[2]) for l in words.splitlines() if (m := AT_END.match(re.sub(r"\s+", " ", l).strip())) and not NOT_ITEM.search(m[1]) and not re.match(r"disc\b|discount", m[1], re.I) and "total" not in m[1].lower())
 
 
 # Which car
@@ -270,7 +305,11 @@ def stops(photos):
     for kind in ("dash", "unclear"):
         for p in [p for p in photos if p["shows"]["kind"] == kind]:
             near = [(n, g) for g in fills if not any(x["shows"]["kind"] in ("dash", "unclear") for x in g) and (n := min((d for x in g if (d := _apart(x, p)) is not None), default=None)) is not None]
-            if near:
+            twin = next((g for g in groups if kind == "dash" and any(x["shows"]["kind"] == "dash" and x["shows"]["odometer"] and x["shows"]["odometer"][:1] == p["shows"]["odometer"][:1] and _apart(x, p) is not None for x in g)), None)
+            if twin:
+                p["shows"] = p["shows"] | {"kind": "again"}
+                twin.append(p)
+            elif near:
                 min(near, key=lambda x: x[0])[1].append(p)
             else:
                 groups.append([p])
@@ -282,6 +321,20 @@ def payment(conn, amount, day, merchant=None):
     found = rows(conn, f"SELECT i.id, i.date, i.amount, i.merchant, i.category, i.asset_id, EXISTS (SELECT 1 FROM link l JOIN record r ON r.id=l.record_id WHERE l.item_id=i.id AND l.status!='rejected' AND r.role='receipt') has_receipt "
                        f"FROM item i WHERE {LIVE} AND i.amount=? AND i.date BETWEEN ? AND ?", amount, (date.fromisoformat(day) - timedelta(days=1)).isoformat(), (date.fromisoformat(day) + timedelta(days=6)).isoformat())
     return sorted(found, key=lambda i: (-(similar(i["merchant"], merchant) if merchant else i["category"] == "Fuel"), abs(days_apart(day, i["date"])), i["id"]))[:5]
+
+
+def filled_for(conn, day, gallons, digits):
+    """The one gas payment this fill-up can be, when the pump's amount wasn't read: {payment, read: its amount is among the digits made out}, or None.
+
+    Of several that could be it, only one whose amount was made out on the pump counts.
+    """
+    found = rows(conn, f"SELECT i.id, i.date, i.amount, i.merchant, i.category, i.asset_id, 0 has_receipt FROM item i WHERE {LIVE} AND i.category='Fuel' AND i.amount<0 AND i.date BETWEEN ? AND date(?,'+4 days') ORDER BY i.date, i.id", day, day)
+    found = [i for i in found if not gallons or PER_GALLON[0] <= -i["amount"] / gallons <= PER_GALLON[1]]
+    read = [i for i in found if str(-i["amount"]) in digits]
+    if len(read) == 1:
+        return {"payment": read[0], "read": True}
+    same = [i for i in found if i["date"] == day]
+    return {"payment": (same or found)[0], "read": False} if len(same or found) == 1 else None
 
 
 def weigh(conn, group, cars, albums, currency):
@@ -298,6 +351,16 @@ def weigh(conn, group, cars, albums, currency):
     gallons = next((x["gallons"] for x in (receipt, pump) if x and x["gallons"]), None)
     for_fuel = next((x["for_fuel"] for x in (receipt, pump) if x and x["for_fuel"]), None)
     fuel = bool(pump or gallons or (receipt and receipt["fuel"]))
+
+    pump_digits, by_bank = [n for p in group for n in p["shows"]["digits"]], None
+    if pump and not amount:
+        by_bank = filled_for(conn, day, gallons, pump_digits)
+        if by_bank:
+            amount = -by_bank["payment"]["amount"]
+        elif gallons:                               # no payment to go by yet: what was made out, if it could be the price of that many gallons
+            could = {int(n) for n in pump_digits if len(n) in (4, 5) and int(n) != round(gallons * 1000) and PER_GALLON[0] <= int(n) / gallons <= PER_GALLON[1]}
+            amount = could.pop() if len(could) == 1 else None
+    guessed = bool(pump and amount and not by_bank and not for_fuel and not receipt)
 
     # The money
     solid = bool(for_fuel or (receipt and receipt["adds_up"]))          # the amount is backed by something other than itself
@@ -316,8 +379,26 @@ def weigh(conn, group, cars, albums, currency):
             say(None, f"It is from {receipt['printed']}, and the photo was taken {off} days later.")
     elif receipt and not receipt["printed"]:
         say(None, "No date was found on it, so the day of the photo is used.")
-    paid = payment(conn, amount if receipt and receipt.get("back") else -amount, day, receipt and receipt["merchant"]) if amount else []
-    if paid:
+    if receipt and receipt["comes_to"]:
+        say(None, f"No total is printed on it. Its lines come to {money(receipt['comes_to'])}, perhaps before tax.")
+        near = rows(conn, f"SELECT i.id, i.date, i.amount, i.merchant, i.category, i.asset_id, 0 has_receipt FROM item i WHERE {LIVE} AND i.amount BETWEEN ? AND ? AND i.date BETWEEN ? AND date(?,'+6 days')", -round(receipt["comes_to"] * 1.12), -receipt["comes_to"], day, day)
+        near = [i for i in near if similar(i["merchant"], receipt["merchant"]) >= .6]
+        amount = -near[0]["amount"] if len(near) == 1 else None
+    if pump and not gallons:
+        say(None, "The gallons couldn’t be read. Type in what the photo shows.")
+    elif pump and not pump["pointed"]:
+        say(None, f"The gallons were read without their point, as {gallons:.3f}. Compare them with the photo.")
+    if by_bank:
+        solid, best = True, by_bank["payment"]
+        each = f", {money(round(amount / gallons))} a gallon" if gallons else ""
+        say(True if by_bank["read"] or (gallons and best["date"] == day) else None, (f"{money(amount)} was made out on the pump, and paid to {best['merchant'][:40]} on {best['date']}" if by_bank["read"] else
+            f"The amount on the pump couldn’t be read. The only gas payment that fits is {money(amount)} to {best['merchant'][:40]} on {best['date']}") + each + ".")
+    elif guessed:
+        say(None, f"The amount is the app’s own reading of the display, {money(round(amount / gallons))} a gallon. Compare it with the photo.")
+    paid = [by_bank["payment"]] if by_bank else payment(conn, amount if receipt and receipt.get("back") else -amount, day, receipt and receipt["merchant"]) if amount else []
+    if by_bank:
+        matched = True
+    elif paid:
         best = paid[0]
         solid = True
         alike = bool(receipt) and similar(best["merchant"], receipt["merchant"]) >= .6
@@ -327,8 +408,8 @@ def weigh(conn, group, cars, albums, currency):
             say(None, "That payment has a receipt already. This may be the same one.")
     elif amount:
         say(None, f"No payment of {money(amount)} around {day} is here yet. Its statement may still be missing.")
-    elif main:
-        say(None, "The amount couldn’t be read.")
+    elif main and not (receipt and receipt["comes_to"]):
+        say(None, "The amount couldn’t be read." + (" Type in what the photo shows." if pump else ""))
 
     # The car
     fit = fits(cars, dash["odometer"], dash["numbers"], day) if dash else {}
@@ -346,7 +427,7 @@ def weigh(conn, group, cars, albums, currency):
             odometer = fit[chosen]["value"]
             say(None, f"The odometer could be that of {' or '.join(names[i] for i in fit)}.")
         else:
-            odometer = next(iter(dash["odometer"] or dash["numbers"]), None)
+            odometer = next((n for n in dash["odometer"] or dash["numbers"] if n >= 1000), None)
             if known and odometer is not None:
                 says = []
                 for c in [c for c in known if c["id"] in hints] or known:
@@ -354,7 +435,7 @@ def weigh(conn, group, cars, albums, currency):
                     says.append(f"{c['name']} must have had between {round(want['low'] / KM[unit]):,} and {round(want['high'] / KM[unit]):,} {unit} that day.")
                 say(False, "No number on the dash fits. " + " ".join(says))
             elif odometer is not None:
-                say(None, "No car here has an odometer reading yet, so there is nothing to check it against.")
+                say(None, "No car here has an odometer reading yet, so there is nothing to check it against. Once you take one in, the others are compared with it.")
         for c in cars:
             if c["id"] in hints and not c["seen"] and known:
                 say(None, f"{c['name']} has no odometer reading yet, so it can’t be checked.")
@@ -374,7 +455,7 @@ def weigh(conn, group, cars, albums, currency):
         say(None if unclear or not dash else True, f"{len(group)} photos taken " + (f"within {minutes} minutes of each other." if minutes > 1 else "right after each other."))
 
     car_sure = bool(dash) and len(fit) == 1 and bool(backed)
-    good = (solid and bool(gallons) and car_sure) if main and fuel else (matched and not hints) if main else car_sure
+    good = (solid and not guessed and bool(gallons) and (not pump or pump["pointed"] or bool(receipt)) and car_sure) if main and fuel else (matched and not hints) if main else car_sure
     categories = {albums[i]["category"] for i in mine if albums[i]["category"]}
     return {"key": "-".join(str(p["id"]) for p in group), "what": "fuel" if main and fuel else "receipt" if main else "dash" if dash else "unclear", "state": "against" if any(c["ok"] is False for c in checks) else "good" if good else "look", "checks": checks,
             "day": day, "amount": amount, "for_fuel": for_fuel, "back": bool(receipt and receipt.get("back")), "merchant": receipt and receipt["merchant"], "gallons": gallons, "odometer": odometer, "asset_id": chosen, "category": categories.pop() if receipt and len(categories) == 1 else None, "payment": paid[0] if paid else None,
