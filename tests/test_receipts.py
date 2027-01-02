@@ -353,3 +353,76 @@ def test_each_target_says_what_to_add_and_where():
     over = hard["rate"]                                             # 300000: past the plan's limit, then the rest of the IRA, then nowhere
     assert over["own"] == pytest.approx(1700000 / 12) and over["ira"] == pytest.approx(4500) and over["over"] == pytest.approx(300000 - 88000 - (1700000 / 12 - 15000) - 4500)
     assert none["full"]["total"] == 62500 and none["rate"]["own"] == 15000
+
+
+WAREHOUSE = """                 SAMPLETOWN #9001
+                   1 EXAMPLE DRIVE
+                 SAMPLETOWN, CA 90000
+
+              21900100000000000000000
+Member
+000000000000
+2 @ 10.00
+E               1111111  FIZZY DRINK            20.00 Y
+                400000   / 1111111              5.00-
+                1446     CA REDEMP VAL T        0.50
+                         EE/1111111
+                2222222  GARDEN                 30.00 Y
+                GLOVES
+                         SUBTOTAL               45.50
+                         TAX                    3.50
+                ****     TOTAL                  49.00
+
+XXXXXXXXXXXXX1111                               CHIP
+APPROVED - PURCHASE
+AMOUNT: $49.00
+06/08/2026  19:04 9001203  301 703
+{paid}CHANGE                                              0
+                (A) A                           3.50
+                TOTAL TAX                       3.50
+TOTAL NUMBER OF ITEMS SOLD = 3
+INSTANT SAVINGS                                 $5.00
+06/08/2026   19:04   9001 203301   703
+     Whse: 9001      Trm: 203     Trn: 301    OPT: 703
+"""
+PUMPS = """                     Sampletown #9001
+                    1 EXAMPLE DRIVE
+                 SAMPLETOWN, CA 90000
+Member                                          000000000000
+Invoice#                                                  12345
+Date:                                                  06/09/26
+Time:                                                     18:49
+Pump                       Gallons                         Price
+13                          10.000                       $4.999
+Product                                                 Amount
+Regular                                                  $49.99
+Total Sale                                               $49.99
+                       Visit Costco.com
+"""
+
+
+def test_a_warehouse_receipt_keeps_its_total_apart_from_what_was_saved():
+    p = shops.read(WAREHOUSE.format(paid="COSTCO VISA                                     49.00\n"))
+    c = p.claims[0]
+    assert (c.date, p.occurred_at, c.amount, c.merchant, c.extra["place"], c.extra["shop_no"]) == ("2026-06-08", "2026-06-08T19:04:00", -4900, "Costco", "Sampletown", "9001")
+    assert [(n["description"], n["quantity"], n["amount"]) for n in c.lines] == [("FIZZY DRINK", 2.0, -2000), ("Instant savings, FIZZY DRINK", None, 500), ("CA REDEMP VAL T, FIZZY DRINK", None, -50),
+                                                                              ("GARDEN GLOVES", None, -3000), ("Sales tax", None, -350)]
+    assert c.extra["adds_up"] and not p.note
+
+
+def test_what_a_rebate_paid_is_not_on_the_card(app):
+    a = app.ok("/api/accounts", {"name": "Card", "type": "credit"})["id"]
+    app.send_file("a.csv", "Date,Description,Amount\n06/08/2026,COSTCO WHSE #9001 SAMPLETOWN,-9.00\n06/09/2026,COSTCO GAS #9001 SAMPLETOWN,-49.99\n", account_id=a)
+    app.send_file("r.pdf", make_pdf([WAREHOUSE.format(paid="CITI REBATE                                     40.00\nCOSTCO VISA                                      9.00\n")]))
+    app.send_file("g.pdf", make_pdf([PUMPS]))
+    assert sorted((i["amount"], i["account_id"]) for i in app.items()) == [(-4999, a), (-900, a)], "each joined its payment"
+
+
+def test_a_pump_receipt_says_how_many_gallons():
+    c = shops.read(PUMPS).claims[0]
+    assert (c.amount, c.merchant, c.extra["gallons"], c.extra["adds_up"]) == (-4999, "Costco Gas", 10.0, True)
+
+
+def test_a_line_about_savings_below_a_total_is_not_the_total():
+    text = "CORNER SHOP\n06/09/2026\nLamp 20.00\nTotal 20.00\nTOTAL NUMBER OF ITEMS SOLD = 1\nINSTANT SAVINGS 5.00\n"
+    assert read_receipt(text).claims[0].amount == -2000 and read_receipt("CORNER SHOP\n06/09/2026\nLamp 20.00\nTotal\n20.00\n").claims[0].amount == -2000

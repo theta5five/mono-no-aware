@@ -157,6 +157,7 @@ button.cov { cursor: pointer; } button.cov:hover { outline: 2px solid var(--ink)
 .cov.export { background: var(--band); color: var(--ground); }
 .cov.partial { background: linear-gradient(to top, var(--band) var(--share), var(--raise) var(--share)); color: var(--ink); }
 .cov.missing { background: linear-gradient(to top, color-mix(in srgb, var(--band) 45%, transparent) var(--share), transparent var(--share)); border: 1px dashed var(--bad); color: var(--bad); }
+.cov.quiet { border: 1px dashed var(--pencil); opacity: .8; }
 .covkey { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: var(--small); color: var(--pencil); margin: .3rem 0 .6rem; } .covkey > span { display: inline-flex; align-items: center; gap: .35rem; }
 .covkey .cov { height: .9rem; min-width: .9rem; width: .9rem; }
 

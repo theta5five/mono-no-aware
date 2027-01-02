@@ -1,7 +1,8 @@
 """Receipts and orders of shops whose layout is known, and online orders that only state a total.
 
 The general reader (paper.read_receipt) takes the first words for the shop and only sees lines with a name and a price. These
-print the address first, put "2@3.50" and the price on a line of their own, and write money given back with a minus.
+print the address first, put "2@3.50" and the price on a line of their own, and write money given back with a minus. Costco
+prints a discount by the number of what it is for, and what it saved in all below the total.
 Each reading says whether its lines make up the total.
 """
 import re
@@ -121,9 +122,71 @@ def _checkout(text, name, made):
     return out
 
 
+COSTCO = re.compile(r"^\s*(\S.*?)\s+#(\d{2,4})\s*$", re.M)
+SOLD = re.compile(rf"^\s*(?:[A-Z]\s+)?(\d{{1,8}})\s+(\S.*?)\s+({PRICE}-?)(?:\s+[A-Z])?\s*$")
+LESS = re.compile(rf"^\s*\d{{1,8}}\s*/\s*(\S.*?)\s+({PRICE}-)(?:\s+[A-Z])?\s*$")
+TENDER = re.compile(rf"^\s*([A-Z][A-Z ]*?(?:REBATE|REWARD|SHOP CARD|GIFT CARD|CERTIFICATE)[A-Z ]*?)\s+({PRICE})\s*$")
+
+
+def _costco(text):
+    """A receipt of a Costco warehouse or its pumps. What a rebate or a shop card paid is taken off, so the amount is what the
+    card was charged. The card's number is left alone: paying by phone prints another one than the card's own."""
+    shop = COSTCO.search(text)
+    if not shop or not re.search(r"costco", text, re.I):
+        return None
+    city = PLACE.search("\n".join(text[shop.end():].strip().splitlines()[1:2]).strip())
+    extra, rows = {"shop_no": shop[2], "place": _title(city[1]) if city else None}, text.splitlines()
+    find = lambda pattern: re.search(pattern, text, re.M)
+    if (gallons := find(rf"^\s*Pump\s+Gallons\s+Price\s*\n\s*\d+\s+(\d+\.\d{{2,3}})\s+\$?(\d+\.\d{{2,3}})")) and (total := find(rf"^\s*Total Sale\s+({PRICE})\s*$")):
+        day, clock, number = find(r"^\s*Date:\s+(\d\d/\d\d/\d\d(?:\d\d)?)"), find(r"^\s*Time:\s+(\d\d:\d\d)"), find(r"^\s*Invoice#\s+(\d+)")
+        if not day:
+            return None
+        product = re.search(rf"^\s*Product\s+Amount\s*\n((?:.*\n)*?)\s*Total Sale", text, re.M)
+        lines = [{"description": m[1], "quantity": float(gallons[1]), "amount": cents(m[2])} for l in (product[1] if product else "").splitlines() if (m := re.match(rf"\s*(\S.*?)\s+({PRICE})\s*$", l))]
+        if len(lines) != 1:
+            lines = [n | {"quantity": None} for n in lines]
+        name, paid, extra = "Costco Gas", cents(total[1]), extra | {"gallons": float(gallons[1]), "order": number and number[1]}
+    else:
+        end = next((n for n, l in enumerate(rows, 1) if re.match(rf"\s*\*+\s+TOTAL\s+{PRICE}-?\s*$", l)), None)
+        day = find(r"^\s*(\d\d/\d\d/\d{4})\s+(\d\d:\d\d)\b")
+        if not end or not day:
+            return None
+        clock, number = re.search(r"\d\d:\d\d", day[0]), find(r"Trm:\s*(\d+)\s+Trn:\s*(\d+)")
+        lines, by_number, each = [], {}, None
+        for l in rows[text[:shop.end()].count("\n") + 1:end - 1]:
+            if m := LESS.match(l):
+                of = by_number.get(m[1], m[1] if re.search("[A-Za-z]", m[1]) else None)
+                lines.append({"description": "Instant savings" + (f", {of}" if of else ""), "quantity": None, "amount": cents(m[2])})
+            elif re.match(rf"\s*(SUBTOTAL|TAX)\s+{PRICE}-?\s*$", l):
+                if "TAX" in l and (tax := cents(MONEY.findall(l)[-1])):
+                    lines.append({"description": "Sales tax", "quantity": None, "amount": tax})
+            elif m := re.match(rf"\s*(\d+)\s*@\s*{PRICE}\s*$", l):
+                each = float(m[1])
+            elif m := SOLD.match(l):
+                by_number[m[1]] = m[2]
+                lines.append({"description": m[2], "quantity": each, "amount": cents(m[3])})
+                each = None
+            elif (m := re.match(r"\s*[A-Z]{2}/(\d+)\s*$", l)) and lines:                   # what the deposit on the line above is for
+                lines[-1]["description"] += f", {by_number[m[1]]}" if m[1] in by_number else ""
+            elif lines and re.match(r"\s+[A-Z][A-Z0-9 &'.-]+$", l):                         # a long name goes on
+                lines[-1]["description"] += " " + l.strip()
+        name, total = "Costco", cents(MONEY.findall(rows[end - 1])[-1])
+        given = [(m[1], cents(m[2])) for l in rows[end:] if (m := TENDER.match(l))]
+        rest = total - sum(v for _, v in given)
+        if given and total > 0 and rest > 0:
+            lines += [{"description": f"Paid with {k.capitalize()}", "quantity": None, "amount": -v} for k, v in given]
+            total = rest
+        paid, extra = total, extra | {"order": number and f"{number[1]} {number[2]}"}
+    at = next(n for n, l in enumerate(rows, 1) if re.match(r"\s*(\*+\s+TOTAL|Total Sale)\b", l))
+    out = _done(text, parse_date(day[1], "MDY"), paid, name, lines, at, extra)
+    if clock:
+        out.occurred_at += f"T{clock[1] if clock.re.groups else clock[0]}:00"
+    return out
+
+
 def read(text, name="", made=None):
     """None when this is none of them. made: the day the file was made, as it says itself."""
-    return _till(text) or _order(text) or _checkout(text, name, made)
+    return _till(text) or _costco(text) or _order(text) or _checkout(text, name, made)
 
 
 def made_on(data):

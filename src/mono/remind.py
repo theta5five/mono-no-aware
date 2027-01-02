@@ -26,7 +26,7 @@ def _late(conn, today):
 
 def _papers(conn, today):
     """Statements that should be out by now and aren't here, for Review, New. Accounts that share a statement share a line."""
-    due, gaps = {}, []
+    due, gaps, never = {}, [], []
     for a in coverage.coverage(conn, {}, date.fromisoformat(today))["accounts"]:
         if a["due"]:
             due.setdefault((a["latest"], a["due"][-1]["label"]), []).append(a)
@@ -34,13 +34,16 @@ def _papers(conn, today):
             g = a["gaps"]
             gaps.append({"key": f"gaps:{a['id']}:{g[-1]}", "kind": "gaps", "account_ids": [a["id"]], "name": a["name"], "count": len(g),
                          "says": "Older ones, between others that are here: " + ", ".join(g[-6:]) + (f" and {len(g) - 6} before" if len(g) > 6 else "")})
+        for why in dict.fromkeys(q["why"] for q in a["quiet"]):
+            q = [x["label"] for x in a["quiet"] if x["why"] == why]
+            never.append({"key": f"never:{a['id']}:{q[-1]}", "kind": "never", "account_ids": [a["id"]], "name": a["name"], "count": len(q), "says": f"{', '.join(q)}. {why}"})
     for (_, label), mine in due.items():
         days, n = mine[0]["due"], len(mine[0]["due"])
         fresh = (date.fromisoformat(today) - date.fromisoformat(days[-1]["day"])).days < 7
         yield {"key": f"due:{'-'.join(str(a['id']) for a in mine)}:{label}", "kind": "due", "account_ids": [a["id"] for a in mine], "name": " and ".join(a["name"] for a in mine), "count": n, "day": days[-1]["day"],
                "says": (f"Should have closed around {days[-1]['day']}" if n == 1 else "Should be out by now: " + ", ".join(x["label"] for x in days[-6:]) + (f" and {n - 6} before" if n > 6 else ""))
                + (". A new one can take a few days to appear at the bank" if fresh else "")}
-    yield from gaps
+    yield from gaps + never
 
 
 def aged(conn, today):

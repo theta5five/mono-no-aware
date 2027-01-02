@@ -220,3 +220,30 @@ def test_when_the_next_statement_should_be_out(closings, today, expected):
     from mono.coverage import _next
     assert [d.isoformat() for d in _next([date.fromisoformat(c) for c in closings], "month", date.fromisoformat(today))] == expected
     assert _next([date(2026, 9, 30)], "quarter", date(2026, 12, 31)) == [date(2026, 12, 31)] and _next([date(2025, 12, 31)], "year", date(2026, 12, 30)) == []
+
+
+def test_a_card_that_owes_nothing_and_is_not_used_gets_no_statement(app, settings):
+    from datetime import date
+
+    from mono import coverage, db
+    card, bank = (app.ok("/api/accounts", {"name": n, "type": t})["id"] for n, t in (("Card", "credit"), ("Bank", "checking")))
+    def send(month, opens, closes, row):
+        app.send_file(f"c{month}.pdf", make_pdf([f"Minimum Payment Due $0.00\nCredit Limit $5,000.00\nStatement Period {month:02}/01/2026 - {month:02}/28/2026\nPrevious Balance ${opens}\nNew Balance ${closes}\n{row}\n"]), account_id=card)
+    send(1, "10.00", "0.00", "01/05 PAYMENT THANK YOU -10.00")
+    send(4, "0.00", "20.00", "04/05 Corner Cafe 20.00")
+    send(6, "20.00", "0.00", "06/05 PAYMENT THANK YOU -20.00")
+    conn = db.connect(settings.db_path)
+    look = lambda: next(a for a in coverage.coverage(conn, {}, date(2026, 8, 31))["accounts"] if a["id"] == card)
+    a = look()
+    assert ([q["label"] for q in a["quiet"]], a["gaps"], a["due"]) == (["Feb 2026", "Mar 2026", "Jul 2026", "Aug 2026"], ["May 2026"], []), "in May something was owed"
+    assert "starts at 0.00" in a["quiet"][0]["why"]
+    # A payment from the bank to the card, in a name that paid it before, says it was used after all
+    add = lambda account, day, amount: conn.execute("INSERT INTO item (date, amount, merchant, account_id, status, currency, category, created_at) VALUES (?,?,?,?,'confirmed','USD','Uncategorised','2026-01-01')", (day, amount, "CARDCO AUTOPAY", account)).lastrowid
+    for day in ("2025-06-02", "2025-07-02", "2025-08-02"):
+        x, y = add(bank, day, -500), add(card, day, 500)
+        conn.execute("UPDATE item SET pair_id=? WHERE id=?", (y, x)), conn.execute("UPDATE item SET pair_id=? WHERE id=?", (x, y))
+    assert [q["label"] for q in look()["quiet"]][-1] == "Aug 2026"
+    add(bank, "2026-07-12", -700)
+    conn.commit()
+    a = look()
+    assert ([q["label"] for q in a["quiet"]], [x["label"] for x in a["due"]]) == (["Feb 2026", "Mar 2026"], ["Jul 2026", "Aug 2026"])

@@ -69,7 +69,7 @@ Its other totals, the statements before and after, and other documents may be un
 
 ## Review
 
-- **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides. Above them are the statements to add: those that should be out by now and aren't here, going by the days each account's statements closed on before. One is expected once the latest of its usual days has passed, and the line goes away when its statement is added. Gaps between older statements are folded below. Each can be put off; "Not this one" hides it until the next statement is due. An account marked closed expects none after that day.
+- **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides. Above them are the statements to add: those that should be out by now and aren't here, going by the days each account's statements closed on before. One is expected once the latest of its usual days has passed, and the line goes away when its statement is added. Gaps between older statements are folded below. Each can be put off; "Not this one" hides it until the next statement is due. An account marked closed expects none after that day. A card that owes nothing and isn't used often gets no statement. Where the one before closed at zero, the next one opens at zero, and neither a purchase nor a payment from your bank is known in between, the period is listed apart as probably never made. It is a likely reading, not proof: some banks do send an empty one. When a purchase or payment turns up, it counts as missing again.
 - **Older**: everything before that, in groups with the same name, direction and category. One answer settles a group; "Show each" lets you treat some differently.
 - **Transfers**: older pairs, grouped by the accounts they went between.
 - **Receipts**: which purchases have one and which should, see Receipts and purchases below.
@@ -487,9 +487,11 @@ A receipt finds its payment by amount, shop and date. The end of the card number
 
 **Purchases** lists everything bought: each line of a receipt, and the whole payment where there is no receipt. The tax is shared over the lines by price, since receipts rarely say which were taxed.
 
+Receipts of The Home Depot and Costco are read by their own layout. On one from Costco a discount stands under what it is for, a pump's receipt gives its gallons, and what a rebate or shop card paid is taken off: the amount is what the card was charged, so it finds its payment at the bank.
+
 ## Documents over time
 
-Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day. The month an account closed has a thick edge, with the day beside it, and no boxes follow.
+Accounts shows a box for each month a statement covers, a row per year, like a calendar of contributions. Statements that come every quarter or year get a box per quarter or year. A box is green when its statement adds up, amber when something needs checking, red when it doesn't add up. A dashed box means a statement is missing: the ones before and after it, or how often they come, say there should be one. A dashed grey box is a card's period that probably never had a statement, because nothing was owed or bought. Exports fill a box from the bottom by the share of days they cover, and are listed with their first and last day. The month an account closed has a thick edge, with the day beside it, and no boxes follow.
 
 Accounts that belong together share one set of boxes, so that a move or a merger reads as one history. Each box shows the state that most needs attention among the accounts open that month; point at it to see each one. "Each account apart" shows them singly.
 

@@ -63,13 +63,14 @@ export function papersPart(app) {
   const box = h('div', { class: 'reminders papers' })
   const draw = async () => {
     const d = (await api('/reminders')).papers, off = (x, days) => post('/reminders/later', { key: x.key, days }).then(draw).catch(app.fail)
-    const due = d.now.filter(x => x.kind === 'due'), gaps = d.now.filter(x => x.kind === 'gaps')
+    const due = d.now.filter(x => x.kind === 'due'), gaps = d.now.filter(x => x.kind === 'gaps'), never = d.now.filter(x => x.kind === 'never')
     if (!d.now.length && !d.quiet.length) return box.replaceChildren()
     const line = (x, quiet) => h('li', {}, h('b', { class: 'tag' }, x.count === 1 ? '1 statement' : `${x.count} statements`), h('span', {}, h('button', { class: 'link', onclick: () => app.go('accounts', { papers: x.account_ids[0] }) }, x.name), sub(x.says)),
-      quiet ? h('button', { class: 'link small', onclick: () => api(`/reminders/${encodeURIComponent(x.key)}`, { method: 'DELETE' }).then(draw).catch(app.fail) }, 'Show again') : h('span', { class: 'pair' }, h('button', { class: 'link small', onclick: () => off(x, 14) }, 'In two weeks'), h('button', { class: 'link small', onclick: () => off(x, null) }, 'Not this one')))
-    box.replaceChildren(...[h('div', { class: 'head' }, h('h2', {}, due.length ? `Statements to add (${due.length})` : 'No new statement to add'), h('span', { class: 'grow' }), d.now.length > 0 && h('button', { onclick: app.addFiles }, 'Add files')),
+      quiet ? h('button', { class: 'link small', onclick: () => api(`/reminders/${encodeURIComponent(x.key)}`, { method: 'DELETE' }).then(draw).catch(app.fail) }, 'Show again') : x.kind === 'never' ? h('span') : h('span', { class: 'pair' }, h('button', { class: 'link small', onclick: () => off(x, 14) }, 'In two weeks'), h('button', { class: 'link small', onclick: () => off(x, null) }, 'Not this one')))
+    box.replaceChildren(...[h('div', { class: 'head' }, h('h2', {}, due.length ? `Statements to add (${due.length})` : 'No new statement to add'), h('span', { class: 'grow' }), due.length + gaps.length > 0 && h('button', { onclick: app.addFiles }, 'Add files')),
       due.length > 0 && h('ul', {}, due.map(x => line(x))),
       gaps.length > 0 && h('details', {}, h('summary', {}, `Gaps between older statements (${gaps.length})`), h('ul', {}, gaps.map(x => line(x)))),
+      never.length > 0 && h('details', {}, h('summary', {}, `Probably never made, as the card wasn’t used (${never.reduce((s, x) => s + x.count, 0)})`), h('ul', {}, never.map(x => line(x)))),
       d.quiet.length > 0 && h('details', {}, h('summary', { class: 'sub' }, `Put off (${d.quiet.length})`), h('ul', {}, d.quiet.map(x => line(x, true))))].filter(Boolean))
   }
   draw().catch(() => {})
