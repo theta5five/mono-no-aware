@@ -9,7 +9,7 @@ from . import closing
 from .assess import assess
 from .categories import UNKNOWN, kind_of, kinds
 from .continuity import findings
-from .correlate import OTHER_ACCOUNT, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release, settle_copies
+from .correlate import OTHER_ACCOUNT, differs, evidence, find_match, general, is_rough, load, merchant_key, move, new_item, place, refresh, release, settle_copies
 from .db import Conflict, decide, insert, now, one, rows, transaction, undo, update
 from .rules import learn, reasons, recategorise, together
 from .trust import accepted, official
@@ -405,7 +405,7 @@ def set_account(conn, settings, source_id, account_id, key=None, guessed=False, 
                 continue
             conn.execute("UPDATE record SET data=? WHERE id=?", (json.dumps(record["data"] | {"account_id": account_id}), c["record_id"]))
             others = [e for e in evidence(conn, item["id"]) if e["source_id"] != source_id]
-            if any(e["data"].get("account_id") not in (None, account_id) for e in others):
+            if any(differs(conn, account_id, e["data"].get("account_id")) for e in others):
                 update(conn, "link", c["link_id"], status="rejected", reason=OTHER_ACCOUNT)
                 place(conn, c["record_id"])
                 refresh(conn, item["id"])

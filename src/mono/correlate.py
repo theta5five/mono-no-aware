@@ -73,6 +73,23 @@ def evidence(conn, item_id, rejected=False):
     return [{**r, "data": json.loads(r["data"]), "locator": json.loads(r["locator"])} for r in found]
 
 
+def pooled(conn):
+    """(accounts that hold every certificate together, as Mint kept them; the certificates that have an account of their own)"""
+    found = rows(conn, "SELECT id, name, last4, external_ref FROM account WHERE type='savings' AND archived=0")
+    return ({a["id"] for a in found if not a["last4"] and not a["external_ref"] and re.fullmatch(r"(?i)\W*(cds?|certificates?( of deposits?)?)\W*", a["name"])},
+            {a["id"] for a in found if a["last4"] and ("-cd:" in (a["external_ref"] or "") or re.match(r"(?i)(cd|certificate)\b", a["name"]))})
+
+
+def _one_of(pools, a, b):
+    """Whether one of two accounts is the pool the other, a certificate, was counted in."""
+    return (a in pools[0] and b in pools[1]) or (b in pools[0] and a in pools[1])
+
+
+def differs(conn, a, b):
+    """Whether two rows are of different accounts, so they can't be one event."""
+    return bool(a and b and a != b) and not _one_of(pooled(conn), a, b)
+
+
 OTHER_ACCOUNT = "Belongs to a different account"
 
 
@@ -137,7 +154,7 @@ def _compare(record, item, held, reach=FAR):
         return None                                   # one file never lists the same event twice
     if d["currency"] != item["currency"]:
         return None
-    if d.get("account_id") and item["account_id"] and d["account_id"] != item["account_id"]:
+    if d.get("account_id") and item["account_id"] and d["account_id"] != item["account_id"] and not item.get("pooled"):
         return None
     sim = max(similar(d["merchant"], e["data"]["merchant"]) for e in held) if held else similar(d["merchant"], item["merchant"])
     if record["role"] == "copy" or (record["role"] == "bank" and "copy" in roles and "bank" not in roles):
@@ -211,14 +228,14 @@ def find_match(conn, record, skip=(), reach=FAR):
     digits = {a["id"]: a["last4"] for a in rows(conn, "SELECT id, last4 FROM account WHERE last4 IS NOT NULL")}
     record = record | {"digits": digits.get(d.get("account_id"))}
     day = lambda text, n: (date.fromisoformat(text) + timedelta(days=n)).isoformat()
-    best = None
+    best, pools = None, pooled(conn)
     far = FAR if record["role"] == "copy" or (record["role"] == "bank" and one(conn, "SELECT 1 x FROM record WHERE role='copy' LIMIT 1")) else 0
     for item in rows(conn, "SELECT * FROM item WHERE status IN ('unconfirmed','confirmed') AND ((date BETWEEN ? AND ? AND amount BETWEEN ? AND ?) "
                      "OR (approx=1 AND date BETWEEN ? AND ?) OR (amount=? AND date BETWEEN ? AND ?)) ORDER BY id", day(first, -ORDER_WINDOW), day(last, ORDER_WINDOW),
                      min(span) - 1, max(span) + 1, day(first, -40), day(last, 40), d["amount"], day(first, -far), day(last, far)):
         if item["id"] in skip:
             continue
-        item["digits"] = digits.get(item["account_id"])
+        item["digits"], item["pooled"] = digits.get(item["account_id"]), _one_of(pools, d.get("account_id"), item["account_id"])
         verdict = _compare(record, item, evidence(conn, item["id"]), reach)
         if verdict and (best is None or verdict[1] > best[0][1]):
             best = verdict, item
@@ -335,7 +352,7 @@ def settle_place(conn, record_id):
     if not others and item["status"] == "unconfirmed" and item["account_id"] != account and json.loads(item["basis"]).get("account_id") != "user":
         update(conn, "item", item["id"], account_id=account)
         item["account_id"] = account
-    elsewhere = account and any(e["data"].get("account_id") not in (None, account) for e in others)
+    elsewhere = any(differs(conn, account, e["data"].get("account_id")) for e in others)
     if elsewhere or (banks and all(e["data"]["amount"] != record["data"]["amount"] for e in banks)):
         update(conn, "link", link["id"], status="rejected", reason="Read differently now, so it no longer fits")
         place(conn, record_id)
@@ -406,9 +423,12 @@ def suggest_category(conn, d, picked=None, starter=None, told=None):
 def refresh(conn, item_id, writer=None):
     """Re-pick working values for an unconfirmed item. Confirmed items never change here."""
     item = one(conn, "SELECT * FROM item WHERE id=?", item_id)
-    if item["status"] != "unconfirmed":
-        return
     basis, held, values = json.loads(item["basis"]), evidence(conn, item_id), {}
+    if item["status"] != "unconfirmed":
+        own = next((a for e in held if e["role"] == "bank" and (a := e["data"].get("account_id"))), None)
+        if item["status"] == "confirmed" and basis.get("account_id") != "user" and own != item["account_id"] and _one_of(pooled(conn), own, item["account_id"]):
+            (writer.update if writer else lambda t, i, **v: update(conn, t, i, **v))("item", item_id, account_id=own)      # the statement says which certificate it was
+        return
     for field, order in PREFER.items():
         if basis.get(field) == "user":
             continue

@@ -10,7 +10,7 @@ from . import families
 from .continuity import LIVE, POSTED
 from .db import one, rows
 
-ENDS = re.compile(r"\bpay-?off\b(?! excess)|\bpaid in full\b|\b(account|acct|loan) (closed|closing|closure)\b|\bclos(e|ed|ing|ure)( out)?( of)?( the)? (account|acct|withdrawal|transfer)\b", re.I)
+ENDS = re.compile(r"\bcl(o)?se out\b|\bpay-?off\b(?! excess)|\bpaid in full\b|\b(account|acct|loan) (closed|closing|closure)\b|\bclos(e|ed|ing|ure)( out)?( of)?( the)? (account|acct|withdrawal|transfer)\b", re.I)
 SILENT = 365                                                # days without anything, for an account known only from exports
 QUIET = 45                                                  # days the bank's other statements run on without this one
 

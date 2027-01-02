@@ -17,7 +17,7 @@ from .ofx import read_ofx
 from .paper import _describe, fit_opening, page_starts, pdf_text, prove, read_document, read_receipt
 from .what import KINDS
 from .photo import read_photo
-from . import cards, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, shops, student
+from . import cards, certificates, coinbase, coinbase_stocks, lpl, lpl_older, mint, schwab, shops, student
 from .shared import read_shared
 from .tables import read_csv
 from .track import read_gpx
@@ -60,7 +60,7 @@ def read(name, data, settings, account_type=None, photo_text=True, page_map=None
             return _redrawn(read_photo(data, order, photo_text or bool(read_as or wrong or drawn), read_as, wrong, theirs([""])), drawn, places, order, account_type, rules)
         if reader == "pdf" or data[:5] == b"%PDF-":
             pages = pages or pdf_text(data)
-            broker = next((b for b in (schwab, lpl, lpl_older, student, coinbase, coinbase_stocks, cards) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
+            broker = next((b for b in (schwab, lpl, lpl_older, student, coinbase, coinbase_stocks, cards, certificates) if b.is_statement("\n".join(pages))), None) if read_as in (None, "statement") and "statement" not in wrong and not drawn else None
             if broker:
                 found = broker.read_statement("\n".join(p.rstrip() for p in pages))
                 starts = page_starts([p.rstrip() for p in pages])
@@ -298,7 +298,10 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
             insert(conn, "tracker_name", name=name, category=category, own=own)
     accounts = {}
     for key, info in parsed.accounts.items():
-        kind = account_id and one(conn, "SELECT type FROM account WHERE id=?", account_id)["type"]
+        mine = one(conn, "SELECT type, last4 FROM account WHERE id=?", account_id) if account_id else {"type": None, "last4": None}
+        kind, guessed = mine["type"], one(conn, "SELECT expected e FROM source WHERE id=?", source_id)["e"]
+        if guessed and mine["last4"] and info.get("last4") and mine["last4"] != info["last4"]:
+            kind = None                                            # only guessed, and the number printed says it's another one
         fits = kind and (kind == "investment") == (info["type"] == "investment")       # an earlier reading may have guessed a bank account
         if account_id and fits and len(parsed.accounts) == 1:      # the user said which account this is
             accounts[key] = account_id
@@ -307,7 +310,7 @@ def _store(conn, settings, source_id, name, parsed, account_id, asset_id, photo_
         else:
             accounts[key] = _account(conn, info, settings)
     if len(set(accounts.values())) == 1:
-        update(conn, "source", source_id, account_id=next(iter(accounts.values())))
+        update(conn, "source", source_id, **({"account_id": a} if (a := next(iter(accounts.values()))) == account_id else {"account_id": a, "expected": 0}))
     place_of = one(conn, "SELECT institution_id i FROM source WHERE id=?", source_id)["i"]
     if place_of:
         for a in accounts.values():

@@ -81,7 +81,7 @@ Python files are in `src/mono/`, readers in `src/mono/ingest/`, screens in `src/
 | `__init__.py`, `base.py` | takes in one file, chooses the reader, reads again; shared shapes and helpers |
 | `what.py`, `structure.py` | what kind of document it is, with reasons; tables on a page: titles, kinds, columns by name and by how their figures behave |
 | `paper.py`, `details.py` | receipts and statements in general, from PDF text or OCR; figures a statement states besides transactions |
-| `cards.py`, `student.py` | credit cards of Citi, Capital One and Wells Fargo; federal student loans |
+| `cards.py`, `student.py`, `certificates.py` | credit cards of Citi, Capital One and Wells Fargo; federal student loans; certificates of deposit at Synchrony |
 | `schwab.py`, `lpl.py`, `lpl_older.py` | Schwab's statements and exports; LPL's statements, now and until 2023 |
 | `coinbase.py`, `coinbase_stocks.py` | Coinbase's history and coins; its statement of stocks |
 | `mint.py` | Mint's export; its rows have the role `copy`, and `correlate.py` places them beside the bank's |
