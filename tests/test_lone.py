@@ -139,3 +139,17 @@ def test_the_rule_learns_tfr_only_where_its_words_were_not_changed(app, settings
         conn.execute("UPDATE transfer_rule SET words='mine' WHERE name='Between my accounts'")
         conn.executescript(script)
         assert conn.execute("SELECT words FROM transfer_rule WHERE name='Between my accounts'").fetchone()[0] == "mine"
+
+
+def test_a_loan_that_opens_and_pays_off_the_one_before(app, settings, make):
+    old, new = make("Old car loan", "loan"), make("Car loan", "loan")
+    app.send_file("new.csv", csv(("08/22/2025", "New Loan Disbursement x1234", "-5000.00"), ("10/22/2025", "TRANSFER FEE ADVANCE", "-40.00")), account_id=new)
+    app.send_file("old.csv", csv(("07/26/2025", "PAYMENT MAIL", "90.00"), ("08/26/2025", "PAYMENT MAIL", "4900.00")), account_id=old)
+    for i in app.items():
+        sort(app, i["id"], "Between my accounts")
+    d = look(app)
+    assert d["opened"] == 1 and sorted(i["amount"] for g in d["groups"] for i in g["items"]) == [-4000, 9000, 490000]      # nothing says one took the other's place
+    with connect(settings.db_path) as conn:
+        conn.execute("UPDATE account SET moved_to=? WHERE id=?", (new, old))
+    d = look(app)
+    assert d["opened"] == 2 and sorted(i["amount"] for g in d["groups"] for i in g["items"]) == [-4000, 9000]

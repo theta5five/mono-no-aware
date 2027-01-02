@@ -2,7 +2,7 @@
 
 Money moved between the user's own accounts leaves one and arrives in another, so each transfer should be seen twice. transfers.py
 pairs what is the same amount on both sides. Here the rest is looked at again: a payment divided over several loans, money that went
-into an investment account, where it is a trade and not an item, and then what is still alone. Nothing here is stored.
+into an investment account, where it is a trade and not an item, the opening of a loan and the older loan it paid off, and then what is still alone. Nothing here is stored.
 """
 import re
 from collections import Counter, defaultdict
@@ -13,6 +13,7 @@ from .categories import kinds
 from .correlate import days_apart, general, merchant_key
 from .coverage import stretches
 from .db import Conflict, one, rows
+from .ingest.mint import LENT
 from .review import answer_one
 from .transfers import BY_NAME
 
@@ -20,6 +21,7 @@ MOVES = {"Transfer", "Between my accounts", "Credit card payment"}        # othe
 INTO = {"Retirement contribution", "Brokerage contribution", "Extra investing on dips"}
 DAYS = 5                                        # how far apart the two sides may be
 NEAR = 20                                       # the same amount this many days away is shown as a possible other side
+REPLACED = 30                                   # days a new loan can take to pay off the one it took the place of
 NUMBER = re.compile(r"(?:\b(?:to|from|fr|acct|account|ending(?: in)?)\b[ #:]*|x{2,})(\d{4,})\b", re.I)
 COMMON = {"bank", "credit", "union", "card", "services", "financial", "one", "the", "and", "federal", "national", "first", "american", "company",
           "account", "deposit", "rewards", "checking", "savings", "loan", "cash", "brokerage", "simple", "joint", "before", "with", "high", "yield", "usd", "usdc"}
@@ -66,9 +68,21 @@ def _divided(outs, arrivals, institution):
     return found
 
 
+def _opened(alone, accounts):
+    """Rows by which a loan began, which have no other side: the lender pays the seller. And what a new loan paid on the one it took the place of."""
+    began = {i["id"]: i for i in alone if i["type"] == "loan" and i["amount"] < 0 and LENT.search(i["merchant"])}
+    out = set(began)
+    for new in began.values():
+        before = [i for i in alone if i["amount"] > 0 and i["type"] == "loan" and accounts[i["account_id"]]["moved_to"] == new["account_id"] and i["currency"] == new["currency"]
+                  and -DAYS <= days_apart(new["date"], i["date"]) <= REPLACED and -new["amount"] / 2 <= i["amount"] <= -new["amount"]]
+        if before:
+            out.add(max(before, key=lambda i: i["amount"])["id"])
+    return out
+
+
 def find(conn):
-    """{both: how many have both sides, divided, invested, groups: [those that have one, by what is missing]}"""
-    table, accounts = kinds(conn), {a["id"]: a for a in rows(conn, "SELECT a.id, a.name, a.type, a.last4, a.closed_on, a.institution_id, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0")}
+    """{both: how many have both sides, divided, invested, opened, groups: [those that have one, by what is missing]}"""
+    table, accounts = kinds(conn), {a["id"]: a for a in rows(conn, "SELECT a.id, a.name, a.type, a.last4, a.closed_on, a.moved_to, a.institution_id, n.name institution FROM account a LEFT JOIN institution n ON n.id=a.institution_id WHERE a.archived=0")}
     every = [i | {"type": accounts[i["account_id"]]["type"], "account": accounts[i["account_id"]]["name"]} for i in
              rows(conn, "SELECT id, date, merchant, amount, currency, category, account_id, pair_id FROM item WHERE status IN ('confirmed','unconfirmed') AND held_for IS NULL AND amount!=0 AND account_id IS NOT NULL ORDER BY date, id") if i["account_id"] in accounts]
     by_id, other = {i["id"]: i for i in every}, {}
@@ -84,6 +98,8 @@ def find(conn):
         if any(w == way and any(abs(i["amount"]) in days.get(_shift(i["date"], k), ()) for k in range(-DAYS, DAYS + 1)) for (_, w), days in trades.items()):
             invested.add(i["id"])
     alone = [i for i in alone if i["id"] not in invested]
+    opened = _opened(alone, accounts)
+    alone = [i for i in alone if i["id"] not in opened]
     divided = _divided([i for i in alone if i["amount"] < 0], [i for i in alone if i["amount"] > 0], {k: a["institution_id"] for k, a in accounts.items()})
     parts = {i["id"] for fit in divided.values() for i in fit}
     alone = [i for i in alone if i["id"] not in divided and i["id"] not in parts]
@@ -124,7 +140,7 @@ def find(conn):
 
     free, near, taken = defaultdict(list), {}, set()
     for j in every:
-        if j["id"] not in other and j["id"] not in invested and j["id"] not in parts and j["id"] not in divided:
+        if j["id"] not in other and j["id"] not in invested and j["id"] not in opened and j["id"] not in parts and j["id"] not in divided:
             free[j["amount"], j["currency"]].append(j)
     no = {frozenset((q["a_id"], q["b_id"])) for q in rows(conn, "SELECT a_id, b_id FROM question WHERE kind='transfer' AND status='no'")}
     groups = {}
@@ -172,7 +188,7 @@ def find(conn):
     order = {"near": 0, "unmatched": 1, "paper": 2, "number": 3, "unknown": 4}
     out.sort(key=lambda g: g["last"], reverse=True)
     out.sort(key=lambda g: order[g["state"]])
-    return {"total": len(moves), "both": len(moves) - len(alone), "divided": len(divided), "invested": len(invested), "groups": out}
+    return {"total": len(moves), "both": len(moves) - len(alone), "divided": len(divided), "invested": len(invested), "opened": len(opened), "groups": out}
 
 
 def overview(conn, today=None):
