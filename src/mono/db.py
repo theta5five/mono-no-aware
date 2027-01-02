@@ -80,7 +80,7 @@ def migrate(conn, backups=None):
             starters.seed(conn, later=True)
             transfers.find(conn, again=True)
             rules.recategorise(conn)
-    elif version < 20:
+    elif version < 34:
         from . import rules, transfers
         with transaction(conn):
             transfers.find(conn, again=True)

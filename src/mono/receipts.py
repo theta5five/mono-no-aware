@@ -10,6 +10,7 @@ from datetime import date, timedelta
 
 from .categories import UNKNOWN, kinds
 from .correlate import days_apart, general, merchant_key, similar
+from .coverage import stretches
 from .db import one, rows
 from .ledger import _items
 from .prices import TAX
@@ -17,6 +18,7 @@ from .prices import TAX
 GROUPS = {"Home", "Shopping", "Business", "Pets"}
 NAMES = {"Groceries", "Car maintenance", "Car repairs", "Tires", "Medical supplies", "Pharmacy", "Eye care", "Toiletries", "Cosmetics", "Baby and kids supplies", "Outdoors and camping", "Books and materials", "Gifts"}
 NOT = {"Business software", "Business travel", "Advertising", "Contractors", "Business fees", "Home services", "Grooming and boarding", "Vet"}
+BOOKED = 4                                      # days a card payment usually takes to be booked
 RECENT = 90                                     # days in which a receipt is still easy to find
 SAYS = {"full": "Receipt, line by line", "lines": "Receipt, but its lines don’t add up", "total": "Receipt with only a total", "missing": "No receipt yet", "none": "None expected"}
 
@@ -92,6 +94,18 @@ def state_of(conn, item):
             **({k: r[k] for k in ("order", "card", "job", "place")} if r else {})}
 
 
+def _looked(stretches, day):
+    """What can be said about a payment that isn't there: only that it is missing when documents cover the days it would be booked on."""
+    days = [(date.fromisoformat(day) + timedelta(days=k)).isoformat() for k in range(BOOKED + 1)]
+    if all(any(a <= d <= b for a, b in stretches) for d in days):
+        return "A statement for those days is here, but no payment of this amount is on it."
+    if any(a <= day <= b for a, b in stretches):
+        return "The statement for that day is here without it. It may be on the next one, which isn’t here yet."
+    if stretches and day < stretches[0][0]:
+        return f"No statement for those days is here yet: the first one here starts on {stretches[0][0]}."
+    return "No statement for those days is here yet."
+
+
 def _alone(conn, mine, every):
     """Receipts no payment was found for, each with payments it could belong to."""
     banked = {r["item_id"] for r in rows(conn, "SELECT DISTINCT l.item_id FROM link l JOIN record r ON r.id=l.record_id WHERE l.status!='rejected' AND r.role IN ('bank','copy')")}
@@ -105,10 +119,9 @@ def _alone(conn, mine, every):
         near = [e for e in every if e["id"] in banked and e["amount"] * i["amount"] > 0 and abs(days_apart(i["date"], e["date"])) <= 45
                 and (e["amount"] == i["amount"] or (abs(days_apart(i["date"], e["date"])) <= 14 and similar(e["merchant"], i["merchant"]) >= .6))]
         near.sort(key=lambda e: (e["amount"] != i["amount"], abs(days_apart(i["date"], e["date"]))))
-        covered = named and one(conn, "SELECT 1 x FROM balance WHERE account_id=? AND status!='rejected' AND as_of BETWEEN ? AND ?", named[0]["id"], i["date"], (date.fromisoformat(i["date"]) + timedelta(days=45)).isoformat())
         why = (f"Paid with the card ending in {card}" + (f", {named[0]['name']}. " if len(named) == 1 else ", which is none of your accounts here. " if not named else ". ") if card else "")
         if len(named) == 1:
-            why += "A statement for those days is here, but no payment of this amount is on it." if covered else "No statement for those days is here yet."
+            why += _looked(stretches(conn, named[0]["id"]), i["date"])
         out.append(slim(i) | {"why": why, "near": [{k: e[k] for k in ("id", "date", "merchant", "amount", "account")} for e in near[:3]]})
     return out
 

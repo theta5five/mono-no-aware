@@ -40,6 +40,7 @@ Python files are in `src/mono/`, readers in `src/mono/ingest/`, screens in `src/
 | `transfers.py` | the rules that find transfers, and money put aside by how soon it can be used |
 | `regular.py`, `wages.py` | paychecks and other regular payments: one per day due, extras, stubs as proof, proposals; what a paycheck should have been at the pay of its time |
 | `rare.py` | bills that come less often than every month, and their cost per month |
+| `lone.py` | transfers whose other side isn't here, and why |
 | `receipts.py` | which purchases have or need a receipt, and everything that was bought |
 
 ### Views and plans
@@ -97,7 +98,7 @@ Plain JavaScript with no build step.
 | `app.js`, `where.js`, `theme.js` | menu, prompt bar, keyboard and Back; the address of every page; the chosen colours, before anything is drawn |
 | `lib.js`, `chart.js` | the parts every page is made of: tables, choices, fields, sliders with a box to type in, questions; the line chart |
 | `views.js` | the Ledger, Forecast, Categories, Documents and one document, Notes, Decisions, Settings, search |
-| `check.js`, `review.js`, `select.js` | Review; what needs a look, and one item; what can be done to ticked items |
+| `check.js`, `lone.js`, `review.js`, `select.js` | Review; transfers without another side; what needs a look, and one item; what can be done to ticked items |
 | `pageview.js`, `upload.js` | the verdict on a document and the boxes on its pages; files being added |
 | `accounts.js`, `coverage.js` | Accounts; the boxes for months with statements |
 | `rules.js`, `conditions.js`, `regular.js`, `reading.js` | category rules; the editor for conditions; regular payments; rules for reading |

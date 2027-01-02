@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import album_api, albums, backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, place_api, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
+from . import album_api, albums, backups, check, coverage, assess, categories, coins, contributions, correlate, criteria, expect, families, forecast, institutions, investments, ledger, locate, lone, place_api, plan, prices, rare, reading, receipts, regions, regular, review, rules, standing, things_api, time_api, transfers, trust, upkeep_api
 from .config import Settings
 from .db import Conflict, connect, decide, migrate, now, one, rows, transaction, undo
 from .ingest.paper import READ_AS
@@ -269,6 +269,11 @@ class Answers(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=5000)
     yes: bool
     category: str | None = Field(None, max_length=60)
+
+
+class TwoSides(BaseModel):
+    a: int
+    b: int
 
 
 class TransferRule(BaseModel):
@@ -1205,6 +1210,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if any((one(conn, "SELECT kind FROM question WHERE id=?", i) or {}).get("kind") != "transfer" for i in ids):
             raise HTTPException(404, "Not found.")
         check.answer(conn, ids, body.yes, body.category)
+        return {"ok": True}
+
+    @app.get("/api/transfers/alone")
+    def lone_transfers(conn=Db):
+        return lone.overview(conn)
+
+    @app.post("/api/transfers/join")
+    def join_transfer(body: TwoSides, conn=Db):
+        with decide(conn, "answer", "Two sides of one transfer") as d:
+            lone.join(conn, d, body.a, body.b)
+            rules.recategorise(conn, d)
         return {"ok": True}
 
     @app.get("/api/transfer-rules")

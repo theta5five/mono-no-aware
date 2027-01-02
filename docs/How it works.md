@@ -71,7 +71,7 @@ Its other totals, the statements before and after, and other documents may be un
 
 - **New**: the last 60 days, one per line. ✓ agrees with the category, or choose another. Transfers are one line for both sides. Above them are the statements to add: those that should be out by now and aren't here, going by the days each account's statements closed on before. One is expected once the latest of its usual days has passed, and the line goes away when its statement is added. Gaps between older statements are folded below. Each can be put off; "Not this one" hides it until the next statement is due. An account marked closed expects none after that day. A card that owes nothing and isn't used often gets no statement. Where the one before closed at zero, the next one opens at zero, and neither a purchase nor a payment from your bank is known in between, the period is listed apart as probably never made. It is a likely reading, not proof: some banks do send an empty one. When a purchase or payment turns up, it counts as missing again.
 - **Older**: everything before that, in groups with the same name, direction and category. One answer settles a group; "Show each" lets you treat some differently.
-- **Transfers**: older pairs, grouped by the accounts they went between.
+- **Transfers**: older pairs, grouped by the accounts they went between, and below them the transfers without another side.
 - **Receipts**: which purchases have one and which should, see Receipts and purchases below.
 - **Needs a look**: what doesn't add up, may be a duplicate, or needs an answer. Amounts that only wait for a statement are listed there but not counted.
 
@@ -82,6 +82,16 @@ On the keyboard: J and K move, C agrees, E changes the category. Every answer ca
 Rules > Transfers lists the rules that pair money leaving one account with the same amount arriving in another: which kinds of account, how many days apart, and which words are needed. You can change, add or switch them off. A rule asks you, unless you turn on "Settle without asking". After a change, open pairs are looked for again; what you answered stays.
 
 When the other side isn't an account here, such as a retirement plan, a category rule recognizes the name instead. Those are listed on the same page.
+
+**Without another side.** Review > Transfers also lists each transfer that is seen on one side only, by what is missing:
+
+- **Likely belong together**: the same amount in two accounts up to 20 days apart, which no rule paired. "Yes, one transfer" joins them.
+- **Nothing fits, though the records are here**: the other account has records for these days, but not this amount within 5 days.
+- **A statement is missing**: the other account is known from earlier payments or from the name, but nothing covers these days. The months are listed.
+- **An account that isn't here**: the bank prints the number of an account the app doesn't know, such as a certificate of deposit. The months show which of its statements hold the transfers.
+- **The other side isn't known**: the name doesn't say.
+
+A payment that one lender divides over several loans counts as complete when the parts of one day add up to it. So does money that shows as a deposit in an investment account. Money lent, cash and crypto have one side only and aren't looked at. "Don't list this" hides a group until another one like it comes. Nothing here changes a total.
 
 **Loan payments.** Money that arrives in a loan account is found by the transfer rule "Paying my loan". Where it left, it counts as a debt payment: "Debt payments" goes by the loan's name, such as Car loan or Mortgage. Where it arrives, it is only money moved. Interest and fees the loan charges in the 45 days before a payment are part of that payment, so they aren't counted a second time. In Review > Transfers you can choose another category for a group or a single one, which also settles it. With "Between my accounts", the payment isn't spending, and the loan's interest and fees are.
 

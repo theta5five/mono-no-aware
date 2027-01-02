@@ -8,10 +8,12 @@ from pathlib import Path
 import pytest
 from test_accounts_in_one_file import make_pdf
 
+from mono.coverage import stretches
 from mono.db import connect
 from mono.ingest import shops
 from mono.ingest.mint import _investing
 from mono.ingest.paper import read_receipt
+from mono.receipts import _looked
 
 TILL = """1 EXAMPLE PKWY. SAMPLETOWN CA. 90000
 STORE MGR A PERSON 5550000000
@@ -124,6 +126,23 @@ def test_a_receipt_without_a_payment_says_why(app, card):
     assert "ending in 1111, My card" in alone["why"] and "No statement for those days" in alone["why"]
     app.send_file("c.csv", CARD.format(rows="06/03/2026,THE HOME DEPOT #9001,-24.84\n"), account_id=card)
     assert app.get("/api/receipts").json()["alone"] == [] and len(app.items()) == 1
+
+
+@pytest.mark.parametrize("day, says", [
+    ("2025-10-11", "the first one here starts on 2025-10-22"), ("2025-10-21", "the first one here starts on 2025-10-22"), ("2025-10-22", "no payment of this amount is on it"),
+    ("2025-11-19", "no payment of this amount is on it"), ("2025-12-20", "may be on the next one"), ("2026-02-01", "No statement for those days is here yet.")])
+def test_an_opening_balance_is_no_statement_for_the_days_before_it(day, says):
+    assert says in _looked([("2025-10-22", "2025-11-21"), ("2025-11-22", "2025-12-21")], day)
+
+
+def test_the_days_a_statement_covers_start_after_its_opening_balance(app, settings, card):
+    app.send_file("c.csv", CARD.format(rows="10/18/2025,BOOKED LATE,-5.00\n11/03/2025,THE HOME DEPOT #9001,-24.84\n"), account_id=card)
+    with connect(settings.db_path) as conn:
+        assert stretches(conn, card) == [("2025-10-18", "2025-11-03")]                          # an export: its first to its last row
+        source = conn.execute("SELECT id FROM source").fetchone()[0]
+        for day, amount in (("2025-10-21", -30000), ("2025-11-21", -12000)):
+            conn.execute("INSERT INTO balance(account_id, source_id, as_of, amount, status, basis, created_at) VALUES(?,?,?,?,'unconfirmed','statement','2026-01-01')", (card, source, day, amount))
+        assert stretches(conn, card) == [("2025-10-22", "2025-11-21")]
 
 
 def test_everything_bought_adds_up_to_what_was_paid(app, card):

@@ -8,7 +8,7 @@ statement: where the balances, the transactions and the payments all say so, the
 """
 import calendar
 from datetime import date, timedelta
-from collections import Counter
+from collections import Counter, defaultdict
 from statistics import median
 
 from . import families
@@ -114,6 +114,23 @@ def _merge(s, accounts):
     shut = [a["closed_on"] for a in mine]
     return {"name": s["name"], "ids": s["ids"], "kind": mine[0]["kind"], "years": grid, "statements": len({p["source_id"] for y in grid for c in y["cells"] for p in c["statements"]}),
             "missing": [f"{m} ({a['name']})" for a in mine for m in a["missing"]], "closed_on": max(shut) if all(shut) else None}
+
+
+def stretches(conn, account):
+    """[(first day, last day)] each document of an account covers. A statement starts the day after its opening balance: that
+    balance belongs to the statement before it, and a purchase from before that day can still be listed when it was booked late."""
+    held, out = defaultdict(list), []
+    for b in rows(conn, "SELECT source_id, as_of FROM balance WHERE account_id=? AND source_id IS NOT NULL AND status!='rejected'", account):
+        held[b["source_id"]].append(b["as_of"])
+    dated = {d["source_id"]: d for d in rows(conn, "SELECT r.source_id, MIN(i.date) first, MAX(i.date) last FROM record r JOIN link l ON l.record_id=r.id AND l.status!='rejected' JOIN item i ON i.id=l.item_id "
+                                             "WHERE i.account_id=? AND r.role IN ('bank','copy') AND i.status IN ('confirmed','unconfirmed') GROUP BY r.source_id", account)}
+    for s in held.keys() | dated.keys():
+        ends, d = sorted(set(held.get(s, []))), dated.get(s)
+        if len(ends) > 1:
+            out.append(((date.fromisoformat(ends[0]) + timedelta(days=1)).isoformat(), ends[-1]))
+        elif d:
+            out.append((d["first"], ends[0] if ends else d["last"]))
+    return sorted(out)
 
 
 def coverage(conn, badges, today=None):

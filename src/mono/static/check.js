@@ -3,6 +3,7 @@ import { papersPart, reminderPart } from './upkeep.js'
 import { amt, api, categoryBox, h, kindTag, pick, plain, post, table, trustOf, whyLine } from './lib.js'
 import { receiptTab } from './receipts.js'
 import { photosTab } from './albums.js'
+import { lonePart } from './lone.js'
 import { clearDesk, deskView, itemAlone } from './review.js'
 
 const checklist = (heads, rows) => table(heads, rows, 'tocheck')
@@ -106,7 +107,7 @@ function transferTab(app, d) {
         h('td', {}, pairKind(app, ids, w.category, w.to_type === 'loan', `What ${w.from} to ${w.to} counts as`), ' ', kindTag(w.kind), h('div', { class: 'small' }, why(app, { transfer: true, says: `“${w.rule}”` }))), h('td', { class: 'r' }, amt(w.total, w.currency, 'ink')))
       marks.push(row)
       return [row, state.open.has(key) && h('tr', { class: 'inside' }, h('td', { colspan: 4 }, checklist(['', 'Date', 'Between', 'Category', '>Amount'], w.pairs.map(p => pairRow(app, p, `${w.from} → ${w.to}`, null, w.to_type === 'loan')))))].filter(Boolean)
-    })) : h('p', {}, 'No older transfers wait for an answer.')]
+    })) : h('p', {}, 'No older transfers wait for an answer.'), !state.source_id && lonePart(app)].filter(Boolean)
 }
 
 export async function checkView(app, arg) {
